@@ -53,6 +53,24 @@ def caminho_saida(label: str, out: str | None) -> Path:
     return PASTA_DADOS / f"{label}_{ts}.csv"
 
 
+def ler_linhas(ser: serial.Serial, fim: float):
+    """Gera as linhas que chegam pela serial até o instante `fim` (monotonic).
+
+    Lê só o que já está em in_waiting em vez de readline(): no Windows, com o
+    driver FTDI, readline() com timeout chegou a ficar bloqueado para sempre.
+    """
+    pendente = b""
+    while time.monotonic() < fim:
+        n = ser.in_waiting
+        if not n:
+            time.sleep(0.01)
+            continue
+        pendente += ser.read(n)
+        *linhas, pendente = pendente.split(b"\n")
+        for bruta in linhas:
+            yield bruta.decode("ascii", errors="replace").strip()
+
+
 def main() -> None:
     args = parse_args()
     porta = achar_porta(args.port)
@@ -64,7 +82,17 @@ def main() -> None:
     n_amostras = 0
     fim = time.monotonic() + args.seconds
 
-    with serial.Serial(porta, args.baud, timeout=1) as ser, destino.open("w", newline="") as f:
+    # DTR/RTS desligados antes de abrir: em placas com auto-reset, RTS ligado
+    # segura o EN do ESP32 em nível baixo (chip parado em reset, sem dados).
+    ser = serial.Serial()
+    ser.port = porta
+    ser.baudrate = args.baud
+    ser.timeout = 0  # leitura não bloqueante; ver ler_linhas()
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+
+    with ser, destino.open("w", newline="") as f:
         escritor = csv.writer(f)
         escritor.writerow(["label", "gravado_em_utc", "timestamp_us", "rssi", "canal", "sig_mode", "mac", "n_valores", "valores"])
 
@@ -72,8 +100,7 @@ def main() -> None:
         ser.reset_input_buffer()
 
         try:
-            while time.monotonic() < fim:
-                linha = ser.readline().decode("ascii", errors="replace").strip()
+            for linha in ler_linhas(ser, fim):
                 if not linha.startswith("CSI,"):
                     continue  # log normal do firmware, não é uma amostra
 
