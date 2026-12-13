@@ -18,6 +18,21 @@ idf.py build
 idf.py -p COM3 flash monitor   # troque COM3 pela porta do seu ESP32
 ```
 
+### SSID/senha sem digitar no menuconfig
+
+Se preferir não deixar a senha em nenhum arquivo do projeto (nem no
+`sdkconfig`, que já é ignorado pelo git), exporte as variáveis de ambiente
+antes de buildar — elas têm prioridade sobre o que estiver no menuconfig:
+
+```bash
+export SSID="minharede"
+export WIFI_PASSWORD="minhasenha"
+idf.py build
+```
+
+No Windows (PowerShell): `$env:SSID = "minharede"` e
+`$env:WIFI_PASSWORD = "minhasenha"`, antes do `idf.py build`.
+
 No Linux/macOS a porta costuma ser algo como `/dev/ttyUSB0` ou
 `/dev/cu.usbserial-*`. Se você não souber qual é, pode deixar o `idf.py` sem
 `-p`: ele tenta achar sozinho na maioria dos casos.

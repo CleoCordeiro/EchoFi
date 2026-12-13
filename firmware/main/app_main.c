@@ -25,6 +25,18 @@
 
 static const char *TAG = "echofi";
 
+/* ECHOFI_WIFI_SSID_ENV/ECHOFI_WIFI_PASSWORD_ENV vêm do ambiente (ver
+ * main/CMakeLists.txt), quando ECHOFI_WIFI_SSID e ECHOFI_WIFI_PASSWORD
+ * estão exportadas no shell de quem builda. Sem elas, usa o Kconfig
+ * (idf.py menuconfig > EchoFi) normalmente. */
+#if defined(ECHOFI_WIFI_SSID_ENV) && defined(ECHOFI_WIFI_PASSWORD_ENV)
+#define ECHOFI_WIFI_SSID     ECHOFI_WIFI_SSID_ENV
+#define ECHOFI_WIFI_PASSWORD ECHOFI_WIFI_PASSWORD_ENV
+#else
+#define ECHOFI_WIFI_SSID     CONFIG_ECHOFI_WIFI_SSID
+#define ECHOFI_WIFI_PASSWORD CONFIG_ECHOFI_WIFI_PASSWORD
+#endif
+
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
 
@@ -70,9 +82,9 @@ static bool wifi_connect(void)
 
     wifi_config_t wifi_config = {
         .sta = {
-            .ssid = CONFIG_ECHOFI_WIFI_SSID,
-            .password = CONFIG_ECHOFI_WIFI_PASSWORD,
-            .threshold.authmode = strlen(CONFIG_ECHOFI_WIFI_PASSWORD) == 0
+            .ssid = ECHOFI_WIFI_SSID,
+            .password = ECHOFI_WIFI_PASSWORD,
+            .threshold.authmode = strlen(ECHOFI_WIFI_PASSWORD) == 0
                                        ? WIFI_AUTH_OPEN
                                        : WIFI_AUTH_WPA2_PSK,
         },

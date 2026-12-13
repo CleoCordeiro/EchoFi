@@ -8,9 +8,16 @@ menu "EchoFi"
             de 2,4 GHz. Isso é temporário: na Fase 3 isso vira um ajuste na
             página web do próprio ESP32, sem precisar regravar o firmware.
 
+            Para não digitar (nem deixar gravado aqui), exporte SSID e
+            WIFI_PASSWORD no shell antes de buildar — elas têm prioridade
+            sobre o que estiver neste menu (ver main/CMakeLists.txt).
+
     config ECHOFI_WIFI_PASSWORD
         string "Senha do Wi-Fi"
         default ""
+        help
+            Veja o aviso em ECHOFI_WIFI_SSID sobre usar variáveis de
+            ambiente em vez de digitar a senha aqui.
 
     config ECHOFI_MAXIMUM_RETRY
         int "Tentativas de reconexão"
