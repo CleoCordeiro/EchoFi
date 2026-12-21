@@ -51,9 +51,20 @@ mudam no menuconfig). Volume e quantidade de bipes também.
 `test_host/run.sh` testa (com gcc, sem ESP-IDF) o pré-processamento da foto,
 a regra de decisão e as regras de horário.
 
+## Controle local do ar
+
+`main/air_control.c` fala CoAP sobre DTLS 1.2 direto com o ar (sem nuvem):
+`GET`/`POST /power/vs/0` com CBOR `{"x.com.samsung.da.power": "On"|"Off"}`.
+Precisa do certificado de cliente que o ar já aceita (gerado no PC por
+`SmartThings-Local/setup_cert.py`): copie `client.pem` e `client.key` (a
+chave RSA, a do `client_fullchain.pem` é igual ao `client.pem`) para
+`firmware/certs/`. Eles ficam fora do git. Sem eles o ar é tratado como
+inalcançável e nada é desligado. O IP e a porta (49154) estão no menuconfig;
+a porta pode mudar quando o ar reinicia.
+
 ## Pendências
 
-- Controle local do ar (`main/air_control.c`): falta portar o cliente
-  CoAP/DTLS validado no PC. Até lá o ar é tratado como inalcançável e o
-  firmware não desliga nada.
+- O controle do ar foi escrito a partir das leituras feitas no ar do quarto
+  (`/power/vs/0` responde 2.05), mas o **comando de desligar ainda não foi
+  testado** e a redescoberta automática da porta não existe.
 - Este código ainda não foi compilado com o ESP-IDF real nem rodou na placa.

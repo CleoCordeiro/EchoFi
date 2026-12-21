@@ -7,19 +7,33 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
     set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
 endif()
 
+# Certificado de cliente do ar (CoAP/DTLS), gerado no PC por
+# SmartThings-Local/setup_cert.py. Fica fora do git (*.pem, *.key). Sem
+# ele o ar é tratado como inalcançável e nada é desligado.
+set(echofi_txt "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../certs/client.pem" AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../certs/client.key")
+    set(echofi_txt EMBED_TXTFILES "${CMAKE_CURRENT_SOURCE_DIR}/../certs/client.pem"
+                                  "${CMAKE_CURRENT_SOURCE_DIR}/../certs/client.key")
+endif()
+
 idf_component_register(
     SRCS "app_main.c" "schedule.c" "door_image.c" "door_camera.c"
          "door_detector.c" "door_nn.cc" "wifi_sta.c" "alert_audio.c"
          "setup_server.c" "air_control.c"
     INCLUDE_DIRS "."
     REQUIRES esp_wifi nvs_flash esp_netif esp_event esp_timer esp_http_server
-             esp_driver_i2s esp_driver_gpio
+             esp_driver_i2s esp_driver_gpio mbedtls
              esp32-camera esp-tflite-micro
     ${echofi_embed}
+    ${echofi_txt}
 )
 
 if(echofi_embed)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ECHOFI_HAS_MODEL=1)
+endif()
+if(echofi_txt)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ECHOFI_HAS_AIR_CERT=1)
 endif()
 
 # SSID/senha do Wi-Fi por variável de ambiente, para não precisar digitar
