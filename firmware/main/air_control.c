@@ -27,6 +27,7 @@
 #include "esp_random.h"
 #include "nvs.h"
 #include "esp_netif.h"
+#include "esp_wifi.h"
 #include "lwip/etharp.h"
 #include "lwip/sockets.h"
 #include "esp_timer.h"
@@ -204,11 +205,29 @@ static size_t coap_build(uint8_t *buf, uint16_t mid, const uint8_t token[4],
 
 /* Faz CoAP request e devolve o payload da resposta em out (código em
  * *code, formato 0.dd -> classe*32+dd). Retorna tamanho do payload ou -1. */
+static int coap_request_inner(air_conn_t *c, const char *const *path, int nseg,
+                              const uint8_t *payload, size_t plen, int tries,
+                              uint8_t *out, size_t out_max, int *code,
+                              uint8_t *req, uint8_t *rsp);
+
 static int coap_request(air_conn_t *c, const char *const *path, int nseg,
                         const uint8_t *payload, size_t plen,
                         int tries, uint8_t *out, size_t out_max, int *code)
 {
-    uint8_t req[MAX_PKT], rsp[MAX_PKT], token[4];
+    uint8_t *req = malloc(2 * MAX_PKT); /* heap: a pilha da main é pequena */
+    if (!req) return -1;
+    uint8_t *rsp = req + MAX_PKT;
+    int ret = coap_request_inner(c, path, nseg, payload, plen, tries, out, out_max, code, req, rsp);
+    free(req);
+    return ret;
+}
+
+static int coap_request_inner(air_conn_t *c, const char *const *path, int nseg,
+                              const uint8_t *payload, size_t plen, int tries,
+                              uint8_t *out, size_t out_max, int *code,
+                              uint8_t *req, uint8_t *rsp)
+{
+    uint8_t token[4];
     uint16_t mid = (uint16_t) esp_random();
     esp_fill_random(token, 4);
     size_t rlen = coap_build(req, mid, token, path, nseg, payload, plen);
@@ -323,12 +342,11 @@ static bool parse_discovery(const uint8_t *p, size_t n, char di[37], uint16_t *p
 
 /* Lê uma resposta de descoberta (se houver dentro do SO_RCVTIMEO do socket)
  * e acrescenta em out[] se for um aparelho novo. */
-static void rx_one(int sock, air_found_t *out, int *found, int max)
+static void rx_one(int sock, uint8_t *rsp, air_found_t *out, int *found, int max)
 {
-    uint8_t rsp[MAX_PKT];
     struct sockaddr_in src;
     socklen_t sl = sizeof src;
-    int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
+    int r = recvfrom(sock, rsp, MAX_PKT, 0, (struct sockaddr *) &src, &sl);
     if (r < 12 || *found >= max) return;
 
     size_t i = 4 + (rsp[0] & 0x0f);
@@ -376,7 +394,18 @@ static void set_rx_timeout(int sock, int ms)
 static int scan_impl(air_found_t *out, int max, const char *want_di)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
-    if (sock < 0) return 0;
+    uint8_t *rsp = malloc(MAX_PKT);
+    if (sock < 0 || !rsp) {
+        if (sock >= 0) close(sock);
+        free(rsp);
+        return 0;
+    }
+    /* Sem economia de energia do Wi-Fi durante a busca: com ela o rádio
+     * perde respostas curtas. Volta ao normal no fim. */
+    wifi_ps_type_t old_ps = WIFI_PS_MIN_MODEM;
+    esp_wifi_get_ps(&old_ps);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
 
@@ -390,31 +419,39 @@ static int scan_impl(air_found_t *out, int max, const char *want_di)
     size_t n = build_discovery(pkt, (uint16_t) esp_random(), token);
     sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
     set_rx_timeout(sock, 100);
-    for (int i = 0; i < 10 && found < max; i++) rx_one(sock, out, &found, max);
+    for (int i = 0; i < 10 && found < max; i++) rx_one(sock, rsp, out, &found, max);
     if (want_di && has_di(out, found, want_di)) goto done;
 
-    /* (2) varredura unicast da sub-rede */
+    /* (2) varredura unicast da sub-rede, em lotes de 8 IPs: a tabela ARP do
+     * lwIP só tem 10 entradas, então mandar 1 IP a cada 10 ms recicla a
+     * entrada antes de o aparelho responder ao ARP. Duas passadas. */
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t info;
     if (netif && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr) {
         uint32_t ip_h = ntohl(info.ip.addr);
         uint32_t base = ip_h & 0xFFFFFF00u; /* no máximo o /24 do próprio IP */
-        set_rx_timeout(sock, 10);           /* o timeout faz o papel do espaçamento */
-        for (uint32_t host = 1; host < 255 && found < max; host++) {
-            if ((base | host) == ip_h) continue;
-            struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT),
-                                    .sin_addr.s_addr = htonl(base | host)};
-            esp_fill_random(token, 8);
-            n = build_discovery(pkt, (uint16_t) esp_random(), token);
-            sendto(sock, pkt, n, 0, (struct sockaddr *) &u, sizeof u);
-            rx_one(sock, out, &found, max);
-            if (want_di && has_di(out, found, want_di)) goto done;
+        for (int pass = 0; pass < 2 && found < max; pass++) {
+            for (uint32_t first = 1; first < 255 && found < max; first += 8) {
+                for (uint32_t host = first; host < first + 8 && host < 255; host++) {
+                    if ((base | host) == ip_h) continue;
+                    struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT),
+                                            .sin_addr.s_addr = htonl(base | host)};
+                    esp_fill_random(token, 8);
+                    n = build_discovery(pkt, (uint16_t) esp_random(), token);
+                    sendto(sock, pkt, n, 0, (struct sockaddr *) &u, sizeof u);
+                }
+                set_rx_timeout(sock, 40);
+                for (int i = 0; i < 4 && found < max; i++) rx_one(sock, rsp, out, &found, max);
+                if (want_di && has_di(out, found, want_di)) goto done;
+            }
         }
         set_rx_timeout(sock, 200); /* respostas atrasadas */
-        for (int i = 0; i < 4 && found < max; i++) rx_one(sock, out, &found, max);
+        for (int i = 0; i < 4 && found < max; i++) rx_one(sock, rsp, out, &found, max);
     }
 done:
+    esp_wifi_set_ps(old_ps);
     close(sock);
+    free(rsp);
     return found;
 }
 

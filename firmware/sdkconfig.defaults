@@ -24,3 +24,6 @@ CONFIG_MBEDTLS_SHA1_C=y
 
 # Varredura da sub-rede recebe várias respostas UDP seguidas.
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+
+# coap_request/mbedTLS/DTLS usam bastante pilha na tarefa principal.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
