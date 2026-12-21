@@ -119,7 +119,7 @@ static esp_err_t status_handler(httpd_req_t *req)
 static esp_err_t air_scan_handler(httpd_req_t *req)
 {
     air_found_t f[8];
-    int n = air_scan(f, 8, 3000);
+    int n = air_scan(f, 8, 0);
     char sel[37];
     bool has = air_get_selected(sel);
     char *buf = malloc(2048);
