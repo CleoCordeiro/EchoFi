@@ -27,7 +27,9 @@ typedef struct {
     bool mac_ok;       /* MAC lido da tabela ARP depois da resposta */
 } air_found_t;
 
-/* Procura aparelhos OCF (ares, lavadora...) na rede por timeout_ms (~3000).
+/* Procura aparelhos OCF (ares, lavadora...) na rede: multicast + varredura
+ * unicast da sub-rede (~7 s; timeout_ms é ignorado). Só o multicast acha
+ * poucos aparelhos.
  * Preenche até max itens, sem repetidos. Retorna quantos achou. Precisa de
  * Wi-Fi conectado. Não depende do certificado: só mostra quem respondeu. */
 int air_scan(air_found_t *out, int max, int timeout_ms);

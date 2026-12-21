@@ -27,6 +27,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "nvs.h"
+#include "esp_netif.h"
 #include "lwip/etharp.h"
 #include "lwip/sockets.h"
 #include "esp_timer.h"
@@ -321,64 +322,107 @@ static bool parse_discovery(const uint8_t *p, size_t n, char di[37], uint16_t *p
     return have_di && have_port;
 }
 
-int air_scan(air_found_t *out, int max, int timeout_ms)
+/* Lê uma resposta de descoberta (se houver dentro do SO_RCVTIMEO do socket)
+ * e acrescenta em out[] se for um aparelho novo. */
+static void rx_one(int sock, air_found_t *out, int *found, int max)
+{
+    uint8_t rsp[MAX_PKT];
+    struct sockaddr_in src;
+    socklen_t sl = sizeof src;
+    int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
+    if (r < 12 || *found >= max) return;
+
+    size_t i = 4 + (rsp[0] & 0x0f);
+    while (i < (size_t) r && rsp[i] != 0xFF) { /* pula as options */
+        int d = rsp[i] >> 4, l = rsp[i] & 0x0f;
+        i++;
+        if (d == 13) i++; else if (d == 14) i += 2;
+        if (l == 13) { l = rsp[i] + 13; i++; } else if (l == 14) { l = ((rsp[i] << 8) | rsp[i + 1]) + 269; i += 2; }
+        i += l;
+    }
+    if (i >= (size_t) r) return;
+
+    air_found_t f = {0};
+    if (!parse_discovery(rsp + i + 1, r - (i + 1), f.di, &f.port)) return;
+    inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
+    for (int k = 0; k < *found; k++) if (strcmp(out[k].di, f.di) == 0) return;
+
+    struct eth_addr *eth = NULL;
+    const ip4_addr_t *ipr = NULL;
+    ip4_addr_t ip4 = {.addr = src.sin_addr.s_addr};
+    if (etharp_find_addr(NULL, &ip4, &eth, &ipr) >= 0 && eth) {
+        memcpy(f.mac, eth->addr, 6);
+        f.mac_ok = true;
+    }
+    out[(*found)++] = f;
+}
+
+static bool has_di(const air_found_t *out, int found, const char *di)
+{
+    for (int i = 0; i < found; i++) if (strcmp(out[i].di, di) == 0) return true;
+    return false;
+}
+
+static void set_rx_timeout(int sock, int ms)
+{
+    struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000};
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+}
+
+/* Descoberta em duas etapas, porque só o multicast acha poucos aparelhos
+ * (testado: 1 de 4): (1) multicast; (2) o MESMO GET /oic/res?rt=oic.r.doxm
+ * por unicast na 5683 para cada IP da sub-rede (/24 do próprio IP), 10 ms
+ * entre envios, lendo as respostas no meio (~6 s). Para cedo se achar
+ * want_di. */
+static int scan_impl(air_found_t *out, int max, const char *want_di)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
     if (sock < 0) return 0;
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
-    struct timeval tv = {.tv_sec = 0, .tv_usec = 200000};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-
-    struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT)};
-    inet_pton(AF_INET, OCF_MCAST_ADDR, &dst.sin_addr);
 
     int found = 0;
-    int64_t end = esp_timer_get_time() + (int64_t) timeout_ms * 1000;
-    int64_t next_send = 0;
-    while (esp_timer_get_time() < end && found < max) {
-        if (esp_timer_get_time() >= next_send) {
-            uint8_t pkt[48], token[8];
+    uint8_t pkt[48], token[8];
+
+    /* (1) multicast */
+    struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT)};
+    inet_pton(AF_INET, OCF_MCAST_ADDR, &dst.sin_addr);
+    esp_fill_random(token, 8);
+    size_t n = build_discovery(pkt, (uint16_t) esp_random(), token);
+    sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
+    set_rx_timeout(sock, 100);
+    for (int i = 0; i < 10 && found < max; i++) rx_one(sock, out, &found, max);
+    if (want_di && has_di(out, found, want_di)) goto done;
+
+    /* (2) varredura unicast da sub-rede */
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    if (netif && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr) {
+        uint32_t ip_h = ntohl(info.ip.addr);
+        uint32_t base = ip_h & 0xFFFFFF00u; /* no máximo o /24 do próprio IP */
+        set_rx_timeout(sock, 10);           /* o timeout faz o papel do espaçamento */
+        for (uint32_t host = 1; host < 255 && found < max; host++) {
+            if ((base | host) == ip_h) continue;
+            struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT),
+                                    .sin_addr.s_addr = htonl(base | host)};
             esp_fill_random(token, 8);
-            size_t n = build_discovery(pkt, (uint16_t) esp_random(), token);
-            sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
-            next_send = esp_timer_get_time() + 1000000; /* 1 envio por segundo */
+            n = build_discovery(pkt, (uint16_t) esp_random(), token);
+            sendto(sock, pkt, n, 0, (struct sockaddr *) &u, sizeof u);
+            rx_one(sock, out, &found, max);
+            if (want_di && has_di(out, found, want_di)) goto done;
         }
-        uint8_t rsp[MAX_PKT];
-        struct sockaddr_in src;
-        socklen_t sl = sizeof src;
-        int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
-        if (r < 12) continue;
-
-        size_t i = 4 + (rsp[0] & 0x0f);
-        while (i < (size_t) r && rsp[i] != 0xFF) { /* pula as options */
-            int d = rsp[i] >> 4, l = rsp[i] & 0x0f;
-            i++;
-            if (d == 13) i++; else if (d == 14) i += 2;
-            if (l == 13) { l = rsp[i] + 13; i++; } else if (l == 14) { l = ((rsp[i] << 8) | rsp[i + 1]) + 269; i += 2; }
-            i += l;
-        }
-        if (i >= (size_t) r) continue;
-
-        air_found_t f = {0};
-        if (!parse_discovery(rsp + i + 1, r - (i + 1), f.di, &f.port)) continue;
-        inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
-
-        bool dup = false;
-        for (int k = 0; k < found; k++) if (strcmp(out[k].di, f.di) == 0) dup = true;
-        if (dup) continue;
-
-        struct eth_addr *eth = NULL;
-        const ip4_addr_t *ipr = NULL;
-        ip4_addr_t ip4 = {.addr = src.sin_addr.s_addr};
-        if (etharp_find_addr(NULL, &ip4, &eth, &ipr) >= 0 && eth) {
-            memcpy(f.mac, eth->addr, 6);
-            f.mac_ok = true;
-        }
-        out[found++] = f;
+        set_rx_timeout(sock, 200); /* respostas atrasadas */
+        for (int i = 0; i < 4 && found < max; i++) rx_one(sock, out, &found, max);
     }
+done:
     close(sock);
     return found;
+}
+
+int air_scan(air_found_t *out, int max, int timeout_ms)
+{
+    (void) timeout_ms; /* a varredura leva ~7 s; o parâmetro ficou por compatibilidade */
+    return scan_impl(out, max, NULL);
 }
 
 /* di escolhido: NVS (página de configuração) > Kconfig. */
@@ -415,7 +459,7 @@ static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool for
         return true;
     }
     air_found_t found[8];
-    int n = air_scan(found, 8, 3000);
+    int n = scan_impl(found, 8, di);
     for (int i = 0; i < n; i++) {
         if (strcmp(found[i].di, di) == 0) {
             s_cache.valid = true;
