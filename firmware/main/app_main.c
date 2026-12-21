@@ -145,6 +145,17 @@ void app_main(void)
         setup_server_run(CONFIG_ECHOFI_SETUP_WINDOW_S);
     }
 
+#if CONFIG_ECHOFI_AIR_SELFTEST
+    if (manual_start) {
+        air_power_t p = air_get_power();
+        ESP_LOGW(TAG, "AUTOTESTE do ar: estado lido = %d (1 ligado, 0 desligado, -1 erro)", (int) p);
+        if (p == AIR_ON) {
+            bool ok = air_turn_off();
+            ESP_LOGW(TAG, "AUTOTESTE do ar: desligar %s", ok ? "OK (confirmado)" : "FALHOU");
+        }
+    }
+#endif
+
     if (s_rtc.phase == PHASE_NORMAL && in_quiet_now()) {
         sleep_for(schedule_seconds_until_hour(time(NULL), CONFIG_ECHOFI_QUIET_END_H));
     }

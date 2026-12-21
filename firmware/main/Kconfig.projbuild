@@ -118,6 +118,13 @@ menu "EchoFi"
         default 6
         depends on ECHOFI_SPEAKER_ENABLE
 
+    config ECHOFI_AIR_SELFTEST
+        bool "Teste do ar ao ligar (só para validar a integração)"
+        default n
+        help
+            Ao ligar/reiniciar a placa, lê o estado do ar e, se estiver
+            ligado, manda desligar e confere. Deixe desligado no uso normal.
+
     config ECHOFI_AIR_IP
         string "IP do ar-condicionado"
         default "192.168.1.106"
