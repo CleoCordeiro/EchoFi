@@ -34,8 +34,7 @@ button,input{font:inherit;border:1px solid #334156;border-radius:11px;background
 <label>Fotos por toque<div><select id=tcount><option>1</option><option>3</option><option>5</option></select></div></label>
 <div class=row><button type=button id=topen>Porta aberta</button><button type=button id=tclosed>Porta fechada</button></div>
 <p id=tstat></p>
-<button type=button id=troi>Baixar roi.json (área da porta)</button>
-<p>Guarde as fotos nas pastas <b>data/door/open</b> (abertas) e <b>data/door/closed</b> (fechadas) e o roi.json em <b>data/door</b>. Depois rode <b>tools/door_model/train.py</b>.</p>
+<p>Não mexa na área da porta entre as fotos de uma série. Depois, no PC, rode <b>tools/door_model/import_downloads.py --src Downloads --ip 192.168.4.1</b> (com o PC na rede EchoFi-Config) e então <b>train.py</b>.</p>
 </div></details>
 <details><summary><div class=icon> <svg class="lucide lucide-clock-3" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 6v6h4" /> </svg></div><div>Horários e intervalos<small id=schedule></small></div> <svg class="lucide lucide-chevron-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m6 9 6 6 6-6" /> </svg></summary><div class=body>
 <div class=row><label>Verificar a cada<div><input name=interval type=number min=1 max=120 required value=10><span>min</span></div></label><label>2ª foto após<div><input name=delay type=number min=1 max=30 required value=3><span>min</span></div></label></div>
@@ -110,13 +109,11 @@ try{let x=await post('/api/save',o);if(x.ok){live=false;toast('Salvo. A placa es
 // estado inicial
 j('/api/state').then(x=>{st=x;ssid=x.ssid;f.interval.value=x.interval_min;f.delay.value=x.recheck_min;f.start.value=x.quiet_start;f.end.value=x.quiet_end;f.sound.value=x.volume;r=[x.roi.x,x.roi.y,x.roi.w,x.roi.h];saved=r.slice();airSel=x.air;remain=x.remaining_s;tickAt=Date.now();$('#pwl').firstChild.textContent='Senha de '+ssid;nets=ssid?[{ssid,ch:'—',open:false,sec:'rede atual',rssi:-60}]:[];renderNets();draw();update();renderAirs();if(x.sta&&x.sta.ok)showSta(1,'Conectado a '+x.sta.ssid,'IP da placa '+x.sta.ip+' · '+x.sta.rssi+' dBm');nextShot()}).catch(()=>toast('Não consegui ler a placa. Recarregue a página.'))
 
-// fotos de treino (baixam direto no aparelho)
-const tn={open:0,closed:0}
-const stamp=()=>{let t=new Date(),z=n=>String(n).padStart(2,'0');return t.getFullYear()+z(t.getMonth()+1)+z(t.getDate())+'-'+z(t.getHours())+z(t.getMinutes())+z(t.getSeconds())}
-function save(blob,name){let u=URL.createObjectURL(blob),l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
+// fotos de treino: a placa devolve o arquivo já com o nome certo (open_/closed_...pgm)
+let tn={open:0,closed:0}
+function grab(label){let l=document.createElement('a');l.href='/snap.pgm?label='+label;l.download='';document.body.appendChild(l);l.click();l.remove()}
 async function shots(label){let n=+$('#tcount').value,bs=[$('#topen'),$('#tclosed')];bs.forEach(b=>b.disabled=true)
-for(let i=0;i<n;i++){try{let x=await fetch('/snap.pgm');if(!x.ok)throw 0;save(await x.blob(),label+'_'+stamp()+'_'+(i+1)+'.pgm');tn[label]++;$('#tstat').textContent='Nesta sessão: '+tn.open+' abertas · '+tn.closed+' fechadas'}catch{toast('A foto falhou. Tente de novo.');break}await new Promise(z=>setTimeout(z,500))}
+for(let i=0;i<n;i++){grab(label);tn[label]++;$('#tstat').textContent='Nesta sessão: '+tn.open+' abertas · '+tn.closed+' fechadas';ping(true);await new Promise(z=>setTimeout(z,2200))}
 bs.forEach(b=>b.disabled=false)}
 $('#topen').onclick=()=>shots('open');$('#tclosed').onclick=()=>shots('closed')
-$('#troi').onclick=()=>save(new Blob([JSON.stringify({x:r[0],y:r[1],w:r[2],h:r[3]})],{type:'application/json'}),'roi.json')
 </script></html>

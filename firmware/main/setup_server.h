@@ -8,7 +8,8 @@
 /* Liga a câmera, sobe o servidor e fica `seconds` segundos. Páginas:
  *   /            prévia ao vivo + formulário da região da porta (ROI)
  *   /snap.jpg    prévia com a ROI desenhada
- *   /snap.pgm    foto crua em tons de cinza (usada pelo tools/capture_door.py)
+ *   /snap.pgm    foto crua em tons de cinza; com ?label=open|closed baixa como
+ *                arquivo <label>_<AAAAMMDD-HH>_<MMSS>.pgm (fotos de treino)
  *   /roi?x=&y=&w=&h=  grava a ROI (porcentagem da imagem)
  *   /air/scan    JSON com os aparelhos OCF da rede e o ar escolhido
  *   /air/select?di=  escolhe o ar (grava na NVS)
