@@ -22,8 +22,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "nvs.h"
+#include "lwip/etharp.h"
+#include "lwip/sockets.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -41,9 +45,20 @@ static const char *TAG = "air";
 #define CBOR_CT   60
 #define MAX_PKT   1100
 
+static const char *const POWER_PATH[] = {"power", "vs", "0"};
+static const char *const OICD_PATH[] = {"oic", "d"};
+
 #ifdef ECHOFI_HAS_AIR_CERT
 extern const char cert_start[] asm("_binary_client_pem_start");
 extern const char key_start[] asm("_binary_client_key_start");
+
+/* Último IP/porta do ar escolhido, guardado entre deep sleeps. */
+static RTC_DATA_ATTR struct {
+    bool valid;
+    char di[37];
+    char ip[16];
+    uint16_t port;
+} s_cache;
 
 typedef struct {
     mbedtls_net_context net;
@@ -88,7 +103,7 @@ static void conn_free(air_conn_t *c)
     free(c);
 }
 
-static air_conn_t *conn_open(void)
+static air_conn_t *conn_open(const char *ip, uint16_t port_num)
 {
     air_conn_t *c = calloc(1, sizeof *c);
     if (!c) return NULL;
@@ -102,7 +117,7 @@ static air_conn_t *conn_open(void)
 
     static const int suites[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0};
     char port[8];
-    snprintf(port, sizeof port, "%d", CONFIG_ECHOFI_AIR_PORT);
+    snprintf(port, sizeof port, "%u", port_num);
     int ret;
 
     if ((ret = mbedtls_ctr_drbg_seed(&c->drbg, mbedtls_entropy_func, &c->entropy, NULL, 0)) != 0 ||
@@ -130,8 +145,8 @@ static air_conn_t *conn_open(void)
     mbedtls_ssl_set_mtu(&c->ssl, 1200);
     mbedtls_ssl_set_timer_cb(&c->ssl, c, timer_set, timer_get);
 
-    if ((ret = mbedtls_net_connect(&c->net, CONFIG_ECHOFI_AIR_IP, port, MBEDTLS_NET_PROTO_UDP)) != 0) {
-        ESP_LOGE(TAG, "UDP para %s:%s falhou: -0x%04x", CONFIG_ECHOFI_AIR_IP, port, -ret);
+    if ((ret = mbedtls_net_connect(&c->net, ip, port, MBEDTLS_NET_PROTO_UDP)) != 0) {
+        ESP_LOGE(TAG, "UDP para %s:%s falhou: -0x%04x", ip, port, -ret);
         goto fail;
     }
     mbedtls_ssl_set_bio(&c->ssl, &c->net, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
@@ -159,8 +174,9 @@ static size_t put_opt(uint8_t *p, int *last, int num, const uint8_t *val, size_t
     return 1 + len;
 }
 
-/* Monta GET (payload==NULL) ou POST de /power/vs/0. Devolve o tamanho. */
+/* Monta GET (payload==NULL) ou POST do caminho dado. Devolve o tamanho. */
 static size_t coap_build(uint8_t *buf, uint16_t mid, const uint8_t token[4],
+                         const char *const *path, int nseg,
                          const uint8_t *payload, size_t plen)
 {
     size_t n = 0;
@@ -171,9 +187,9 @@ static size_t coap_build(uint8_t *buf, uint16_t mid, const uint8_t token[4],
     memcpy(buf + n, token, 4);
     n += 4;
     int last = 0;
-    n += put_opt(buf + n, &last, 11, (const uint8_t *) "power", 5);
-    n += put_opt(buf + n, &last, 11, (const uint8_t *) "vs", 2);
-    n += put_opt(buf + n, &last, 11, (const uint8_t *) "0", 1);
+    for (int i = 0; i < nseg; i++) {
+        n += put_opt(buf + n, &last, 11, (const uint8_t *) path[i], strlen(path[i]));
+    }
     const uint8_t ct = CBOR_CT;
     if (payload) n += put_opt(buf + n, &last, 12, &ct, 1); /* Content-Format */
     n += put_opt(buf + n, &last, 17, &ct, 1);              /* Accept */
@@ -187,13 +203,14 @@ static size_t coap_build(uint8_t *buf, uint16_t mid, const uint8_t token[4],
 
 /* Faz CoAP request e devolve o payload da resposta em out (código em
  * *code, formato 0.dd -> classe*32+dd). Retorna tamanho do payload ou -1. */
-static int coap_request(air_conn_t *c, const uint8_t *payload, size_t plen,
+static int coap_request(air_conn_t *c, const char *const *path, int nseg,
+                        const uint8_t *payload, size_t plen,
                         int tries, uint8_t *out, size_t out_max, int *code)
 {
     uint8_t req[MAX_PKT], rsp[MAX_PKT], token[4];
     uint16_t mid = (uint16_t) esp_random();
     esp_fill_random(token, 4);
-    size_t rlen = coap_build(req, mid, token, payload, plen);
+    size_t rlen = coap_build(req, mid, token, path, nseg, payload, plen);
 
     for (int t = 0; t < tries; t++) {
         if (mbedtls_ssl_write(&c->ssl, req, rlen) < 0) return -1;
@@ -255,7 +272,7 @@ static air_power_t read_power(air_conn_t *c)
 {
     uint8_t body[256];
     int code = 0;
-    int n = coap_request(c, NULL, 0, 3, body, sizeof body, &code);
+    int n = coap_request(c, POWER_PATH, 3, NULL, 0, 3, body, sizeof body, &code);
     if (n < 0 || code != 205) {
         ESP_LOGW(TAG, "GET /power/vs/0 falhou (n=%d, código %d.%02d)", n, code / 100, code % 100);
         return AIR_ERROR;
@@ -264,9 +281,209 @@ static air_power_t read_power(air_conn_t *c)
     return p < 0 ? AIR_ERROR : (p ? AIR_ON : AIR_OFF);
 }
 
+/* ---- Descoberta OCF (multicast) e escolha do ar pelo di ---- */
+
+#define OCF_MCAST_ADDR "224.0.1.187"
+#define OCF_MCAST_PORT 5683
+
+/* GET /oic/res?rt=oic.r.doxm, NON, Accept CBOR: cada aparelho responde em
+ * um datagrama só (~174 bytes) com o di e a porta segura. */
+static size_t build_discovery(uint8_t *b, uint16_t mid, const uint8_t token[8])
+{
+    size_t n = 0;
+    b[n++] = 0x58; b[n++] = 0x01; b[n++] = mid >> 8; b[n++] = mid & 0xff;
+    memcpy(b + n, token, 8); n += 8;
+    b[n++] = 0xb3; memcpy(b + n, "oic", 3); n += 3;
+    b[n++] = 0x03; memcpy(b + n, "res", 3); n += 3;
+    b[n++] = 0x4d; b[n++] = 0x00; memcpy(b + n, "rt=oic.r.doxm", 13); n += 13;
+    b[n++] = 0x21; b[n++] = 0x3c;
+    return n;
+}
+
+/* Extrai o di (texto de 36 chars) e a porta segura do CBOR da resposta.
+ * Procura as chaves no byte stream (o mapa vem com tamanho indefinido). */
+static bool parse_discovery(const uint8_t *p, size_t n, char di[37], uint16_t *port)
+{
+    bool have_di = false, have_port = false;
+    for (size_t i = 0; i + 5 < n; i++) {
+        if (!have_di && p[i] == 0x62 && p[i + 1] == 'd' && p[i + 2] == 'i' && p[i + 3] == 0x78 &&
+            p[i + 4] == 36 && i + 5 + 36 <= n) {
+            memcpy(di, p + i + 5, 36);
+            di[36] = 0;
+            have_di = true;
+        }
+        if (!have_port && p[i] == 0x64 && memcmp(p + i + 1, "port", 4) == 0 && i + 7 < n) {
+            if (p[i + 5] == 0x19) { *port = (p[i + 6] << 8) | p[i + 7]; have_port = true; }
+            else if (p[i + 5] == 0x18) { *port = p[i + 6]; have_port = true; }
+        }
+    }
+    return have_di && have_port;
+}
+
+int air_scan(air_found_t *out, int max, int timeout_ms)
+{
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    if (sock < 0) return 0;
+    uint8_t ttl = 1;
+    setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
+    struct timeval tv = {.tv_sec = 0, .tv_usec = 200000};
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT)};
+    inet_pton(AF_INET, OCF_MCAST_ADDR, &dst.sin_addr);
+
+    int found = 0;
+    int64_t end = esp_timer_get_time() + (int64_t) timeout_ms * 1000;
+    int64_t next_send = 0;
+    while (esp_timer_get_time() < end && found < max) {
+        if (esp_timer_get_time() >= next_send) {
+            uint8_t pkt[48], token[8];
+            esp_fill_random(token, 8);
+            size_t n = build_discovery(pkt, (uint16_t) esp_random(), token);
+            sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
+            next_send = esp_timer_get_time() + 1000000; /* 1 envio por segundo */
+        }
+        uint8_t rsp[MAX_PKT];
+        struct sockaddr_in src;
+        socklen_t sl = sizeof src;
+        int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
+        if (r < 12) continue;
+
+        size_t i = 4 + (rsp[0] & 0x0f);
+        while (i < (size_t) r && rsp[i] != 0xFF) { /* pula as options */
+            int d = rsp[i] >> 4, l = rsp[i] & 0x0f;
+            i++;
+            if (d == 13) i++; else if (d == 14) i += 2;
+            if (l == 13) { l = rsp[i] + 13; i++; } else if (l == 14) { l = ((rsp[i] << 8) | rsp[i + 1]) + 269; i += 2; }
+            i += l;
+        }
+        if (i >= (size_t) r) continue;
+
+        air_found_t f = {0};
+        if (!parse_discovery(rsp + i + 1, r - (i + 1), f.di, &f.port)) continue;
+        inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
+
+        bool dup = false;
+        for (int k = 0; k < found; k++) if (strcmp(out[k].di, f.di) == 0) dup = true;
+        if (dup) continue;
+
+        struct eth_addr *eth = NULL;
+        const ip4_addr_t *ipr = NULL;
+        ip4_addr_t ip4 = {.addr = src.sin_addr.s_addr};
+        if (etharp_find_addr(NULL, &ip4, &eth, &ipr) >= 0 && eth) {
+            memcpy(f.mac, eth->addr, 6);
+            f.mac_ok = true;
+        }
+        out[found++] = f;
+    }
+    close(sock);
+    return found;
+}
+
+/* di escolhido: NVS (página de configuração) > Kconfig. */
+bool air_get_selected(char di[37])
+{
+    nvs_handle_t h;
+    di[0] = 0;
+    if (nvs_open("echofi", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = 37;
+        if (nvs_get_str(h, "air_di", di, &len) != ESP_OK) di[0] = 0;
+        nvs_close(h);
+    }
+    if (di[0] == 0 && strlen(CONFIG_ECHOFI_AIR_DI) == 36) strcpy(di, CONFIG_ECHOFI_AIR_DI);
+    return di[0] != 0;
+}
+
+bool air_select(const char *di)
+{
+    if (!di || strlen(di) != 36) return false;
+    nvs_handle_t h;
+    if (nvs_open("echofi", NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_str(h, "air_di", di) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    memset(&s_cache, 0, sizeof s_cache); /* esquece o IP do ar anterior */
+    return ok;
+}
+
+/* Acha o IP/porta atuais do ar escolhido. force=true ignora o cache. */
+static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool force)
+{
+    if (!force && s_cache.valid && strcmp(s_cache.di, di) == 0) {
+        strcpy(ip, s_cache.ip);
+        *port = s_cache.port;
+        return true;
+    }
+    air_found_t found[8];
+    int n = air_scan(found, 8, 3000);
+    for (int i = 0; i < n; i++) {
+        if (strcmp(found[i].di, di) == 0) {
+            s_cache.valid = true;
+            strcpy(s_cache.di, di);
+            strcpy(s_cache.ip, found[i].ip);
+            s_cache.port = found[i].port;
+            strcpy(ip, found[i].ip);
+            *port = found[i].port;
+            ESP_LOGI(TAG, "ar %s achado em %s:%u", di, ip, *port);
+            return true;
+        }
+    }
+    s_cache.valid = false;
+    ESP_LOGW(TAG, "ar %s não apareceu na busca (%d aparelhos responderam)", di, n);
+    return false;
+}
+
+/* Confere, dentro da conexão segura, que o aparelho é mesmo o escolhido:
+ * se o IP do cache passou a ser de outro ar, NÃO mandamos comando. */
+static bool verify_identity(air_conn_t *c, const char *di)
+{
+    uint8_t body[300];
+    int code = 0;
+    int n = coap_request(c, OICD_PATH, 2, NULL, 0, 3, body, sizeof body, &code);
+    if (n <= 0 || code != 205) return false;
+    char got[37];
+    for (int i = 0; i + 5 + 36 <= n; i++) {
+        if (body[i] == 0x62 && body[i + 1] == 'd' && body[i + 2] == 'i' && body[i + 3] == 0x78 && body[i + 4] == 36) {
+            memcpy(got, body + i + 5, 36);
+            got[36] = 0;
+            return strcmp(got, di) == 0;
+        }
+    }
+    return false;
+}
+
+/* Conexão já confirmada como sendo o ar escolhido. */
+static air_conn_t *open_selected(void)
+{
+    char di[37];
+    char ip[16] = "";
+    uint16_t port = 0;
+    bool have_di = air_get_selected(di);
+
+    if (!have_di) {
+        if (strlen(CONFIG_ECHOFI_AIR_IP) == 0) {
+            ESP_LOGW(TAG, "nenhum ar escolhido (use a busca na página de configuração)");
+            return NULL;
+        }
+        /* modo legado: IP fixo do menuconfig, sem conferir o di */
+        return conn_open(CONFIG_ECHOFI_AIR_IP, CONFIG_ECHOFI_AIR_PORT);
+    }
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (!resolve_target(di, ip, &port, attempt > 0)) continue;
+        air_conn_t *c = conn_open(ip, port);
+        if (c && verify_identity(c, di)) return c;
+        if (c) {
+            ESP_LOGW(TAG, "%s:%u não é o ar escolhido; vou procurar de novo", ip, port);
+            conn_free(c);
+        }
+        s_cache.valid = false;
+    }
+    return NULL;
+}
+
 air_power_t air_get_power(void)
 {
-    air_conn_t *c = conn_open();
+    air_conn_t *c = open_selected();
     if (!c) return AIR_ERROR;
     air_power_t p = read_power(c);
     ESP_LOGI(TAG, "ar: %s", p == AIR_ON ? "ligado" : p == AIR_OFF ? "desligado" : "?");
@@ -276,7 +493,7 @@ air_power_t air_get_power(void)
 
 bool air_turn_off(void)
 {
-    air_conn_t *c = conn_open();
+    air_conn_t *c = open_selected();
     if (!c) return false;
 
     /* {"x.com.samsung.da.power": "Off"} em CBOR */
@@ -292,7 +509,7 @@ bool air_turn_off(void)
 
     uint8_t body[256];
     int code = 0;
-    int r = coap_request(c, cbor, n, 1, body, sizeof body, &code);
+    int r = coap_request(c, POWER_PATH, 3, cbor, n, 1, body, sizeof body, &code);
     bool ok = false;
     if (r >= 0 && code >= 200 && code < 300) {
         for (int i = 0; i < 3 && !ok; i++) { /* confirma lendo de volta */
@@ -308,6 +525,15 @@ bool air_turn_off(void)
 }
 
 #else /* sem certificado */
+
+int air_scan(air_found_t *out, int max, int timeout_ms)
+{
+    (void) out; (void) max; (void) timeout_ms;
+    return 0;
+}
+
+bool air_get_selected(char di[37]) { di[0] = 0; return false; }
+bool air_select(const char *di) { (void) di; return false; }
 
 air_power_t air_get_power(void)
 {
