@@ -386,6 +386,24 @@ static void set_rx_timeout(int sock, int ms)
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 }
 
+/* Lê respostas por `ms` milissegundos de relógio (não por número de leituras). */
+static void drain_for(int sock, uint8_t *rsp, air_found_t *out, int *found, int max, int ms)
+{
+    int64_t end = esp_timer_get_time() + (int64_t) ms * 1000;
+    set_rx_timeout(sock, 20);
+    while (esp_timer_get_time() < end && *found < max) rx_one(sock, rsp, out, found, max);
+}
+
+static void send_discovery_unicast(int sock, uint32_t ip_net_order)
+{
+    uint8_t pkt[48], token[8];
+    esp_fill_random(token, 8);
+    size_t n = build_discovery(pkt, (uint16_t) esp_random(), token);
+    struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT),
+                            .sin_addr.s_addr = ip_net_order};
+    sendto(sock, pkt, n, 0, (struct sockaddr *) &u, sizeof u);
+}
+
 /* Descoberta em duas etapas, porque só o multicast acha poucos aparelhos
  * (testado: 1 de 4): (1) multicast; (2) o MESMO GET /oic/res?rt=oic.r.doxm
  * por unicast na 5683 para cada IP da sub-rede (/24 do próprio IP), 10 ms
@@ -412,6 +430,25 @@ static int scan_impl(air_found_t *out, int max, const char *want_di)
     int found = 0;
     uint8_t pkt[48], token[8];
 
+    /* (0) último IP conhecido deste ar (NVS): uma sondagem rápida */
+    if (want_di) {
+        char last[16] = "";
+        nvs_handle_t h;
+        if (nvs_open("echofi", NVS_READONLY, &h) == ESP_OK) {
+            size_t len = sizeof last;
+            if (nvs_get_str(h, "air_ip", last, &len) != ESP_OK) last[0] = 0;
+            nvs_close(h);
+        }
+        struct in_addr ia;
+        if (last[0] && inet_pton(AF_INET, last, &ia) == 1) {
+            send_discovery_unicast(sock, ia.s_addr);
+            drain_for(sock, rsp, out, &found, max, 150);
+            send_discovery_unicast(sock, ia.s_addr);
+            drain_for(sock, rsp, out, &found, max, 300);
+            if (has_di(out, found, want_di)) goto done;
+        }
+    }
+
     /* (1) multicast */
     struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT)};
     inet_pton(AF_INET, OCF_MCAST_ADDR, &dst.sin_addr);
@@ -422,31 +459,26 @@ static int scan_impl(air_found_t *out, int max, const char *want_di)
     for (int i = 0; i < 10 && found < max; i++) rx_one(sock, rsp, out, &found, max);
     if (want_di && has_di(out, found, want_di)) goto done;
 
-    /* (2) varredura unicast da sub-rede, em lotes de 8 IPs: a tabela ARP do
-     * lwIP só tem 10 entradas, então mandar 1 IP a cada 10 ms recicla a
-     * entrada antes de o aparelho responder ao ARP. Duas passadas. */
+    /* (2) varredura unicast da sub-rede, em lotes de 8 IPs. O lwIP não
+     * enfileira o pacote enquanto resolve o ARP (o 1º envio só dispara a
+     * pergunta ARP e é descartado), e a tabela ARP tem 10 entradas. Por
+     * isso cada lote é enviado duas vezes: a 1ª resolve o ARP, a 2ª, ~150 ms
+     * depois e antes de a entrada ser reciclada, entrega a pergunta. */
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t info;
     if (netif && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr) {
         uint32_t ip_h = ntohl(info.ip.addr);
         uint32_t base = ip_h & 0xFFFFFF00u; /* no máximo o /24 do próprio IP */
-        for (int pass = 0; pass < 2 && found < max; pass++) {
-            for (uint32_t first = 1; first < 255 && found < max; first += 8) {
+        for (uint32_t first = 1; first < 255 && found < max; first += 8) {
+            for (int round = 0; round < 2; round++) {
                 for (uint32_t host = first; host < first + 8 && host < 255; host++) {
                     if ((base | host) == ip_h) continue;
-                    struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(OCF_MCAST_PORT),
-                                            .sin_addr.s_addr = htonl(base | host)};
-                    esp_fill_random(token, 8);
-                    n = build_discovery(pkt, (uint16_t) esp_random(), token);
-                    sendto(sock, pkt, n, 0, (struct sockaddr *) &u, sizeof u);
+                    send_discovery_unicast(sock, htonl(base | host));
                 }
-                set_rx_timeout(sock, 40);
-                for (int i = 0; i < 4 && found < max; i++) rx_one(sock, rsp, out, &found, max);
-                if (want_di && has_di(out, found, want_di)) goto done;
+                drain_for(sock, rsp, out, &found, max, round == 0 ? 150 : 250);
             }
+            if (want_di && has_di(out, found, want_di)) goto done;
         }
-        set_rx_timeout(sock, 200); /* respostas atrasadas */
-        for (int i = 0; i < 4 && found < max; i++) rx_one(sock, rsp, out, &found, max);
     }
 done:
     esp_wifi_set_ps(old_ps);
@@ -505,6 +537,12 @@ static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool for
             strcpy(ip, found[i].ip);
             *port = found[i].port;
             ESP_LOGI(TAG, "ar %s achado em %s:%u", di, ip, *port);
+            nvs_handle_t h;
+            if (nvs_open("echofi", NVS_READWRITE, &h) == ESP_OK) {
+                nvs_set_str(h, "air_ip", ip);
+                nvs_commit(h);
+                nvs_close(h);
+            }
             return true;
         }
     }
