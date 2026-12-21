@@ -149,8 +149,8 @@ static esp_err_t air_scan_handler(httpd_req_t *req)
                      f[i].mac[2], f[i].mac[3], f[i].mac[4], f[i].mac[5]);
         }
         o += snprintf(buf + o, 2048 - o,
-                      "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"mac\":\"%s\"}",
-                      i ? "," : "", f[i].di, f[i].ip, f[i].port, mac);
+                      "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"mac\":\"%s\",\"mac_ok\":%s}",
+                      i ? "," : "", f[i].di, f[i].ip, f[i].port, mac, f[i].mac_ok ? "true" : "false");
     }
     snprintf(buf + o, 2048 - o, "]}");
     httpd_resp_set_type(req, "application/json");

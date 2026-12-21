@@ -91,7 +91,7 @@ function renderAirs(){$('#airs').innerHTML=airs.map((x,i)=>{let k=KNOWN[x.di],ac
 let s=airs.find(x=>x.di===airSel);$('#airText').textContent=airSel?(s?airName(s):KNOWN[airSel]?KNOWN[airSel][0]:'di …'+airSel.slice(-4)):'Nenhum ar escolhido'}
 $('#airs').onclick=async e=>{let c=e.target.closest('.ac');if(!c||c.getAttribute('aria-disabled'))return;let x=airs[c.dataset.i];try{await j('/air/select?di='+x.di);airSel=x.di;renderAirs();toast(airName(x)+' escolhido')}catch{toast('Não consegui gravar o ar')}}
 $('#scan').onclick=async()=>{if(!st.sta||!st.sta.ok){toast('Conecte o Wi-Fi da casa primeiro (cartão acima)');$('details').open=true;return}
-let b=$('#scan');b.disabled=true;b.lastChild.textContent='Buscando ares…';try{let x=await j('/air/scan');airs=x.found;if(x.selected)airSel=x.selected;$('#ahead').hidden=false;$('#ahead').textContent=airs.length?'Encontrados ('+airs.length+')':'Nenhum aparelho respondeu. Confira se o ar está ligado e no mesmo Wi-Fi.';renderAirs()}catch{toast('A busca de ares falhou')}b.disabled=false;b.lastChild.textContent='Buscar ares na rede'}
+let b=$('#scan');b.disabled=true;b.lastChild.textContent='Buscando ares… (até 15 s)';try{let x=await j('/air/scan');airs=x.found;if(x.selected)airSel=x.selected;$('#ahead').hidden=false;$('#ahead').textContent=airs.length?'Encontrados ('+airs.length+'). Não viu o seu ar? Busque de novo.':'Nenhum aparelho respondeu. Confira se o ar está ligado e no mesmo Wi-Fi e busque de novo: cada busca acha só parte dos aparelhos.';renderAirs()}catch{toast('A busca de ares falhou')}b.disabled=false;b.lastChild.textContent='Buscar ares na rede'}
 // salvar
 f.addEventListener('invalid',e=>{let s=e.target.closest('details');if(s)s.open=true},true)
 f.onsubmit=e=>{e.preventDefault();d.showModal()}
