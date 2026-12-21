@@ -4,9 +4,11 @@
 # o ar sem modelo).
 # A página do modo de configuração (web/index.html) vai sempre embutida.
 set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
+set(echofi_has_model 0)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
     set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
                                  "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
+    set(echofi_has_model 1)
 endif()
 
 # Certificado de cliente do ar (CoAP/DTLS), gerado no PC por
@@ -31,7 +33,7 @@ idf_component_register(
     ${echofi_txt}
 )
 
-if(echofi_embed)
+if(echofi_has_model)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ECHOFI_HAS_MODEL=1)
 endif()
 if(echofi_txt)
