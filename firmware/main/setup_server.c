@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -12,6 +13,7 @@
 #include "door_camera.h"
 #include "air_control.h"
 #include "door_detector.h"
+#include "schedule.h"
 
 static const char *TAG = "setup";
 
@@ -34,10 +36,34 @@ static esp_err_t index_handler(httpd_req_t *req)
     return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
+/* GET /snap.pgm: foto crua em tons de cinza. Com ?label=open|closed vira
+ * download com o nome certo para o treino: <label>_<AAAAMMDD-HH>_<MMSS>.pgm
+ * (fotos da mesma hora = mesma sessão na validação). */
 static esp_err_t pgm_handler(httpd_req_t *req)
 {
+    char q[48] = "", label[8] = "";
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    bool dl = httpd_query_key_value(q, "label", label, sizeof label) == ESP_OK &&
+              (strcmp(label, "open") == 0 || strcmp(label, "closed") == 0);
+
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
     if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+
+    if (dl) {
+        char hdr[96], when[24];
+        time_t now = time(NULL);
+        if (schedule_time_is_valid(now)) {
+            struct tm t;
+            localtime_r(&now, &t);
+            snprintf(when, sizeof when, "%04d%02d%02d-%02d_%02d%02d", t.tm_year + 1900, t.tm_mon + 1,
+                     t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+        } else {
+            snprintf(when, sizeof when, "boot-00_%04d", (int) (esp_log_timestamp() / 1000) % 10000);
+        }
+        snprintf(hdr, sizeof hdr, "attachment; filename=\"%s_%s.pgm\"", label, when);
+        httpd_resp_set_hdr(req, "Content-Disposition", hdr);
+    }
+
     char head[32];
     int n = snprintf(head, sizeof head, "P5\n%d %d\n255\n", (int) fb->width, (int) fb->height);
     httpd_resp_set_type(req, "image/x-portable-graymap");

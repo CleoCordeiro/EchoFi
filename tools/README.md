@@ -15,14 +15,18 @@ pip install -r door_model/requirements.txt
 1. **Ligue a placa** (ou aperte EN): por 10 min ela sobe o modo de
    configuração. O IP aparece no log serial (`Configuração em http://...`).
 2. Abra `http://<ip>/`, enquadre a porta e salve a região da porta (ROI).
-3. **Tire as fotos** (várias sessões, horários e luzes diferentes):
+3. **Tire as fotos** pelo painel: os botões "porta aberta" e "porta fechada"
+   baixam `open_<data-hora>_<MMSS>.pgm` / `closed_...pgm` (links
+   `http://<ip>/snap.pgm?label=open` e `?label=closed`) na pasta Downloads. Tire
+   dezenas de cada estado, em horas e luzes diferentes, sem mexer na região
+   da porta (ROI) no meio. Depois organize para o treino:
 
 ```bash
-python door_model/capture_door.py --ip 192.168.1.50 --label closed --count 40
-python door_model/capture_door.py --ip 192.168.1.50 --label open   --count 40
+python door_model/import_downloads.py --src ~/Downloads --ip 192.168.1.172
 ```
 
-   As fotos vão para `../data/door/{closed,open}/` (fora do git).
+   (alternativa sem navegador: `door_model/capture_door.py`, que baixa direto
+   do PC.) As fotos vão para `../data/door/{closed,open}/` (fora do git).
 4. **Treine** (gera `../firmware/model/door.tflite` e mostra acurácia e
    matriz de confusão do modelo int8 em sessões separadas):
 
