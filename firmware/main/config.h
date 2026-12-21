@@ -12,7 +12,6 @@
 typedef struct {
     char ssid[33];
     char pass[65];
-    char air_ip[16];
     uint32_t interval_s;  /* entre verificações (padrão 600) */
     uint32_t recheck_s;   /* espera antes da 2ª foto (padrão 180) */
     uint8_t quiet_start_h; /* janela sem verificação [início, fim) */

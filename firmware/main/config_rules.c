@@ -37,7 +37,6 @@ bool config_validate(const echofi_config_t *c, const char **why)
     size_t pl = strnlen(c->pass, sizeof c->pass);
     if (pl >= sizeof c->pass) { *why = "senha grande demais (máx. 64)"; return false; }
     if (pl != 0 && pl < 8) { *why = "senha WPA precisa de 8 a 64 caracteres (ou vazia para rede aberta)"; return false; }
-    if (!config_ipv4_valid(c->air_ip)) { *why = "IP do ar inválido"; return false; }
     if (c->interval_s < CONFIG_INTERVAL_MIN_S || c->interval_s > CONFIG_INTERVAL_MAX_S) {
         *why = "ciclo deve ficar entre 1 e 120 minutos"; return false;
     }
@@ -117,10 +116,6 @@ bool config_apply_form(echofi_config_t *c, const char *body, const char **why)
         strcpy(n.pass, v);
     } else if (pl == 0 && config_form_get(body, "open", v, sizeof v) >= 0) {
         n.pass[0] = 0; /* caixa "rede aberta" marcada */
-    }
-    if (config_form_get(body, "air_ip", v, sizeof v) >= 0) {
-        if (!config_ipv4_valid(v)) { *why = "IP do ar inválido"; return false; }
-        strcpy(n.air_ip, v);
     }
     if (config_form_get(body, "interval_min", v, sizeof v) >= 0) {
         if (!parse_uint(v, 1, 120, &x)) { *why = "ciclo deve ficar entre 1 e 120 minutos"; return false; }

@@ -10,6 +10,9 @@ static const char *TAG = "config";
 
 /* ECHOFI_WIFI_SSID_ENV/ECHOFI_WIFI_PASSWORD_ENV vêm do ambiente (ver
  * main/CMakeLists.txt). Sem elas, usa o Kconfig. */
+#ifdef ECHOFI_HAS_WIFI_ENV
+#include "echofi_wifi_env.h"
+#endif
 #if defined(ECHOFI_WIFI_SSID_ENV) && defined(ECHOFI_WIFI_PASSWORD_ENV)
 #define DEFAULT_SSID ECHOFI_WIFI_SSID_ENV
 #define DEFAULT_PASS ECHOFI_WIFI_PASSWORD_ENV
@@ -20,7 +23,7 @@ static const char *TAG = "config";
 
 #define NVS_NS  "echofi"
 #define NVS_KEY "cfg"
-#define CFG_VERSION 1
+#define CFG_VERSION 2
 
 typedef struct {
     uint8_t version;
@@ -34,7 +37,6 @@ static void set_defaults(echofi_config_t *c)
     memset(c, 0, sizeof *c);
     strlcpy(c->ssid, DEFAULT_SSID, sizeof c->ssid);
     strlcpy(c->pass, DEFAULT_PASS, sizeof c->pass);
-    strlcpy(c->air_ip, CONFIG_ECHOFI_AIR_IP, sizeof c->air_ip);
     c->interval_s = CONFIG_ECHOFI_CHECK_INTERVAL_S;
     c->recheck_s = CONFIG_ECHOFI_RECHECK_DELAY_S;
     c->quiet_start_h = CONFIG_ECHOFI_QUIET_START_H;
@@ -59,8 +61,7 @@ esp_err_t config_load(void)
         const char *why;
         if (config_validate(&st.cfg, &why)) {
             s_cfg = st.cfg;
-            ESP_LOGI(TAG, "configuração da NVS: rede \"%s\", ar %s, ciclo %u s", s_cfg.ssid,
-                     s_cfg.air_ip, (unsigned) s_cfg.interval_s);
+            ESP_LOGI(TAG, "configuração da NVS: rede \"%s\", ciclo %u s", s_cfg.ssid, (unsigned) s_cfg.interval_s);
         } else {
             ESP_LOGW(TAG, "configuração da NVS inválida (%s): usando padrões", why);
         }

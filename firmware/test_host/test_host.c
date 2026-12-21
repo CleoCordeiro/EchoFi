@@ -50,7 +50,6 @@ static echofi_config_t base_cfg(void)
     echofi_config_t c = {0};
     strcpy(c.ssid, "casa");
     strcpy(c.pass, "senha1234");
-    strcpy(c.air_ip, "192.168.1.106");
     c.interval_s = 600; c.recheck_s = 180;
     c.quiet_start_h = 1; c.quiet_end_h = 6; c.volume_pct = 50;
     return c;
@@ -79,9 +78,9 @@ static void test_config(void)
     assert(config_form_get("ssid=", "ssid", v, sizeof v) == 0);
 
     /* aplica campos; senha em branco mantém; tempos em minutos */
-    assert(config_apply_form(&c, "ssid=outra&pass=&air_ip=10.0.0.9&interval_min=5&recheck_min=2"
+    assert(config_apply_form(&c, "ssid=outra&pass=&interval_min=5&recheck_min=2"
                                  "&quiet_start=23&quiet_end=7&volume=80", &why));
-    assert(!strcmp(c.ssid, "outra") && !strcmp(c.pass, "senha1234") && !strcmp(c.air_ip, "10.0.0.9"));
+    assert(!strcmp(c.ssid, "outra") && !strcmp(c.pass, "senha1234"));
     assert(c.interval_s == 300 && c.recheck_s == 120 && c.quiet_start_h == 23 && c.quiet_end_h == 7 && c.volume_pct == 80);
 
     /* rede aberta só com a caixa marcada */
@@ -90,7 +89,6 @@ static void test_config(void)
     /* inválido não altera nada */
     echofi_config_t before = c;
     assert(!config_apply_form(&c, "ssid=ok&interval_min=0", &why) && memcmp(&c, &before, sizeof c) == 0);
-    assert(!config_apply_form(&c, "air_ip=300.1.1.1", &why));
     assert(!config_apply_form(&c, "volume=0", &why));
     assert(!config_apply_form(&c, "quiet_end=24", &why));
     assert(!config_apply_form(&c, "pass=curta", &why));

@@ -65,13 +65,23 @@ a porta pode mudar quando o ar reinicia.
 ## Configuração pela página (botão BOOT)
 
 Segure o botão **BOOT** (GPIO0) por 5 s com a placa dormindo ou acordada. Ela
-toca um bipe, sobe a rede Wi-Fi **EchoFi-Config** (aberta; senha opcional em
-`ECHOFI_AP_PASSWORD`) e a página fica em **http://192.168.4.1/**: foto ao vivo
-da câmera + região da porta, Wi-Fi (SSID/senha), IP do ar, ciclo (min), espera
-da 2ª foto (min), pausa (hora inicial/final), volume e botão de teste do aviso.
-Os ajustes vão para a NVS (valem sobre o menuconfig) e a placa reinicia. Sem
-uso por 5 min (`ECHOFI_PORTAL_IDLE_S`) o AP desliga sozinho e a placa volta
-a dormir (reinicia no ciclo normal). A senha de Wi-Fi em branco mantém a atual.
+toca um bipe e sobe a rede Wi-Fi **EchoFi-Config** (aberta; senha opcional em
+`ECHOFI_AP_PASSWORD`), junto com uma conexão ao Wi-Fi de casa (modo AP+STA).
+A página fica em **http://192.168.4.1/** (fonte: `main/web/index.html`,
+embutida no firmware, sem internet):
+
+- **Área da porta:** foto ao vivo, caixa arrastável com cantos e campos em %.
+- **Wi-Fi da casa:** busca de redes 2,4 GHz, escolha, senha, "Conectar e
+  testar" (mostra IP e sinal) e "Outra rede" para rede oculta.
+- **Ar-condicionado:** busca ares na rede (descoberta OCF) e grava o `di`
+  escolhido. Precisa do Wi-Fi de casa conectado. Os nomes (Suíte, Quarto,
+  Escritório, Lavadora) vêm da tabela `KNOWN` no topo do script da página.
+- **Horários e intervalos**, **Aviso sonoro** (volume + teste) e **Salvar e
+  reiniciar** (grava na NVS, vale sobre o menuconfig).
+
+Sem uso por 5 min (`ECHOFI_PORTAL_IDLE_S`) o AP desliga sozinho. Para a
+sessão não cair, a página manda um sinal quando você mexe nela; a foto ao
+vivo sozinha não conta. A senha de Wi-Fi em branco mantém a atual.
 
 Como funciona: antes do deep sleep a placa liga o despertar por GPIO0 baixo
 (ext0), além do timer. Se o botão for solto antes de 5 s ela dorme o que
@@ -84,6 +94,8 @@ já ligada.
 - Ainda não testado na placa: confirmar que acordar do deep sleep com GPIO0
   baixo não cai no modo de download (o esperado é que não, pois o
   strapping só é lido em reset de energia/CHIP_PU).
+- AP+STA: ao conectar no roteador, o AP da placa muda para o canal dele e o
+  celular pode cair por um instante (a página tenta de novo por até 40 s).
 
 - O controle do ar foi escrito a partir das leituras feitas no ar do quarto
   (`/power/vs/0` responde 2.05), mas o **comando de desligar ainda não foi

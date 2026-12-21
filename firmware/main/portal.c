@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "air_control.h"
 #include "alert_audio.h"
 #include "config.h"
 #include "door_camera.h"
@@ -24,6 +25,15 @@
 
 static const char *TAG = "portal";
 
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t index_html_end[] asm("_binary_index_html_end");
+
+/* Estado do Wi-Fi de casa (STA) enquanto o portal está no ar. */
+enum { CONN_IDLE = 0, CONN_PENDING = 1, CONN_OK = 2, CONN_FAIL = 3 };
+static volatile int s_conn = CONN_IDLE;
+static volatile bool s_sta_ip;
+static volatile uint8_t s_last_reason;
+static char s_sta_ip_str[16];
 static volatile bool s_saved;
 
 bool portal_boot_held(void)
@@ -44,109 +54,285 @@ bool portal_boot_held(void)
     return true;
 }
 
-static const char STYLE[] =
-    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-    "<title>EchoFi</title><style>body{font-family:sans-serif;max-width:480px;margin:1em auto;padding:0 .5em}"
-    "label{display:block;margin:.6em 0 .1em}input{width:100%;box-sizing:border-box;padding:.3em}"
-    "input[type=checkbox]{width:auto}fieldset{margin:1em 0}button{padding:.5em 1em;margin:.3em 0}"
-    ".e{color:#b00}img{width:100%;background:#222}</style><body><h2>EchoFi</h2>";
+/* ---------- utilidades JSON ---------- */
 
-static esp_err_t send_page(httpd_req_t *req, const char *msg)
+/* Copia `s` escapado para dentro de aspas JSON; troca bytes de controle. */
+static int json_str(char *out, size_t n, const char *s)
 {
-    const echofi_config_t *c = config_get();
-    char ssid[200], air[64];
-    config_html_escape(c->ssid, ssid, sizeof ssid);
-    config_html_escape(c->air_ip, air, sizeof air);
-    door_roi_t r = door_detector_get_roi();
-
-    size_t cap = 6144;
-    char *b = malloc(cap);
-    if (!b) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memória");
-    int n = snprintf(b, cap, "%s", STYLE);
-    if (msg) n += snprintf(b + n, cap - n, "<p class=e>%s</p>", msg);
-    n += snprintf(b + n, cap - n,
-        "<h3>Câmera</h3><img id=i src=/snap.jpg>"
-        "<script>var i=document.getElementById('i');"
-        "i.onload=i.onerror=function(){setTimeout(function(){i.src='/snap.jpg?'+Date.now()},1500)};</script>"
-        "<p>Mire a câmera na porta. O retângulo branco é a região analisada.</p>"
-        "<form action=/roi>x <input name=x value=%d style='width:3.5em'> y <input name=y value=%d style='width:3.5em'> "
-        "w <input name=w value=%d style='width:3.5em'> h <input name=h value=%d style='width:3.5em'> "
-        "<button>Salvar região (%%)</button></form>"
-        "<form method=post action=/save>"
-        "<fieldset><legend>Wi-Fi (2,4 GHz)</legend>"
-        "<label>Rede (SSID)<input name=ssid maxlength=32 value=\"%s\"></label>"
-        "<label>Senha (em branco mantém a atual)<input name=pass type=password maxlength=64 autocomplete=off></label>"
-        "<label><input type=checkbox name=open value=1> Rede sem senha</label></fieldset>"
-        "<fieldset><legend>Ar-condicionado</legend>"
-        "<label>IP do ar<input name=air_ip maxlength=15 value=\"%s\"></label></fieldset>"
-        "<fieldset><legend>Tempos</legend>"
-        "<label>Verificar a cada (minutos, 1 a 120)<input name=interval_min type=number min=1 max=120 value=%u></label>"
-        "<label>Esperar antes da 2ª foto (minutos, 1 a 30)<input name=recheck_min type=number min=1 max=30 value=%u></label>"
-        "<label>Pausa: não verificar das (hora)<input name=quiet_start type=number min=0 max=23 value=%u></label>"
-        "<label>até as (hora)<input name=quiet_end type=number min=0 max=23 value=%u></label></fieldset>"
-        "<fieldset><legend>Aviso sonoro</legend>"
-        "<label>Volume (1 a 100)<input name=volume type=number min=1 max=100 value=%u></label>"
-        "<p><a href=/beep>Tocar aviso agora</a></p></fieldset>"
-        "<button>Salvar e reiniciar</button></form>",
-        r.x, r.y, r.w, r.h, ssid, air, (unsigned) (c->interval_s / 60), (unsigned) (c->recheck_s / 60),
-        c->quiet_start_h, c->quiet_end_h, c->volume_pct);
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    esp_err_t err = httpd_resp_send(req, b, n < (int) cap ? n : (int) cap - 1);
-    free(b);
-    return err;
+    size_t o = 0;
+    if (n < 3) return 0;
+    out[o++] = '"';
+    for (; *s && o + 7 < n; s++) {
+        unsigned char c = (unsigned char) *s;
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = c; }
+        else if (c < 0x20) { out[o++] = ' '; }
+        else out[o++] = c;
+    }
+    out[o++] = '"';
+    out[o] = 0;
+    return (int) o;
 }
+
+static esp_err_t send_json(httpd_req_t *req, const char *json)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+}
+
+static int remaining_s(void)
+{
+    int left = CONFIG_ECHOFI_PORTAL_IDLE_S - (int) (setup_server_idle_us() / 1000000);
+    return left < 0 ? 0 : left;
+}
+
+/* Lê o corpo (urlencoded) para `buf`. false se vazio, grande demais ou erro. */
+static bool read_body(httpd_req_t *req, char *buf, size_t cap)
+{
+    if (req->content_len == 0 || req->content_len >= cap) return false;
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (r <= 0) return false;
+        got += r;
+    }
+    buf[got] = 0;
+    return true;
+}
+
+/* ---------- rotas ---------- */
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
     setup_server_touch();
-    return send_page(req, NULL);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, (const char *) index_html_start, index_html_end - index_html_start);
+}
+
+static esp_err_t ping_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    char b[40];
+    snprintf(b, sizeof b, "{\"remaining_s\":%d}", remaining_s());
+    return send_json(req, b);
+}
+
+static esp_err_t state_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    const echofi_config_t *c = config_get();
+    door_roi_t roi = door_detector_get_roi();
+    char di[37] = "";
+    air_get_selected(di);
+
+    wifi_ap_record_t ap;
+    bool up = s_sta_ip && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+
+    char ssid[120], sta_ssid[120] = "\"\"";
+    json_str(ssid, sizeof ssid, c->ssid);
+    if (up) json_str(sta_ssid, sizeof sta_ssid, (const char *) ap.ssid);
+
+    char b[700];
+    snprintf(b, sizeof b,
+             "{\"ssid\":%s,\"has_pass\":%s,\"interval_min\":%u,\"recheck_min\":%u,"
+             "\"quiet_start\":%u,\"quiet_end\":%u,\"volume\":%u,"
+             "\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"air\":\"%s\",\"remaining_s\":%d,"
+             "\"sta\":{\"ok\":%s,\"ssid\":%s,\"ip\":\"%s\",\"rssi\":%d}}",
+             ssid, c->pass[0] ? "true" : "false", (unsigned) (c->interval_s / 60),
+             (unsigned) (c->recheck_s / 60), c->quiet_start_h, c->quiet_end_h, c->volume_pct,
+             roi.x, roi.y, roi.w, roi.h, di, remaining_s(), up ? "true" : "false", sta_ssid,
+             up ? s_sta_ip_str : "", up ? ap.rssi : 0);
+    return send_json(req, b);
+}
+
+static const char *auth_name(wifi_auth_mode_t m)
+{
+    switch (m) {
+    case WIFI_AUTH_OPEN: return "Aberta";
+    case WIFI_AUTH_WEP: return "WEP";
+    case WIFI_AUTH_WPA_PSK: return "WPA";
+    case WIFI_AUTH_WPA3_PSK: return "WPA3";
+    case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3";
+    default: return "WPA2";
+    }
+}
+
+static esp_err_t wifi_scan_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    wifi_scan_config_t sc = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+                             .scan_time.active = {.min = 80, .max = 160}};
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "scan");
+    }
+    uint16_t n = 24;
+    wifi_ap_record_t *recs = calloc(n, sizeof *recs);
+    if (!recs) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memória");
+    esp_wifi_scan_get_ap_records(&n, recs);
+
+    /* mesmo SSID em vários roteadores: fica o de sinal mais forte */
+    for (int i = 0; i < n; i++) {
+        if (!recs[i].ssid[0]) { recs[i].rssi = -127; continue; }
+        for (int k = 0; k < i; k++) {
+            if (recs[k].rssi != -127 && strcmp((char *) recs[k].ssid, (char *) recs[i].ssid) == 0) {
+                if (recs[i].rssi > recs[k].rssi) recs[k].rssi = -127; else recs[i].rssi = -127;
+            }
+        }
+    }
+    size_t cap = 4096;
+    char *b = malloc(cap);
+    if (!b) { free(recs); return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memória"); }
+    size_t o = snprintf(b, cap, "{\"nets\":[");
+    bool first = true;
+    for (int round = 0; round < n; round++) { /* ordena por sinal sem alocar */
+        int best = -1;
+        for (int i = 0; i < n; i++) {
+            if (recs[i].rssi != -127 && (best < 0 || recs[i].rssi > recs[best].rssi)) best = i;
+        }
+        if (best < 0 || o + 220 > cap) break;
+        char s[100];
+        json_str(s, sizeof s, (const char *) recs[best].ssid);
+        o += snprintf(b + o, cap - o, "%s{\"ssid\":%s,\"rssi\":%d,\"ch\":%d,\"open\":%s,\"sec\":\"%s\"}",
+                      first ? "" : ",", s, recs[best].rssi, recs[best].primary,
+                      recs[best].authmode == WIFI_AUTH_OPEN ? "true" : "false", auth_name(recs[best].authmode));
+        first = false;
+        recs[best].rssi = -127;
+    }
+    snprintf(b + o, cap - o, "]}");
+    esp_err_t err = send_json(req, b);
+    free(b);
+    free(recs);
+    return err;
+}
+
+static esp_err_t wifi_connect_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    char body[256];
+    if (!read_body(req, body, sizeof body)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "corpo");
+    char ssid[33], pass[65];
+    if (config_form_get(body, "ssid", ssid, sizeof ssid) <= 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ssid");
+    }
+    if (config_form_get(body, "pass", pass, sizeof pass) < 0) pass[0] = 0;
+    /* senha em branco na rede já salva = usa a salva */
+    if (!pass[0] && strcmp(ssid, config_get()->ssid) == 0) strlcpy(pass, config_get()->pass, sizeof pass);
+
+    wifi_config_t sta = {0};
+    strlcpy((char *) sta.sta.ssid, ssid, sizeof sta.sta.ssid);
+    strlcpy((char *) sta.sta.password, pass, sizeof sta.sta.password);
+    sta.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+
+    s_conn = CONN_PENDING;
+    s_sta_ip = false;
+    s_last_reason = 0;
+    esp_wifi_disconnect();
+    esp_wifi_set_config(WIFI_IF_STA, &sta);
+    esp_wifi_connect();
+    return send_json(req, "{\"started\":true}");
+}
+
+static const char *reason_text(uint8_t r)
+{
+    switch (r) {
+    case WIFI_REASON_NO_AP_FOUND: return "Rede não encontrada (muito longe ou fora de 2,4 GHz).";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+    case WIFI_REASON_AUTH_EXPIRE: return "Senha incorreta.";
+    case 0: return "Tempo esgotado.";
+    default: return "A rede recusou a conexão.";
+    }
+}
+
+static esp_err_t wifi_status_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    char b[200];
+    if (s_conn == CONN_OK || (s_conn == CONN_PENDING && s_sta_ip)) {
+        wifi_ap_record_t ap;
+        int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+        s_conn = CONN_OK;
+        snprintf(b, sizeof b, "{\"state\":2,\"ip\":\"%s\",\"rssi\":%d}", s_sta_ip_str, rssi);
+    } else if (s_conn == CONN_FAIL) {
+        snprintf(b, sizeof b, "{\"state\":3,\"why\":\"%s\"}", reason_text(s_last_reason));
+    } else {
+        snprintf(b, sizeof b, "{\"state\":%d}", s_conn);
+    }
+    return send_json(req, b);
 }
 
 static esp_err_t beep_handler(httpd_req_t *req)
 {
     setup_server_touch();
-    alert_audio_beeps(2, config_get()->volume_pct);
-    httpd_resp_set_status(req, "303 See Other");
-    httpd_resp_set_hdr(req, "Location", "/");
-    return httpd_resp_send(req, NULL, 0);
+    char body[48] = "", v[8] = "";
+    read_body(req, body, sizeof body);
+    int vol = config_form_get(body, "vol", v, sizeof v) > 0 ? atoi(v) : config_get()->volume_pct;
+    alert_audio_beeps(2, vol);
+    return send_json(req, "{\"ok\":true}");
 }
 
 static esp_err_t save_handler(httpd_req_t *req)
 {
     setup_server_touch();
-    if (req->content_len == 0 || req->content_len >= 768) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "formulário inválido");
-    }
-    char body[768];
-    size_t got = 0;
-    while (got < req->content_len) {
-        int r = httpd_req_recv(req, body + got, req->content_len - got);
-        if (r <= 0) return ESP_FAIL;
-        got += r;
-    }
-    body[got] = 0;
+    char body[1024];
+    if (!read_body(req, body, sizeof body)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "formulário");
 
     echofi_config_t c = *config_get();
     const char *why = NULL;
-    if (!config_apply_form(&c, body, &why)) return send_page(req, why);
-    if (config_save(&c) != ESP_OK) return send_page(req, "não consegui gravar na memória da placa");
-
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr(req, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                            "<body style='font-family:sans-serif'><h3>Salvo.</h3>"
-                            "<p>A placa vai reiniciar e entrar no ciclo normal. Pode fechar esta página.</p>");
+    if (!config_apply_form(&c, body, &why)) {
+        char b[160];
+        snprintf(b, sizeof b, "{\"ok\":false,\"why\":\"%s\"}", why);
+        return send_json(req, b);
+    }
+    /* área da porta (x,y,w,h em %) */
+    char v[8];
+    door_roi_t cur = door_detector_get_roi(), roi = cur;
+    if (config_form_get(body, "x", v, sizeof v) > 0) roi.x = atoi(v);
+    if (config_form_get(body, "y", v, sizeof v) > 0) roi.y = atoi(v);
+    if (config_form_get(body, "w", v, sizeof v) > 0) roi.w = atoi(v);
+    if (config_form_get(body, "h", v, sizeof v) > 0) roi.h = atoi(v);
+    if (memcmp(&roi, &cur, sizeof roi) != 0 && door_detector_set_roi(roi) != ESP_OK) {
+        return send_json(req, "{\"ok\":false,\"why\":\"área da porta inválida\"}");
+    }
+    if (config_save(&c) != ESP_OK) {
+        return send_json(req, "{\"ok\":false,\"why\":\"não consegui gravar na memória da placa\"}");
+    }
+    send_json(req, "{\"ok\":true}");
     s_saved = true;
     return ESP_OK;
 }
 
-static void ap_start(void)
+/* ---------- Wi-Fi: AP + STA ---------- */
+
+static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *e = data;
+        s_sta_ip = false;
+        s_last_reason = e->reason;
+        if (s_conn == CONN_PENDING) s_conn = CONN_FAIL;
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *e = data;
+        snprintf(s_sta_ip_str, sizeof s_sta_ip_str, IPSTR, IP2STR(&e->ip_info.ip));
+        s_sta_ip = true;
+        if (s_conn == CONN_PENDING) s_conn = CONN_OK;
+    }
+}
+
+static void wifi_start(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_ap(); /* 192.168.4.1 */
+    esp_netif_create_default_wifi_sta();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &on_wifi, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
 
     wifi_config_t ap = {
         .ap = {
@@ -161,33 +347,48 @@ static void ap_start(void)
         strlcpy((char *) ap.ap.password, CONFIG_ECHOFI_AP_PASSWORD, sizeof ap.ap.password);
         ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
     }
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+
+    /* Já tenta o Wi-Fi salvo, para a busca de ares funcionar sem digitar nada. */
+    const echofi_config_t *c = config_get();
+    wifi_config_t sta = {0};
+    strlcpy((char *) sta.sta.ssid, c->ssid, sizeof sta.sta.ssid);
+    strlcpy((char *) sta.sta.password, c->pass, sizeof sta.sta.password);
+    sta.sta.threshold.authmode = c->pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
     ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_connect();
 }
 
 void portal_run(void)
 {
     ESP_LOGW(TAG, "Modo de configuração: conecte na rede \"%s\" e abra http://192.168.4.1/", CONFIG_ECHOFI_AP_SSID);
     s_saved = false;
-    ap_start();
+    wifi_start();
 
     bool cam = door_camera_init() == ESP_OK;
     if (!cam) ESP_LOGE(TAG, "câmera não iniciou; a página abre sem a foto");
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
+    cfg.max_uri_handlers = 20;
     cfg.lru_purge_enable = true;
     httpd_handle_t srv;
     if (httpd_start(&srv, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "servidor não subiu");
         return;
     }
-    if (cam) setup_server_register(srv);
+    if (cam) setup_server_register(srv); /* /snap.jpg, /air/scan, /air/select, ... */
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = index_handler},
-        {.uri = "/save", .method = HTTP_POST, .handler = save_handler},
-        {.uri = "/beep", .method = HTTP_GET, .handler = beep_handler},
+        {.uri = "/api/ping", .method = HTTP_GET, .handler = ping_handler},
+        {.uri = "/api/state", .method = HTTP_GET, .handler = state_handler},
+        {.uri = "/api/wifi/scan", .method = HTTP_GET, .handler = wifi_scan_handler},
+        {.uri = "/api/wifi/connect", .method = HTTP_POST, .handler = wifi_connect_handler},
+        {.uri = "/api/wifi/status", .method = HTTP_GET, .handler = wifi_status_handler},
+        {.uri = "/api/beep", .method = HTTP_POST, .handler = beep_handler},
+        {.uri = "/api/save", .method = HTTP_POST, .handler = save_handler},
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(srv, &uris[i]);
 

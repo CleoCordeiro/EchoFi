@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "door_camera.h"
+#include "air_control.h"
 #include "door_detector.h"
 
 static const char *TAG = "setup";
@@ -67,10 +68,15 @@ static void draw_roi(camera_fb_t *fb, door_roi_t r)
 
 static esp_err_t jpg_handler(httpd_req_t *req)
 {
-    setup_server_touch();
+    /* ?raw=1: foto limpa, sem a região desenhada (a página desenha a dela) e
+     * sem contar como atividade (a prévia roda sozinha, não é uso). */
+    char q[32] = "";
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    bool raw = strstr(q, "raw=1") != NULL;
+    if (!raw) setup_server_touch();
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
     if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
-    draw_roi(fb, door_detector_get_roi());
+    if (!raw) draw_roi(fb, door_detector_get_roi());
     uint8_t *jpg = NULL;
     size_t len = 0;
     bool ok = frame2jpg(fb, 80, &jpg, &len);
@@ -124,6 +130,49 @@ static esp_err_t status_handler(httpd_req_t *req)
     return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
 }
 
+/* GET /air/scan: lista os aparelhos OCF da rede (di, ip, porta, mac) e qual
+ * está escolhido. A página de configuração usa isto para o Cléo escolher. */
+static esp_err_t air_scan_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    air_found_t f[8];
+    int n = air_scan(f, 8, 3000);
+    char sel[37];
+    bool has = air_get_selected(sel);
+    char *buf = malloc(2048);
+    if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "memória");
+    int o = snprintf(buf, 2048, "{\"selected\":\"%s\",\"found\":[", has ? sel : "");
+    for (int i = 0; i < n && o < 1800; i++) {
+        char mac[18] = "";
+        if (f[i].mac_ok) {
+            snprintf(mac, sizeof mac, "%02X:%02X:%02X:%02X:%02X:%02X", f[i].mac[0], f[i].mac[1],
+                     f[i].mac[2], f[i].mac[3], f[i].mac[4], f[i].mac[5]);
+        }
+        o += snprintf(buf + o, 2048 - o,
+                      "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"mac\":\"%s\"}",
+                      i ? "," : "", f[i].di, f[i].ip, f[i].port, mac);
+    }
+    snprintf(buf + o, 2048 - o, "]}");
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+    free(buf);
+    return err;
+}
+
+/* GET /air/select?di=<uuid>: grava o ar escolhido na NVS. */
+static esp_err_t air_select_handler(httpd_req_t *req)
+{
+    setup_server_touch();
+    char q[96] = "", di[40] = "";
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    if (httpd_query_key_value(q, "di", di, sizeof di) != ESP_OK || !air_select(di)) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "di inválido (36 caracteres)");
+    }
+    ESP_LOGI(TAG, "ar escolhido: %s", di);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
+}
+
 void setup_server_register(httpd_handle_t srv)
 {
     const httpd_uri_t uris[] = {
@@ -131,6 +180,8 @@ void setup_server_register(httpd_handle_t srv)
         {.uri = "/snap.pgm", .method = HTTP_GET, .handler = pgm_handler},
         {.uri = "/roi", .method = HTTP_GET, .handler = roi_handler},
         {.uri = "/status", .method = HTTP_GET, .handler = status_handler},
+        {.uri = "/air/scan", .method = HTTP_GET, .handler = air_scan_handler},
+        {.uri = "/air/select", .method = HTTP_GET, .handler = air_select_handler},
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(srv, &uris[i]);
 }

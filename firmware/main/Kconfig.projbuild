@@ -125,12 +125,22 @@ menu "EchoFi"
             Ao ligar/reiniciar a placa, lê o estado do ar e, se estiver
             ligado, manda desligar e confere. Deixe desligado no uso normal.
 
+    config ECHOFI_AIR_DI
+        string "di (UUID) do ar a controlar"
+        default ""
+        help
+            Opcional: o ar também pode ser escolhido pela busca na página
+            de configuração (fica na NVS e vale mais que isto). O IP e a
+            porta são achados sozinhos pelo di, a cada ciclo.
+
     config ECHOFI_AIR_IP
-        string "IP do ar-condicionado"
-        default "192.168.1.106"
+        string "IP fixo do ar (só se não escolher por di)"
+        default ""
+        help
+            Modo legado e frágil: o IP muda quando o roteador reinicia.
 
     config ECHOFI_AIR_PORT
-        int "Porta DTLS do ar"
+        int "Porta DTLS do IP fixo"
         default 49154
 
     config ECHOFI_BOOT_HOLD_MS

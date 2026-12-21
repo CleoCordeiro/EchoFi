@@ -2,9 +2,11 @@
 # copiado para firmware/model/door.tflite. Sem o arquivo o firmware compila
 # do mesmo jeito, mas a decisão fica sempre "desconhecida" (nunca desliga
 # o ar sem modelo).
-set(echofi_embed "")
+# A página do modo de configuração (web/index.html) vai sempre embutida.
+set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
-    set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
+    set(echofi_embed EMBED_FILES "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+                                 "${CMAKE_CURRENT_SOURCE_DIR}/../model/door.tflite")
 endif()
 
 # Certificado de cliente do ar (CoAP/DTLS), gerado no PC por
@@ -43,8 +45,10 @@ endif()
 # o Kconfig (ver Kconfig.projbuild).
 if(DEFINED ENV{SSID} AND DEFINED ENV{WIFI_PASSWORD})
     message(STATUS "EchoFi: usando SSID/WIFI_PASSWORD do ambiente (ignorando o Kconfig)")
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE
-        ECHOFI_WIFI_SSID_ENV="$ENV{SSID}"
-        ECHOFI_WIFI_PASSWORD_ENV="$ENV{WIFI_PASSWORD}"
-    )
+    # Vai para um header na pasta de build (e não para -D na linha de
+    # comando), para a senha não aparecer nos erros do compilador.
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/echofi_wifi_env.h"
+         "#define ECHOFI_WIFI_SSID_ENV \"$ENV{SSID}\"\n#define ECHOFI_WIFI_PASSWORD_ENV \"$ENV{WIFI_PASSWORD}\"\n")
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ECHOFI_HAS_WIFI_ENV=1)
 endif()
