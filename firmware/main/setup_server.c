@@ -12,7 +12,6 @@
 #include "door_camera.h"
 #include "air_control.h"
 #include "door_detector.h"
-#include "training_capture.h"
 
 static const char *TAG = "setup";
 
@@ -152,46 +151,6 @@ static esp_err_t air_select_handler(httpd_req_t *req)
     return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
 }
 
-/* GET /train/shot?label=open|closed[&count=1..5]: tira foto(s) e grava no
- * cartão SD (modo de treino). Responde com os contadores. */
-static esp_err_t train_shot_handler(httpd_req_t *req)
-{
-    char q[48] = "", label[8] = "";
-    httpd_req_get_url_query_str(req, q, sizeof q);
-    if (httpd_query_key_value(q, "label", label, sizeof label) != ESP_OK) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "use ?label=open ou closed");
-    }
-    int count = query_int(q, "count", 1);
-    if (count < 1) count = 1;
-    if (count > 5) count = 5;
-
-    esp_err_t err = ESP_OK;
-    for (int i = 0; i < count && err == ESP_OK; i++) {
-        err = training_shot(label);
-        if (err == ESP_OK && i + 1 < count) vTaskDelay(pdMS_TO_TICKS(500));
-    }
-    training_status_t st;
-    training_status(&st);
-    char buf[200];
-    snprintf(buf, sizeof buf, "{\"ok\":%s,\"sd_ok\":%s,\"open\":%d,\"closed\":%d,\"last\":\"%s\"}",
-             err == ESP_OK ? "true" : "false", st.sd_ok ? "true" : "false", st.n_open, st.n_closed, st.last);
-    httpd_resp_set_type(req, "application/json");
-    if (err != ESP_OK) httpd_resp_set_status(req, "500 Internal Server Error");
-    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
-}
-
-/* GET /train/status: contadores e se o cartão está montado. */
-static esp_err_t train_status_handler(httpd_req_t *req)
-{
-    training_status_t st;
-    training_status(&st);
-    char buf[200];
-    snprintf(buf, sizeof buf, "{\"sd_ok\":%s,\"open\":%d,\"closed\":%d,\"last\":\"%s\"}",
-             st.sd_ok ? "true" : "false", st.n_open, st.n_closed, st.last);
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
-}
-
 esp_err_t setup_server_run(int seconds)
 {
     esp_err_t err = door_camera_init();
@@ -211,8 +170,6 @@ esp_err_t setup_server_run(int seconds)
         {.uri = "/snap.pgm", .method = HTTP_GET, .handler = pgm_handler},
         {.uri = "/roi", .method = HTTP_GET, .handler = roi_handler},
         {.uri = "/status", .method = HTTP_GET, .handler = status_handler},
-        {.uri = "/train/shot", .method = HTTP_GET, .handler = train_shot_handler},
-        {.uri = "/train/status", .method = HTTP_GET, .handler = train_status_handler},
         {.uri = "/air/scan", .method = HTTP_GET, .handler = air_scan_handler},
         {.uri = "/air/select", .method = HTTP_GET, .handler = air_select_handler},
     };
@@ -222,7 +179,6 @@ esp_err_t setup_server_run(int seconds)
     vTaskDelay(pdMS_TO_TICKS(seconds * 1000));
 
     httpd_stop(srv);
-    training_close();
     door_camera_shutdown();
     return ESP_OK;
 }
