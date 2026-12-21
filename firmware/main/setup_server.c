@@ -57,8 +57,9 @@ static esp_err_t pgm_handler(httpd_req_t *req)
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
     if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
 
+    char hdr[128]; /* o httpd guarda só o ponteiro: tem que valer até o envio */
     if (dl) {
-        char hdr[96], when[24];
+        char when[80];
         time_t now = time(NULL);
         if (schedule_time_is_valid(now)) {
             struct tm t;
