@@ -1,43 +1,41 @@
 # Ferramentas EchoFi (PC)
 
-Scripts em Python para gravar e rotular amostras de CSI vindas do firmware
-(veja `../firmware/README.md`).
+## Modelo da porta (IA)
 
-## Instalar
+A rede neural que decide "porta aberta/fechada" é treinada no PC com fotos
+da própria câmera e exportada para o firmware. Passo a passo:
 
 ```bash
 cd tools
 python -m venv .venv
 . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r door_model/requirements.txt
 ```
 
-## Gravar uma sessão rotulada
+1. **Ligue a placa** (ou aperte EN): por 10 min ela sobe o modo de
+   configuração. O IP aparece no log serial (`Configuração em http://...`).
+2. Abra `http://<ip>/`, enquadre a porta e salve a região da porta (ROI).
+3. **Tire as fotos** (várias sessões, horários e luzes diferentes):
 
 ```bash
-python collect.py --label vazio --seconds 120
-python collect.py --label andando --seconds 60
-python collect.py --label aberta --seconds 120
-python collect.py --label fechada --seconds 120
+python door_model/capture_door.py --ip 192.168.1.50 --label closed --count 40
+python door_model/capture_door.py --ip 192.168.1.50 --label open   --count 40
 ```
 
-O script acha a porta serial sozinho pelo chip USB do ESP32 (CP210x,
-CH340/CH9102 ou o USB nativo do S3). Se achar mais de uma porta candidata,
-ou nenhuma, ele avisa e você força com `--port`:
+   As fotos vão para `../data/door/{closed,open}/` (fora do git).
+4. **Treine** (gera `../firmware/model/door.tflite` e mostra acurácia e
+   matriz de confusão do modelo int8 em sessões separadas):
 
 ```bash
-python collect.py --label aberta --seconds 120 --port COM3       # Windows
-python collect.py --label aberta --seconds 120 --port /dev/ttyUSB0  # Linux
+python door_model/train.py
 ```
 
-Cada gravação vira um arquivo novo em `../data/<label>_<data-hora>.csv`.
+5. Recompile e grave o firmware: o modelo é embutido automaticamente.
 
-## Dicas para gravar bem
+O pré-processamento do treino (`door_model/preprocess.py`) é idêntico ao do
+firmware (`firmware/main/door_image.c`). Mexeu num, mexa no outro e retreine.
 
-- Grave várias sessões curtas de cada estado, em horários diferentes, com e
-  sem pessoas no quarto. Uma sessão só de cada lado faz o modelo aprender o
-  horário, não o que você quer detectar.
-- Para "vazio" e "andando": feche a porta primeiro, grave um tempo parado
-  no quarto vazio, depois grave andando por ele.
-- Para "aberta"/"fechada" (Fase 2): grave com o quarto em uso normal, não só
-  parado — é assim que vai ser usado de verdade.
+## Achar a porta serial
+
+`echofi/serial_port.py` acha sozinho a porta do ESP32 pelo chip USB
+(CP210x, CH340/CH9102 ou USB nativo), sem precisar digitar COM3/COM4.

@@ -4,31 +4,126 @@ menu "EchoFi"
         string "SSID do Wi-Fi (2,4 GHz)"
         default "minharede"
         help
-            Rede à qual o ESP32 vai se conectar. O CSI só funciona na banda
-            de 2,4 GHz. Isso é temporário: na Fase 3 isso vira um ajuste na
-            página web do próprio ESP32, sem precisar regravar o firmware.
-
             Para não digitar (nem deixar gravado aqui), exporte SSID e
             WIFI_PASSWORD no shell antes de buildar — elas têm prioridade
-            sobre o que estiver neste menu (ver main/CMakeLists.txt).
+            sobre este menu (ver main/CMakeLists.txt).
 
     config ECHOFI_WIFI_PASSWORD
         string "Senha do Wi-Fi"
         default ""
-        help
-            Veja o aviso em ECHOFI_WIFI_SSID sobre usar variáveis de
-            ambiente em vez de digitar a senha aqui.
 
     config ECHOFI_MAXIMUM_RETRY
-        int "Tentativas de reconexão"
-        default 10
+        int "Tentativas de conexão por ciclo"
+        default 5
 
-    config ECHOFI_PING_INTERVAL_MS
-        int "Intervalo entre pings ao roteador (ms)"
-        default 10
+    config ECHOFI_WIFI_TIMEOUT_S
+        int "Tempo máximo para conectar (s)"
+        default 20
+
+    config ECHOFI_TIMEZONE
+        string "Fuso horário (formato TZ POSIX)"
+        default "<-03>3"
         help
-            Cada ping gera um pacote que o roteador responde, e é essa
-            resposta que carrega o CSI. 10 ms dá ~100 amostras por segundo,
-            o valor usado no plano do projeto.
+            Brasília sem horário de verão: "<-03>3".
+
+    config ECHOFI_NTP_SERVER
+        string "Servidor NTP"
+        default "pool.ntp.org"
+
+    config ECHOFI_CHECK_INTERVAL_S
+        int "Intervalo entre verificações (s)"
+        default 600
+        help
+            A cada quanto tempo a placa acorda do deep sleep, vê se o ar
+            está ligado e, se estiver, olha a porta. Padrão: 10 min.
+
+    config ECHOFI_RECHECK_DELAY_S
+        int "Espera antes de olhar a porta de novo (s)"
+        default 180
+        help
+            Porta aberta na primeira foto: toca o aviso, dorme este tempo
+            e tira outra foto. Ainda aberta, desliga o ar. Padrão: 3 min.
+
+    config ECHOFI_QUIET_START_H
+        int "Início da janela sem verificação (hora, 0-23)"
+        default 1
+
+    config ECHOFI_QUIET_END_H
+        int "Fim da janela sem verificação (hora, 0-23)"
+        default 6
+        help
+            Dentro de [início, fim) a placa dorme direto até o fim.
+
+    config ECHOFI_OFF_RETRIES
+        int "Tentativas de desligar o ar se o comando falhar"
+        default 3
+
+    config ECHOFI_OPEN_THRESHOLD_PCT
+        int "Certeza mínima da rede para decidir (%)"
+        range 51 99
+        default 80
+        help
+            ABERTA se a rede der pelo menos este percentual para "aberta";
+            FECHADA se der pelo menos este percentual para "fechada". No
+            meio fica "desconhecida" e a placa não desliga o ar.
+
+    config ECHOFI_MIN_BRIGHTNESS
+        int "Brilho mínimo da foto (0-255)"
+        default 15
+        help
+            Sem LED infravermelho, a foto no escuro não mostra a porta. Se
+            o brilho médio ficar abaixo disso a decisão é "desconhecida" e
+            o ar NÃO é desligado.
+
+    config ECHOFI_CAM_WARMUP_FRAMES
+        int "Quadros descartados antes da foto (exposição automática)"
+        default 6
+
+    config ECHOFI_SETUP_WINDOW_S
+        int "Janela de configuração ao ligar (s)"
+        default 600
+        help
+            Quando a placa é ligada/reiniciada (não ao acordar do deep
+            sleep), sobe um servidor web por este tempo para você
+            enquadrar a câmera, marcar a região da porta e tirar as fotos
+            do treino. Veja firmware/README.md. 0 desliga.
+
+    config ECHOFI_SPEAKER_ENABLE
+        bool "Alto-falante I2S (MAX98357A) para o aviso"
+        default y
+
+    config ECHOFI_SPEAKER_BCLK_GPIO
+        int "GPIO do BCLK"
+        default 13
+        depends on ECHOFI_SPEAKER_ENABLE
+
+    config ECHOFI_SPEAKER_LRC_GPIO
+        int "GPIO do LRC (WS)"
+        default 15
+        depends on ECHOFI_SPEAKER_ENABLE
+
+    config ECHOFI_SPEAKER_DIN_GPIO
+        int "GPIO do DIN"
+        default 14
+        depends on ECHOFI_SPEAKER_ENABLE
+
+    config ECHOFI_SPEAKER_VOLUME_PCT
+        int "Volume do aviso (%)"
+        range 1 100
+        default 50
+        depends on ECHOFI_SPEAKER_ENABLE
+
+    config ECHOFI_SPEAKER_BEEPS
+        int "Quantidade de bipes do aviso"
+        default 6
+        depends on ECHOFI_SPEAKER_ENABLE
+
+    config ECHOFI_AIR_IP
+        string "IP do ar-condicionado"
+        default "192.168.1.106"
+
+    config ECHOFI_AIR_PORT
+        int "Porta DTLS do ar"
+        default 49154
 
 endmenu

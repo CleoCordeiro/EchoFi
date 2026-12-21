@@ -1,20 +1,18 @@
 # EchoFi
 
-Detector de porta aberta/fechada e de presença no quarto usando só o Wi-Fi (CSI — Channel State Information) de um ESP32, sem sensores físicos. Projeto e plano completos (arquitetura, fases, riscos, perguntas em aberto): [Plano EchoFi](https://claude.ai/artifact/KYJXP8P1QBPXYbzBzdm61V).
+Detector de porta aberta no quarto com câmera e IA num ESP32, que desliga o ar quando a porta fica aberta. Projeto e plano completos (arquitetura, fases, riscos, perguntas em aberto): [Plano EchoFi](https://claude.ai/artifact/KYJXP8P1QBPXYbzBzdm61V).
 
 ## Visão geral
 
-- **Fase 1 (em andamento):** firmware ESP-IDF que conecta no Wi-Fi, gera tráfego regular com o roteador e captura CSI bruto, enviando pela serial para gravação e rotulagem no PC. Base para o detector de movimento/presença.
-- **Fase 2:** classificador de porta aberta/fechada treinado com as gravações, rodando no próprio ESP32.
-- **Fase 3:** automação local (porta + presença) com alto-falante no próprio ESP32 para o aviso sonoro e controle local do ar (CoAP/DTLS), sem nuvem.
+Uma Freenove ESP32-WROVER CAM com bateria fica de olho na porta do quarto. A cada 10 min (deep sleep entre as verificações) ela vê se o ar está ligado; se estiver, tira uma foto e uma rede neural pequena (TensorFlow Lite Micro, int8, no próprio ESP32) decide porta aberta/fechada. Aberta: aviso no alto-falante, 3 min depois nova foto, e se ainda estiver aberta desliga o ar por controle local (CoAP/DTLS), sem nuvem. Das 1h às 6h não verifica nada.
 
-Tudo roda no ESP32. Não há servidor externo nem Home Assistant.
+Sem LED infravermelho e sem fita refletiva: só a câmera e a IA. No escuro total a decisão fica "desconhecida" e o ar não é desligado.
 
 ## Estrutura do repositório
 
 ```
-firmware/   Projeto ESP-IDF (coleta de CSI, depois detecção e automação)
-tools/      Ferramentas em Python para o PC: achar a porta serial, gravar amostras rotuladas
+firmware/   Projeto ESP-IDF (ciclo com deep sleep, câmera, rede neural, aviso, ar)
+tools/      Python no PC: fotos de treino, treino da rede, achar a porta serial
 ```
 
 Veja o README de cada pasta para instruções de uso.

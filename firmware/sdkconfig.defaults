@@ -1,18 +1,14 @@
-# EchoFi - defaults de build
-#
-# Alvo recomendado: ESP32-S3 (mais RAM/flash para o classificador, o áudio do
-# alerta e o cliente DTLS da Fase 3). Para buildar para outro alvo:
-#   idf.py set-target esp32   (ou esp32s3)
-#
-# CSI (Channel State Information) precisa estar habilitado em modo promíscuo.
-CONFIG_ESP_WIFI_CSI_ENABLED=y
+# EchoFi - defaults de build para a Freenove ESP32-WROVER CAM
+# (ESP32-D0WD-V3, 4 MB de flash, 8 MB de PSRAM, câmera OV3660).
+# Alvo: idf.py set-target esp32
 
-# A coleta roda melhor com o rádio sempre ativo (sem power-save), para manter
-# o fluxo de pacotes constante.
-CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE=n
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
-# Log um pouco mais enxuto por padrão; LOGD continua disponível por módulo.
+# 1,5 MB para o app (câmera + TFLite Micro + Wi-Fi não cabem em 1 MB).
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# PSRAM: quadro da câmera e tensor arena da rede ficam nela.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
-
-# Fila maior para o UART principal, para não perder linhas de CSI em rajada.
-CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600

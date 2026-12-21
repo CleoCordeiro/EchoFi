@@ -17,3 +17,6 @@ data/*.csv
 # Certificados/segredos locais (ex.: cliente DTLS do ar, Fase 3)
 *.pem
 *.key
+
+# Fotos do treino da porta (dados pessoais do quarto)
+data/door/
