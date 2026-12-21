@@ -487,10 +487,37 @@ done:
     return found;
 }
 
+/* Cada busca acha só parte dos aparelhos (a resposta some em ARP/Wi-Fi), então
+ * guardamos os já vistos e devolvemos a união. Reinicia junto com a placa. */
+static air_found_t s_known[8];
+static int s_known_n;
+
 int air_scan(air_found_t *out, int max, int timeout_ms)
 {
-    (void) timeout_ms; /* a varredura leva ~7 s; o parâmetro ficou por compatibilidade */
-    return scan_impl(out, max, NULL);
+    (void) timeout_ms; /* a busca leva ~15 s; o parâmetro ficou por compatibilidade */
+    air_found_t now[8];
+    int n = scan_impl(now, 8, NULL);
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        while (k < s_known_n && strcmp(s_known[k].di, now[i].di) != 0) k++;
+        if (k == s_known_n) {
+            if (s_known_n >= 8) continue;
+            s_known_n++;
+            s_known[k] = now[i];
+        } else {
+            bool had_mac = s_known[k].mac_ok;
+            uint8_t old_mac[6];
+            memcpy(old_mac, s_known[k].mac, 6);
+            s_known[k] = now[i];
+            if (!now[i].mac_ok && had_mac) { /* não perde um MAC já lido */
+                memcpy(s_known[k].mac, old_mac, 6);
+                s_known[k].mac_ok = true;
+            }
+        }
+    }
+    int m = s_known_n < max ? s_known_n : max;
+    memcpy(out, s_known, m * sizeof(air_found_t));
+    return m;
 }
 
 /* di escolhido: NVS (página de configuração) > Kconfig. */

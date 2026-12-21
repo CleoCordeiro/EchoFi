@@ -127,9 +127,9 @@ static esp_err_t air_scan_handler(httpd_req_t *req)
     int o = snprintf(buf, 2048, "{\"selected\":\"%s\",\"found\":[", has ? sel : "");
     for (int i = 0; i < n && o < 1800; i++) {
         o += snprintf(buf + o, 2048 - o,
-                      "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"mac\":\"%02X:%02X:%02X:%02X:%02X:%02X\"}",
+                      "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"mac\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"mac_ok\":%s}",
                       i ? "," : "", f[i].di, f[i].ip, f[i].port, f[i].mac[0], f[i].mac[1], f[i].mac[2],
-                      f[i].mac[3], f[i].mac[4], f[i].mac[5]);
+                      f[i].mac[3], f[i].mac[4], f[i].mac[5], f[i].mac_ok ? "true" : "false");
     }
     snprintf(buf + o, 2048 - o, "]}");
     httpd_resp_set_type(req, "application/json");
