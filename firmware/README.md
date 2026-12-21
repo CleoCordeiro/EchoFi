@@ -62,7 +62,28 @@ chave RSA, a do `client_fullchain.pem` é igual ao `client.pem`) para
 inalcançável e nada é desligado. O IP e a porta (49154) estão no menuconfig;
 a porta pode mudar quando o ar reinicia.
 
+## Configuração pela página (botão BOOT)
+
+Segure o botão **BOOT** (GPIO0) por 5 s com a placa dormindo ou acordada. Ela
+toca um bipe, sobe a rede Wi-Fi **EchoFi-Config** (aberta; senha opcional em
+`ECHOFI_AP_PASSWORD`) e a página fica em **http://192.168.4.1/**: foto ao vivo
+da câmera + região da porta, Wi-Fi (SSID/senha), IP do ar, ciclo (min), espera
+da 2ª foto (min), pausa (hora inicial/final), volume e botão de teste do aviso.
+Os ajustes vão para a NVS (valem sobre o menuconfig) e a placa reinicia. Sem
+uso por 5 min (`ECHOFI_PORTAL_IDLE_S`) o AP desliga sozinho e a placa volta
+a dormir (reinicia no ciclo normal). A senha de Wi-Fi em branco mantém a atual.
+
+Como funciona: antes do deep sleep a placa liga o despertar por GPIO0 baixo
+(ext0), além do timer. Se o botão for solto antes de 5 s ela dorme o que
+faltava para o horário já marcado. Segurar BOOT *ao ligar/reiniciar* entra no
+modo de download do chip (é do hardware); só aperte com a placa dormindo ou
+já ligada.
+
 ## Pendências
+
+- Ainda não testado na placa: confirmar que acordar do deep sleep com GPIO0
+  baixo não cai no modo de download (o esperado é que não, pois o
+  strapping só é lido em reset de energia/CHIP_PU).
 
 - O controle do ar foi escrito a partir das leituras feitas no ar do quarto
   (`/power/vs/0` responde 2.05), mas o **comando de desligar ainda não foi

@@ -6,6 +6,7 @@
 
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -13,6 +14,11 @@
 #include "door_detector.h"
 
 static const char *TAG = "setup";
+
+static volatile int64_t s_last_activity_us;
+
+void setup_server_touch(void) { s_last_activity_us = esp_timer_get_time(); }
+int64_t setup_server_idle_us(void) { return esp_timer_get_time() - s_last_activity_us; }
 
 static const char PAGE[] =
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
@@ -29,12 +35,14 @@ static const char PAGE[] =
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
+    setup_server_touch();
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t pgm_handler(httpd_req_t *req)
 {
+    setup_server_touch();
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
     if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
     char head[32];
@@ -59,6 +67,7 @@ static void draw_roi(camera_fb_t *fb, door_roi_t r)
 
 static esp_err_t jpg_handler(httpd_req_t *req)
 {
+    setup_server_touch();
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
     if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
     draw_roi(fb, door_detector_get_roi());
@@ -82,6 +91,7 @@ static int query_int(const char *q, const char *key, int def)
 
 static esp_err_t roi_handler(httpd_req_t *req)
 {
+    setup_server_touch();
     char q[64] = "";
     httpd_req_get_url_query_str(req, q, sizeof q);
     door_roi_t cur = door_detector_get_roi();
@@ -99,6 +109,7 @@ static esp_err_t roi_handler(httpd_req_t *req)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
+    setup_server_touch();
     door_result_t res;
     door_detector_observe(&res);
     door_roi_t r = door_detector_get_roi();
@@ -111,6 +122,17 @@ static esp_err_t status_handler(httpd_req_t *req)
              door_state_name(res.state), res.why);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
+void setup_server_register(httpd_handle_t srv)
+{
+    const httpd_uri_t uris[] = {
+        {.uri = "/snap.jpg", .method = HTTP_GET, .handler = jpg_handler},
+        {.uri = "/snap.pgm", .method = HTTP_GET, .handler = pgm_handler},
+        {.uri = "/roi", .method = HTTP_GET, .handler = roi_handler},
+        {.uri = "/status", .method = HTTP_GET, .handler = status_handler},
+    };
+    for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(srv, &uris[i]);
 }
 
 esp_err_t setup_server_run(int seconds)
@@ -126,14 +148,9 @@ esp_err_t setup_server_run(int seconds)
         door_camera_shutdown();
         return err;
     }
-    const httpd_uri_t uris[] = {
-        {.uri = "/", .method = HTTP_GET, .handler = index_handler},
-        {.uri = "/snap.jpg", .method = HTTP_GET, .handler = jpg_handler},
-        {.uri = "/snap.pgm", .method = HTTP_GET, .handler = pgm_handler},
-        {.uri = "/roi", .method = HTTP_GET, .handler = roi_handler},
-        {.uri = "/status", .method = HTTP_GET, .handler = status_handler},
-    };
-    for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) httpd_register_uri_handler(srv, &uris[i]);
+    setup_server_register(srv);
+    httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = index_handler};
+    httpd_register_uri_handler(srv, &root);
 
     ESP_LOGI(TAG, "Modo de configuração por %d s. Abra no navegador (mesma rede)", seconds);
     vTaskDelay(pdMS_TO_TICKS(seconds * 1000));

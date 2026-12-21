@@ -17,6 +17,7 @@
  * nosso certificado de cliente. firmware/certs/client.pem e client.key
  * ficam fora do git (.gitignore). Sem eles o ar é "inalcançável". */
 #include "air_control.h"
+#include "config.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,8 +131,8 @@ static air_conn_t *conn_open(void)
     mbedtls_ssl_set_mtu(&c->ssl, 1200);
     mbedtls_ssl_set_timer_cb(&c->ssl, c, timer_set, timer_get);
 
-    if ((ret = mbedtls_net_connect(&c->net, CONFIG_ECHOFI_AIR_IP, port, MBEDTLS_NET_PROTO_UDP)) != 0) {
-        ESP_LOGE(TAG, "UDP para %s:%s falhou: -0x%04x", CONFIG_ECHOFI_AIR_IP, port, -ret);
+    if ((ret = mbedtls_net_connect(&c->net, config_get()->air_ip, port, MBEDTLS_NET_PROTO_UDP)) != 0) {
+        ESP_LOGE(TAG, "UDP para %s:%s falhou: -0x%04x", config_get()->air_ip, port, -ret);
         goto fail;
     }
     mbedtls_ssl_set_bio(&c->ssl, &c->net, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);

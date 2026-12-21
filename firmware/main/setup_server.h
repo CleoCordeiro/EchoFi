@@ -1,7 +1,9 @@
 /* Servidor web do modo de configuração (só ao ligar a placa). */
 #pragma once
 
+#include <stdint.h>
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 /* Liga a câmera, sobe o servidor e fica `seconds` segundos. Páginas:
  *   /            prévia ao vivo + formulário da região da porta (ROI)
@@ -10,3 +12,12 @@
  *   /roi?x=&y=&w=&h=  grava a ROI (porcentagem da imagem)
  *   /status      JSON: ROI, brilho e o que a rede decidiu agora */
 esp_err_t setup_server_run(int seconds);
+
+/* Registra as rotas da câmera (/snap.jpg, /snap.pgm, /roi, /status) em um
+ * servidor já criado; a câmera precisa estar ligada (door_camera_init). */
+void setup_server_register(httpd_handle_t srv);
+
+/* Marca atividade / mede há quanto tempo ninguém usa o servidor (o modo de
+ * configuração por BOOT desliga sozinho depois de um tempo parado). */
+void setup_server_touch(void);
+int64_t setup_server_idle_us(void);

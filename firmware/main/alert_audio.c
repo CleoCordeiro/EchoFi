@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "sdkconfig.h"
+#include "config.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -18,10 +19,10 @@ static const char *TAG = "audio";
 #define GAP_MS      200
 #define CHUNK       256
 
-static void write_tone(i2s_chan_handle_t tx, int ms, bool tone)
+static void write_tone(i2s_chan_handle_t tx, int ms, bool tone, int volume_pct)
 {
     static int16_t buf[CHUNK];
-    const float amp = 32767.0f * (CONFIG_ECHOFI_SPEAKER_VOLUME_PCT / 100.0f) * 0.6f;
+    const float amp = 32767.0f * (volume_pct / 100.0f) * 0.6f;
     int total = SAMPLE_RATE * ms / 1000;
     static float phase;
     for (int done = 0; done < total; done += CHUNK) {
@@ -36,8 +37,10 @@ static void write_tone(i2s_chan_handle_t tx, int ms, bool tone)
     }
 }
 
-esp_err_t alert_audio_play(void)
+esp_err_t alert_audio_beeps(int beeps, int volume_pct)
 {
+    if (volume_pct < 1) volume_pct = 1;
+    if (volume_pct > 100) volume_pct = 100;
     /* I2S0 fica com a câmera no ESP32; o áudio usa I2S1. */
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     cc.auto_clear = true;
@@ -64,15 +67,21 @@ esp_err_t alert_audio_play(void)
         return err;
     }
 
-    for (int i = 0; i < CONFIG_ECHOFI_SPEAKER_BEEPS; i++) {
-        write_tone(tx, BEEP_MS, true);
-        write_tone(tx, GAP_MS, false);
+    for (int i = 0; i < beeps; i++) {
+        write_tone(tx, BEEP_MS, true, volume_pct);
+        write_tone(tx, GAP_MS, false, volume_pct);
     }
     vTaskDelay(pdMS_TO_TICKS(50));
     i2s_channel_disable(tx);
     i2s_del_channel(tx);
     return ESP_OK;
 }
+
+esp_err_t alert_audio_play(void)
+{
+    return alert_audio_beeps(CONFIG_ECHOFI_SPEAKER_BEEPS, config_get()->volume_pct);
+}
 #else
+esp_err_t alert_audio_beeps(int beeps, int volume_pct) { (void) beeps; (void) volume_pct; return ESP_OK; }
 esp_err_t alert_audio_play(void) { return ESP_OK; }
 #endif

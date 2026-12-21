@@ -14,19 +14,10 @@
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
 
+#include "config.h"
 #include "schedule.h"
 
 static const char *TAG = "wifi";
-
-/* ECHOFI_WIFI_SSID_ENV/ECHOFI_WIFI_PASSWORD_ENV vêm do ambiente (ver
- * main/CMakeLists.txt). Sem elas, usa o Kconfig. */
-#if defined(ECHOFI_WIFI_SSID_ENV) && defined(ECHOFI_WIFI_PASSWORD_ENV)
-#define ECHOFI_WIFI_SSID     ECHOFI_WIFI_SSID_ENV
-#define ECHOFI_WIFI_PASSWORD ECHOFI_WIFI_PASSWORD_ENV
-#else
-#define ECHOFI_WIFI_SSID     CONFIG_ECHOFI_WIFI_SSID
-#define ECHOFI_WIFI_PASSWORD CONFIG_ECHOFI_WIFI_PASSWORD
-#endif
 
 #define CONNECTED_BIT BIT0
 #define FAIL_BIT      BIT1
@@ -78,14 +69,15 @@ bool wifi_sta_connect(void)
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_event, NULL));
 
+    const echofi_config_t *uc = config_get();
     wifi_config_t cfg = {
         .sta = {
-            .ssid = ECHOFI_WIFI_SSID,
-            .password = ECHOFI_WIFI_PASSWORD,
-            .threshold.authmode = strlen(ECHOFI_WIFI_PASSWORD) == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK,
+            .threshold.authmode = strlen(uc->pass) == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK,
             .scan_method = WIFI_FAST_SCAN,
         },
     };
+    strlcpy((char *) cfg.sta.ssid, uc->ssid, sizeof cfg.sta.ssid);
+    strlcpy((char *) cfg.sta.password, uc->pass, sizeof cfg.sta.password);
     if (s_rtc.valid) {
         cfg.sta.channel = s_rtc.channel;
         memcpy(cfg.sta.bssid, s_rtc.bssid, 6);

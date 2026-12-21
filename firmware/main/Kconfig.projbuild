@@ -133,4 +133,23 @@ menu "EchoFi"
         int "Porta DTLS do ar"
         default 49154
 
+    config ECHOFI_BOOT_HOLD_MS
+        int "Tempo segurando BOOT para abrir a configuração (ms)"
+        default 5000
+
+    config ECHOFI_AP_SSID
+        string "Nome da rede do modo de configuração"
+        default "EchoFi-Config"
+
+    config ECHOFI_AP_PASSWORD
+        string "Senha da rede do modo de configuração"
+        default ""
+        help
+            Vazio = rede aberta (só fica no ar por alguns minutos depois de
+            apertar BOOT). Para proteger, use 8 a 63 caracteres (WPA2).
+
+    config ECHOFI_PORTAL_IDLE_S
+        int "Desliga a configuração após (s) sem uso"
+        default 300
+
 endmenu
