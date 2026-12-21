@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -547,8 +548,9 @@ bool air_select(const char *di)
 }
 
 /* Acha o IP/porta atuais do ar escolhido. force=true ignora o cache. */
-static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool force)
+static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool force, bool *fresh)
 {
+    *fresh = false;
     if (!force && s_cache.valid && strcmp(s_cache.di, di) == 0) {
         strcpy(ip, s_cache.ip);
         *port = s_cache.port;
@@ -564,6 +566,7 @@ static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool for
             s_cache.port = found[i].port;
             strcpy(ip, found[i].ip);
             *port = found[i].port;
+            *fresh = true; /* o di veio da resposta do próprio aparelho, agora */
             ESP_LOGI(TAG, "ar %s achado em %s:%u", di, ip, *port);
             nvs_handle_t h;
             if (nvs_open("echofi", NVS_READWRITE, &h) == ESP_OK) {
@@ -583,18 +586,25 @@ static bool resolve_target(const char *di, char ip[16], uint16_t *port, bool for
  * se o IP do cache passou a ser de outro ar, NÃO mandamos comando. */
 static bool verify_identity(air_conn_t *c, const char *di)
 {
-    uint8_t body[300];
+    uint8_t body[400];
     int code = 0;
     int n = coap_request(c, OICD_PATH, 2, NULL, 0, 3, body, sizeof body, &code);
-    if (n <= 0 || code != 205) return false;
+    if (n <= 0 || code != 205) {
+        ESP_LOGW(TAG, "GET /oic/d sem resposta útil (n=%d, código %d.%02d)", n, code / 100, code % 100);
+        return false;
+    }
     char got[37];
     for (int i = 0; i + 5 + 36 <= n; i++) {
         if (body[i] == 0x62 && body[i + 1] == 'd' && body[i + 2] == 'i' && body[i + 3] == 0x78 && body[i + 4] == 36) {
             memcpy(got, body + i + 5, 36);
             got[36] = 0;
-            return strcmp(got, di) == 0;
+            bool same = strcasecmp(got, di) == 0;
+            if (!same) ESP_LOGW(TAG, "/oic/d diz di=%s, esperado %s", got, di);
+            return same;
         }
     }
+    ESP_LOGW(TAG, "/oic/d (%d bytes) sem campo di reconhecível; início: %02x %02x %02x %02x %02x %02x %02x %02x",
+             n, body[0], body[1], body[2], body[3], body[4], body[5], body[6], body[7]);
     return false;
 }
 
@@ -616,9 +626,13 @@ static air_conn_t *open_selected(void)
     }
 
     for (int attempt = 0; attempt < 2; attempt++) {
-        if (!resolve_target(di, ip, &port, attempt > 0)) continue;
+        bool fresh;
+        if (!resolve_target(di, ip, &port, attempt > 0, &fresh)) continue;
         air_conn_t *c = conn_open(ip, port);
-        if (c && verify_identity(c, di)) return c;
+        /* IP recém-descoberto: o aparelho acabou de dizer o próprio di, não
+         * precisa repetir. IP do cache/NVS pode ter mudado de dono (DHCP):
+         * aí confere dentro da conexão antes de qualquer comando. */
+        if (c && (fresh || verify_identity(c, di))) return c;
         if (c) {
             ESP_LOGW(TAG, "%s:%u não é o ar escolhido; vou procurar de novo", ip, port);
             conn_free(c);
