@@ -20,6 +20,9 @@ static const char *TAG = "wifi";
 
 /* ECHOFI_WIFI_SSID_ENV/ECHOFI_WIFI_PASSWORD_ENV vêm do ambiente (ver
  * main/CMakeLists.txt). Sem elas, usa o Kconfig. */
+#ifdef ECHOFI_HAS_WIFI_ENV
+#include "echofi_wifi_env.h"
+#endif
 #if defined(ECHOFI_WIFI_SSID_ENV) && defined(ECHOFI_WIFI_PASSWORD_ENV)
 #define ECHOFI_WIFI_SSID     ECHOFI_WIFI_SSID_ENV
 #define ECHOFI_WIFI_PASSWORD ECHOFI_WIFI_PASSWORD_ENV
