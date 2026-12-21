@@ -27,7 +27,7 @@ static const char PAGE[] =
     "<h3>EchoFi: configurar a porta</h3>"
     "<img id=i src=/snap.jpg style='width:100%'>"
     "<p><button onclick=\"i.src='/snap.jpg?'+Date.now()\">Nova foto</button> "
-    "<a href=/status>status</a></p>"
+    "<a href=/status>status</a> <a href=/air/scan>ares na rede</a></p>"
     "<form action=/roi>Região da porta (% da imagem):<br>"
     "x <input name=x size=3 value=0> y <input name=y size=3 value=0> "
     "w <input name=w size=3 value=100> h <input name=h size=3 value=100> "
