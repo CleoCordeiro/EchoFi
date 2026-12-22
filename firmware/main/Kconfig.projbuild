@@ -158,6 +158,17 @@ menu "EchoFi"
             Vazio = rede aberta (só fica no ar por alguns minutos depois de
             apertar BOOT). Para proteger, use 8 a 63 caracteres (WPA2).
 
+    config ECHOFI_STATUS_LED_GPIO
+        int "GPIO do LED que pisca no modo de configuração (-1 desliga)"
+        default 2
+        help
+            Freenove ESP32-WROVER CAM: LED da placa (GPIO2, confirme na
+            sua; se não piscar, troque o número ou ligue o ACTIVE_LOW).
+
+    config ECHOFI_STATUS_LED_ACTIVE_LOW
+        bool "LED acende com nível baixo"
+        default n
+
     config ECHOFI_PORTAL_IDLE_S
         int "Desliga a configuração após (s) sem uso"
         default 300

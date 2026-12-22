@@ -24,7 +24,7 @@ endif()
 idf_component_register(
     SRCS "app_main.c" "schedule.c" "door_image.c" "door_camera.c"
          "door_detector.c" "door_nn.cc" "wifi_sta.c" "alert_audio.c"
-         "setup_server.c" "air_control.c" "config.c" "config_rules.c" "portal.c"
+         "setup_server.c" "air_control.c" "config.c" "config_rules.c" "portal.c" "status_led.c"
     INCLUDE_DIRS "."
     REQUIRES esp_wifi nvs_flash esp_netif esp_event esp_timer esp_http_server
              esp_driver_i2s esp_driver_gpio esp_hw_support mbedtls

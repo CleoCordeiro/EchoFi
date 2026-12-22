@@ -25,6 +25,7 @@
 #include "door_camera.h"
 #include "door_detector.h"
 #include "setup_server.h"
+#include "status_led.h"
 
 static const char *TAG = "portal";
 
@@ -441,6 +442,7 @@ void portal_run(void)
 {
     ESP_LOGW(TAG, "Modo de configuração: conecte na rede \"%s\" e abra http://192.168.4.1/", CONFIG_ECHOFI_AP_SSID);
     s_saved = false;
+    status_led_blink_start();
     wifi_start();
 
     bool cam = door_camera_init() == ESP_OK;
@@ -453,6 +455,7 @@ void portal_run(void)
     httpd_handle_t srv;
     if (httpd_start(&srv, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "servidor não subiu");
+        status_led_blink_stop();
         return;
     }
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, redirect_404);
@@ -485,4 +488,5 @@ void portal_run(void)
     httpd_stop(srv);
     if (cam) door_camera_shutdown();
     esp_wifi_stop();
+    status_led_blink_stop();
 }
