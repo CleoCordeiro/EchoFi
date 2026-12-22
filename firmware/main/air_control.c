@@ -517,6 +517,20 @@ int air_scan(air_found_t *out, int max, int timeout_ms)
             }
         }
     }
+    /* guarda o IP do ar escolhido para a próxima sondagem direta */
+    char sel[37];
+    if (air_get_selected(sel)) {
+        for (int i = 0; i < n; i++) {
+            if (strcmp(now[i].di, sel) == 0) {
+                nvs_handle_t h;
+                if (nvs_open("echofi", NVS_READWRITE, &h) == ESP_OK) {
+                    nvs_set_str(h, "air_ip", now[i].ip);
+                    nvs_commit(h);
+                    nvs_close(h);
+                }
+            }
+        }
+    }
     int m = s_known_n < max ? s_known_n : max;
     memcpy(out, s_known, m * sizeof(air_found_t));
     return m;
