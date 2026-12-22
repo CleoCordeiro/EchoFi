@@ -339,6 +339,18 @@ static void dns_task(void *arg)
                 while (p < n && q[p]) p += q[p] + 1; /* pula o nome */
                 if (p + 5 > n) continue;
                 int qend = p + 5; /* 0 final + tipo(2) + classe(2) */
+                static int logged;
+                if (logged < 25) {
+                    char name[64];
+                    int o2 = 0;
+                    for (int i = 12; i < p && o2 < 60; i += q[i] + 1) {
+                        for (int k = 1; k <= q[i] && o2 < 60; k++) name[o2++] = (char) q[i + k];
+                        if (i + q[i] + 1 < p) name[o2++] = '.';
+                    }
+                    name[o2] = 0;
+                    ESP_LOGI(TAG, "DNS %s tipo %d de %s", name, (q[p + 1] << 8) | q[p + 2], inet_ntoa(from.sin_addr));
+                    logged++;
+                }
                 int qtype = (q[p + 1] << 8) | q[p + 2];
                 q[2] = 0x81; q[3] = 0x80; /* resposta, recursão disponível */
                 q[6] = 0; q[7] = (qtype == 1) ? 1 : 0; /* só responde A; AAAA etc. ficam vazios */
@@ -366,6 +378,8 @@ static void dns_task(void *arg)
  * caem aqui) manda para a página: o celular mostra "Entrar na rede". */
 static esp_err_t redirect_404(httpd_req_t *req, httpd_err_code_t err)
 {
+    static int logged;
+    if (logged++ < 25) ESP_LOGI(TAG, "portal cativo: %s redirecionado", req->uri);
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://" PORTAL_IP_STR "/");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
