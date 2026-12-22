@@ -167,8 +167,12 @@ static esp_err_t wifi_scan_handler(httpd_req_t *req)
     setup_server_touch();
     wifi_scan_config_t sc = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE,
                              .scan_time.active = {.min = 80, .max = 160}};
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "scan");
+    /* A busca falha (ESP_ERR_WIFI_STATE) enquanto o STA tenta conectar: para a tentativa. */
+    if (!s_sta_ip && s_conn != CONN_PENDING) esp_wifi_disconnect();
+    esp_err_t serr = esp_wifi_scan_start(&sc, true);
+    if (serr != ESP_OK) {
+        ESP_LOGW(TAG, "busca de redes falhou: %s", esp_err_to_name(serr));
+        return send_json(req, "{\"nets\":[],\"error\":true}");
     }
     uint16_t n = 24;
     wifi_ap_record_t *recs = calloc(n, sizeof *recs);
