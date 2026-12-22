@@ -6,6 +6,9 @@
 
 #include "driver/gpio.h"
 #include "driver/rtc_io.h"
+#include "esp_idf_version.h"
+#include "lwip/inet.h"
+#include "lwip/sockets.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -305,6 +308,65 @@ static esp_err_t save_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+/* ---------- portal cativo: DNS que responde 192.168.4.1 para tudo ---------- */
+
+#define PORTAL_IP_STR "192.168.4.1"
+static volatile bool s_dns_run;
+static volatile bool s_dns_done = true;
+
+static void dns_task(void *arg)
+{
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    if (sock >= 0) {
+        struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = htonl(INADDR_ANY)};
+        struct timeval tv = {.tv_sec = 0, .tv_usec = 400000};
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        if (bind(sock, (struct sockaddr *) &a, sizeof a) == 0) {
+            uint8_t q[256 + 16];
+            struct in_addr ip;
+            inet_aton(PORTAL_IP_STR, &ip);
+            while (s_dns_run) {
+                struct sockaddr_in from;
+                socklen_t fl = sizeof from;
+                int n = recvfrom(sock, q, 256, 0, (struct sockaddr *) &from, &fl);
+                if (n < 17 || (q[2] & 0x80)) continue; /* curto demais ou já é resposta */
+                int p = 12;
+                while (p < n && q[p]) p += q[p] + 1; /* pula o nome */
+                if (p + 5 > n) continue;
+                int qend = p + 5; /* 0 final + tipo(2) + classe(2) */
+                int qtype = (q[p + 1] << 8) | q[p + 2];
+                q[2] = 0x81; q[3] = 0x80; /* resposta, recursão disponível */
+                q[6] = 0; q[7] = (qtype == 1) ? 1 : 0; /* só responde A; AAAA etc. ficam vazios */
+                q[8] = q[9] = q[10] = q[11] = 0;
+                int o = qend;
+                if (qtype == 1) {
+                    static const uint8_t rr[] = {0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4};
+                    memcpy(q + o, rr, sizeof rr);
+                    o += sizeof rr;
+                    memcpy(q + o, &ip.s_addr, 4);
+                    o += 4;
+                }
+                sendto(sock, q, o, 0, (struct sockaddr *) &from, fl);
+            }
+        } else {
+            ESP_LOGW(TAG, "DNS do portal: bind falhou");
+        }
+        close(sock);
+    }
+    s_dns_done = true;
+    vTaskDelete(NULL);
+}
+
+/* Qualquer endereço desconhecido (os testes de internet do Android/iOS/Windows
+ * caem aqui) manda para a página: o celular mostra "Entrar na rede". */
+static esp_err_t redirect_404(httpd_req_t *req, httpd_err_code_t err)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://" PORTAL_IP_STR "/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, "", 0);
+}
+
 /* ---------- Wi-Fi: AP + STA ---------- */
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -326,7 +388,21 @@ static void wifi_start(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_ap(); /* 192.168.4.1 */
+    esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap(); /* 192.168.4.1 */
+    {
+        /* O DHCP entrega a própria placa como DNS (e, onde há suporte, o
+         * endereço do portal cativo, opção 114): o celular abre a página. */
+        esp_netif_dns_info_t dns = {0};
+        dns.ip.type = ESP_IPADDR_TYPE_V4;
+        inet_aton(PORTAL_IP_STR, &dns.ip.u_addr.ip4);
+        esp_netif_set_dns_info(ap_netif, ESP_NETIF_DNS_MAIN, &dns);
+        uint8_t offer = 0x02; /* OFFER_DNS */
+        esp_netif_dhcps_option(ap_netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+        static const char uri[] = "http://" PORTAL_IP_STR "/";
+        esp_netif_dhcps_option(ap_netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, (void *) uri, sizeof uri - 1);
+#endif
+    }
     esp_netif_create_default_wifi_sta();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
@@ -379,6 +455,10 @@ void portal_run(void)
         ESP_LOGE(TAG, "servidor não subiu");
         return;
     }
+    httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, redirect_404);
+    s_dns_run = true;
+    s_dns_done = false;
+    xTaskCreate(dns_task, "portal_dns", 3072, NULL, 4, NULL);
     if (cam) setup_server_register(srv); /* /snap.jpg, /air/scan, /air/select, ... */
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = index_handler},
@@ -400,6 +480,8 @@ void portal_run(void)
     if (s_saved) vTaskDelay(pdMS_TO_TICKS(1500)); /* deixa a resposta sair */
     if (s_saved) ESP_LOGI(TAG, "ajustes salvos");
     else ESP_LOGI(TAG, "sem uso por %d s: saindo", CONFIG_ECHOFI_PORTAL_IDLE_S);
+    s_dns_run = false;
+    for (int i = 0; i < 20 && !s_dns_done; i++) vTaskDelay(pdMS_TO_TICKS(100));
     httpd_stop(srv);
     if (cam) door_camera_shutdown();
     esp_wifi_stop();
