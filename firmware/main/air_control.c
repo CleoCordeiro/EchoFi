@@ -432,8 +432,9 @@ static int scan_impl(air_found_t *out, int max, const char *want_di)
     int found = 0;
     uint8_t pkt[48], token[8];
 
-    /* (0) último IP conhecido deste ar (NVS): uma sondagem rápida */
-    if (want_di) {
+    /* (0) último IP conhecido do ar escolhido (NVS): uma sondagem rápida,
+     * também na busca da página (a Suíte escolhida costuma sumir da varredura) */
+    {
         char last[16] = "";
         nvs_handle_t h;
         if (nvs_open("echofi", NVS_READONLY, &h) == ESP_OK) {
@@ -447,7 +448,7 @@ static int scan_impl(air_found_t *out, int max, const char *want_di)
             drain_for(sock, rsp, out, &found, max, 150);
             send_discovery_unicast(sock, ia.s_addr);
             drain_for(sock, rsp, out, &found, max, 300);
-            if (has_di(out, found, want_di)) goto done;
+            if (want_di && has_di(out, found, want_di)) goto done;
         }
     }
 
@@ -514,6 +515,20 @@ int air_scan(air_found_t *out, int max, int timeout_ms)
             if (!now[i].mac_ok && had_mac) { /* não perde um MAC já lido */
                 memcpy(s_known[k].mac, old_mac, 6);
                 s_known[k].mac_ok = true;
+            }
+        }
+    }
+    /* guarda o IP do ar escolhido para a próxima sondagem direta */
+    char sel[37];
+    if (air_get_selected(sel)) {
+        for (int i = 0; i < n; i++) {
+            if (strcmp(now[i].di, sel) == 0) {
+                nvs_handle_t h;
+                if (nvs_open("echofi", NVS_READWRITE, &h) == ESP_OK) {
+                    nvs_set_str(h, "air_ip", now[i].ip);
+                    nvs_commit(h);
+                    nvs_close(h);
+                }
             }
         }
     }
