@@ -10,7 +10,11 @@
 #if CONFIG_ECHOFI_STATUS_LED_GPIO >= 0
 
 #define LED_GPIO CONFIG_ECHOFI_STATUS_LED_GPIO
-#define LED_ON   (CONFIG_ECHOFI_STATUS_LED_ACTIVE_LOW ? 0 : 1)
+#ifdef CONFIG_ECHOFI_STATUS_LED_ACTIVE_LOW
+#define LED_ON   0
+#else
+#define LED_ON   1
+#endif
 
 static volatile bool s_run;
 static volatile bool s_done = true;
