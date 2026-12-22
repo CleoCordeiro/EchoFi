@@ -54,8 +54,12 @@ static esp_err_t pgm_handler(httpd_req_t *req)
     bool dl = httpd_query_key_value(q, "label", label, sizeof label) == ESP_OK &&
               (strcmp(label, "open") == 0 || strcmp(label, "closed") == 0);
 
+    door_camera_lock();
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
-    if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+    if (!fb) {
+        door_camera_unlock();
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+    }
 
     char hdr[128]; /* o httpd guarda só o ponteiro: tem que valer até o envio */
     if (dl) {
@@ -80,6 +84,7 @@ static esp_err_t pgm_handler(httpd_req_t *req)
     esp_err_t err = httpd_resp_send_chunk(req, (const char *) fb->buf, fb->len);
     httpd_resp_send_chunk(req, NULL, 0);
     esp_camera_fb_return(fb);
+    door_camera_unlock();
     return err;
 }
 
@@ -101,13 +106,31 @@ static esp_err_t jpg_handler(httpd_req_t *req)
     httpd_req_get_url_query_str(req, q, sizeof q);
     bool raw = strstr(q, "raw=1") != NULL;
     if (!raw) setup_server_touch();
+    door_camera_lock();
+    if (raw && door_camera_set_color(true) == ESP_OK) {
+        /* Foto colorida já em JPEG, direto do sensor. */
+        camera_fb_t *c = esp_camera_fb_get();
+        if (!c) {
+            door_camera_unlock();
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+        }
+        httpd_resp_set_type(req, "image/jpeg");
+        esp_err_t e = httpd_resp_send(req, (const char *) c->buf, c->len);
+        esp_camera_fb_return(c);
+        door_camera_unlock();
+        return e;
+    }
     camera_fb_t *fb = door_camera_grab(CONFIG_ECHOFI_CAM_WARMUP_FRAMES);
-    if (!fb) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+    if (!fb) {
+        door_camera_unlock();
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sem foto");
+    }
     if (!raw) draw_roi(fb, door_detector_get_roi());
     uint8_t *jpg = NULL;
     size_t len = 0;
     bool ok = frame2jpg(fb, 80, &jpg, &len);
     esp_camera_fb_return(fb);
+    door_camera_unlock();
     if (!ok) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "jpeg");
     httpd_resp_set_type(req, "image/jpeg");
     esp_err_t err = httpd_resp_send(req, (const char *) jpg, len);
@@ -144,7 +167,9 @@ static esp_err_t status_handler(httpd_req_t *req)
 {
     setup_server_touch();
     door_result_t res;
+    door_camera_lock();
     door_detector_observe(&res);
+    door_camera_unlock();
     door_roi_t r = door_detector_get_roi();
     char buf[256];
     snprintf(buf, sizeof buf,
@@ -198,6 +223,62 @@ static esp_err_t air_select_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "ar escolhido: %s", di);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
+}
+
+/* Vídeo ao vivo colorido (MJPEG) em outra porta: o servidor da página atende
+ * um pedido por vez e o vídeo nunca termina, então ele não pode dividir o
+ * mesmo servidor. */
+static volatile bool s_stream_run;
+#define STREAM_BOUNDARY "echofiframe"
+
+static esp_err_t stream_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" STREAM_BOUNDARY);
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = ESP_OK;
+    while (s_stream_run && err == ESP_OK) {
+        door_camera_lock();
+        camera_fb_t *fb = NULL;
+        if (door_camera_set_color(true) == ESP_OK) fb = esp_camera_fb_get();
+        if (!fb) {
+            door_camera_unlock();
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        char head[96];
+        int n = snprintf(head, sizeof head, "\r\n--" STREAM_BOUNDARY "\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
+                         (unsigned) fb->len);
+        err = httpd_resp_send_chunk(req, head, n);
+        if (err == ESP_OK) err = httpd_resp_send_chunk(req, (const char *) fb->buf, fb->len);
+        esp_camera_fb_return(fb);
+        door_camera_unlock();
+        vTaskDelay(1);
+    }
+    return ESP_OK;
+}
+
+httpd_handle_t setup_server_start_stream(void)
+{
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.server_port = 81;
+    cfg.ctrl_port = 32769;
+    cfg.stack_size = 6144;
+    cfg.max_open_sockets = 3;
+    cfg.lru_purge_enable = true;
+    cfg.send_wait_timeout = 3;
+    httpd_handle_t h = NULL;
+    s_stream_run = true;
+    if (httpd_start(&h, &cfg) != ESP_OK) return NULL;
+    httpd_uri_t u = {.uri = "/stream", .method = HTTP_GET, .handler = stream_handler};
+    httpd_register_uri_handler(h, &u);
+    return h;
+}
+
+void setup_server_stop_stream(httpd_handle_t h)
+{
+    s_stream_run = false;
+    if (h) httpd_stop(h);
 }
 
 void setup_server_register(httpd_handle_t srv)

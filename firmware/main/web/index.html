@@ -58,7 +58,11 @@ setInterval(()=>{let n=Math.max(0,remain-Math.floor((Date.now()-tickAt)/1000));$
 // foto ao vivo (uma por vez)
 const img=$('#live');let live=true
 function nextShot(){if(!live)return;img.src='/snap.jpg?raw=1&t='+Date.now()}
-img.onload=()=>setTimeout(nextShot,600);img.onerror=()=>setTimeout(nextShot,2500)
+let streamOk=false,streamTry=0
+function startStream(){img.src='http://'+location.hostname+':81/stream?t='+Date.now()}
+img.onload=()=>{streamOk=true}
+img.onerror=()=>{if(!live)return;if(streamTry++<2)setTimeout(startStream,1500);else{img.onload=()=>setTimeout(nextShot,600);img.onerror=()=>setTimeout(nextShot,2500);nextShot()}}
+startStream()
 // área da porta
 function draw(sync=true){['left','top','width','height'].forEach((p,i)=>{box.style[p]=r[i]+'%';let fl=f.elements[a[i]];if(sync)fl.value=r[i];fl.min=i<2?0:10;fl.max=100-r[(i+2)%4]})}
 $('#undo').onclick=()=>{r=saved.slice();draw();toast('Área restaurada')}

@@ -24,3 +24,8 @@ void setup_server_register(httpd_handle_t srv);
  * configuração por BOOT desliga sozinho depois de um tempo parado). */
 void setup_server_touch(void);
 int64_t setup_server_idle_us(void);
+
+/* Vídeo ao vivo colorido em http://<ip>:81/stream (MJPEG). Só no modo de
+ * configuração, com a câmera ligada. Devolve NULL se não subir. */
+httpd_handle_t setup_server_start_stream(void);
+void setup_server_stop_stream(httpd_handle_t h);

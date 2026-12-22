@@ -5,14 +5,16 @@
 #include "sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "cam";
 static bool s_on;
+static bool s_color;
+static SemaphoreHandle_t s_lock;
 
 /* Pinos da Freenove ESP32-WROVER CAM. PWDN e RESET não são ligados. */
-esp_err_t door_camera_init(void)
+static esp_err_t init_mode(bool color)
 {
-    if (s_on) return ESP_OK;
 
     camera_config_t cfg = {
         .pin_pwdn = -1,
@@ -35,10 +37,10 @@ esp_err_t door_camera_init(void)
         .xclk_freq_hz = 20000000,
         .ledc_timer = LEDC_TIMER_0,
         .ledc_channel = LEDC_CHANNEL_0,
-        .pixel_format = PIXFORMAT_GRAYSCALE,
+        .pixel_format = color ? PIXFORMAT_JPEG : PIXFORMAT_GRAYSCALE,
         .frame_size = FRAMESIZE_QVGA,
         .jpeg_quality = 12,
-        .fb_count = 1,
+        .fb_count = color ? 2 : 1,
         .fb_location = CAMERA_FB_IN_PSRAM,
         .grab_mode = CAMERA_GRAB_LATEST,
     };
@@ -58,12 +60,36 @@ esp_err_t door_camera_init(void)
         s->set_gainceiling(s, GAINCEILING_64X);
     }
     s_on = true;
+    s_color = color;
     return ESP_OK;
+}
+
+esp_err_t door_camera_init(void)
+{
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    if (s_on) return ESP_OK;
+    return init_mode(false);
+}
+
+void door_camera_lock(void) { if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY); }
+void door_camera_unlock(void) { if (s_lock) xSemaphoreGive(s_lock); }
+bool door_camera_is_color(void) { return s_on && s_color; }
+
+/* Troca entre cinza (IA e fotos de treino) e JPEG colorido (prévia ao vivo).
+ * O driver não troca o formato com a câmera rodando: reinicia (~0,5 s). */
+esp_err_t door_camera_set_color(bool color)
+{
+    if (!s_on) return ESP_ERR_INVALID_STATE;
+    if (s_color == color) return ESP_OK;
+    esp_camera_deinit();
+    s_on = false;
+    return init_mode(color);
 }
 
 camera_fb_t *door_camera_grab(int warmup_frames)
 {
     if (!s_on) return NULL;
+    if (s_color && door_camera_set_color(false) != ESP_OK) return NULL; /* a IA lê cinza */
     vTaskDelay(pdMS_TO_TICKS(100));
     for (int i = 0; i < warmup_frames; i++) {
         camera_fb_t *fb = esp_camera_fb_get();

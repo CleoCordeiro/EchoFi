@@ -27,3 +27,4 @@ CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 
 # coap_request/mbedTLS/DTLS usam bastante pilha na tarefa principal.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_LWIP_MAX_SOCKETS=16

@@ -480,6 +480,7 @@ void portal_run(void)
     s_dns_run = true;
     s_dns_done = false;
     xTaskCreate(dns_task, "portal_dns", 3072, NULL, 4, NULL);
+    httpd_handle_t stream = cam ? setup_server_start_stream() : NULL;
     if (cam) setup_server_register(srv); /* /snap.jpg, /air/scan, /air/select, ... */
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = index_handler},
@@ -503,6 +504,7 @@ void portal_run(void)
     else ESP_LOGI(TAG, "sem uso por %d s: saindo", CONFIG_ECHOFI_PORTAL_IDLE_S);
     s_dns_run = false;
     for (int i = 0; i < 20 && !s_dns_done; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    setup_server_stop_stream(stream);
     httpd_stop(srv);
     if (cam) door_camera_shutdown();
     esp_wifi_stop();
