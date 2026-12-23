@@ -29,16 +29,36 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` co
 
 O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_main.c`, `components.mk`); se uma atualização do OpenBeken quebrar um deles, o script para com erro.
 
-## Medidas (build de 23/12/2026, gcc 4.9.3 do SDK)
+## O que o build lean tira do OpenBeken
 
-| | OpenBeken padrão (`full`) | EchoFi (`lean`, com DTLS+CoAP) |
+| O quê | Como | Efeito |
 |---|---|---|
-| App `.bin` (flash usada) | 832.873 bytes | **661.644 bytes** (−21%, com a página) |
-| Código (`text`) | 825.396 | 640.600 |
-| RAM estática (`data`+`bss`) | 145.220 | **131.835** |
-| DTLS + CoAP + mbedTLS + driver (soma dos objetos, antes do `--gc-sections`) | n/a | ≈ 90 KB de código, ≈ 1,6 KB de RAM estática |
+| MQTT, Home Assistant, LED, energia, displays, IR, sensores, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP, NTP | `overlay/obk_echofi.h` (variante 11) | já estava na fase 0 |
+| Páginas web do OpenBeken: início, sobre, menu `/cfg`, IP, nome, MAC, flags, ping, loglevel, `/cm` | `ENABLE_HTTP_*` desligados + rotas fora (remendo em `new_http.c`) | `/` agora redireciona para `/echofi` |
+| API REST: canais, pinos, tipos de canal, logconfig, seriallog, info, flash, `cmnd`, `fsblock`, apagar/rodar arquivo | rotas fora (remendo em `rest_interface.c`) | ficam `api/lfs/` (certificado), `api/ota`, `api/reboot` |
+| OTA por URL (`/ota_exec`, `ota_http`) e comandos `SendGet/SendPost` | rota e registro fora; o cliente HTTP sai do link | OTA só por upload (`POST /api/ota`) |
+| Comandos de script/Tasmota/canais/eventos/repetição, `alias`, `echo`, `if`, `Choice` etc. | chamadas de `*_Init` e `CMD_RegisterCommand` fora | ficam `startDriver`, pinos, `flags`/`SetFlag`, `StartupCommand`, `DeepSleep`, `OpenAP`, `SafeMode`, reboot/clear* e os `EchoFi*` |
+| Bluetooth do SDK (`CFG_SUPPORT_BLE`) | `sys_config.h` do SDK, com `sed` no build | −20 KB de RAM estática; **não testado no aparelho** (se o módulo não subir: `ECHOFI_BLE=1 ./build.sh lean`) |
+| Log em RAM de 4 KB → 1 KB e nível de partida em aviso | remendo em `logging.c` | menos RAM e boot mais curto (UART a 115200 leva ~0,1 s por KB). Para depurar no aparelho: `ECHOFI_LOG_LEVEL=3 ./build.sh lean` ou `loglevel 3` |
 
-O BK7231N tem 256 KB de RAM. **O heap livre não sai do build**: depende do que o OpenBeken aloca ao subir. Para medir no aparelho: `EchoFiHeap` (heap livre agora) e `EchoFiAirRead <ip>` (loga heap antes/depois do handshake DTLS e no fim). Essa medição ainda não foi feita (falta o TYWI-04 chegar); só o build e o código de PC foram testados.
+Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/cmd_tool`, `/startup_command`, `/ota`, LittleFS, o driver DoorSensor (deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
+
+### Boot e conexão (menos tempo ligado = menos pilha)
+
+- Reconexão rápida ligada por padrão (`OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT`): guarda canal, BSSID e a chave PSK já calculada, então não varre canais nem refaz o PBKDF2 (milhares de SHA-1 a cada boot). Se o roteador mudar de canal ou a senha mudar, a primeira falha apaga o que foi guardado e a tentativa seguinte conecta do jeito normal e guarda de novo. Só vale para configuração nova (depois de `clearConfig` ou primeira gravação); num aparelho já configurado: `SetFlag 51 1`.
+- Com o pino de ímã (DoorSensor) o OpenBeken já conecta no mesmo instante do boot, sem a espera de 5 s.
+- IP fixo (pula o DHCP) não foi ligado: a página `/cfg_ip` saiu e o IP do roteador é de cada casa. Dá para usar `StartupCommand` depois, se o tempo de DHCP medido no aparelho justificar.
+- Não mexi nos ~0,75 s fixos de espera da calibração do rádio (SDK) nem na RAM do lwIP (`memp` 24 KB): sem o aparelho não dá para medir o risco.
+
+## Medidas (mesmo compilador, gcc 4.9.3 do SDK, build de 23/12/2026)
+
+| | OpenBeken padrão (`full`) | lean antes (PR #5) | **lean agora** |
+|---|---|---|---|
+| App `.bin` (flash usada) | 832.897 bytes | 661.644 | **607.332** (−27% vs full, −8% vs antes) |
+| Código (`text`) | 825.420 | 657.216 | **603.576** |
+| RAM estática (`data`+`bss`) | 145.220 | 131.835 | **107.431** (−26% vs full) |
+
+Do ganho sobre o lean anterior: páginas e REST (−25 KB), comandos e log (−23 KB) e Bluetooth (−6,5 KB de flash e −20 KB de RAM). `tools/map_top.py <tuya.map>` lista flash e RAM por arquivo objeto (o mapa fica em `work/OpenBK7231T_App/sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/tuya.map`). O BK7231N tem 256 KB de RAM. **O heap livre não sai do build**: para medir no aparelho use `EchoFiHeap` e `EchoFiAirRead <ip>`; essa medição ainda não foi feita (falta o TYWI-04).
 
 ## Página de configuração
 
