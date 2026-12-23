@@ -1,6 +1,8 @@
 /* Driver EchoFi: página de configuração (/echofi), leitura do ar e comandos.
  *   EchoFiHeap                  heap livre agora
  *   EchoFiAirRead <ip> [porta]  handshake DTLS + GET /oic/d + GET /power/vs/0 (só leitura)
+ *   EchoFiBle [start|stop|resetpass]  Bluetooth LE de configuração (docs/ble-gatt.md); o botão
+ *                               segurado por 5 s faz o mesmo que `EchoFiBle start`
  * Habilite com `startDriver EchoFi` (ponha no comando de inicialização).
  * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS
  * (a página envia pelo /api/lfs/ do OpenBeken). Nenhum POST ao ar sai daqui. */
@@ -11,6 +13,7 @@
 #include "../../logging/logging.h"
 #include "../../httpserver/new_http.h"
 #include "../../hal/hal_wifi.h"
+#include "../../hal/hal_pins.h"
 #include "../drv_local.h"
 
 #if ENABLE_DRIVER_ECHOFI
@@ -20,6 +23,10 @@
 #include "echofi_air.h"
 #include "echofi_coap.h"
 #include "echofi_settings.h"
+#if ECHOFI_BLE
+#include "echofi_ble.h"
+#include "../../littlefs/our_lfs.h"
+#endif
 #include "echofi_web.h" /* gerado pelo build.sh a partir de web/index.html */
 
 /* ---- entropia: o gerador aleatório do chip (bk_rand), não srand(tempo) ---- */
@@ -337,6 +344,162 @@ static int echofi_http(http_request_t *r)
     return json_reply(r, 404, "{}");
 }
 
+
+/* ---- Bluetooth LE de configuração (protocolo em echofi_ble_proto.c) ---- */
+#if ECHOFI_BLE
+#define BTN_HOLD_S 5
+#define BLE_PASS_FILE "echofi_ble_pass" /* senha do Bluetooth; sem o arquivo vale a de fábrica */
+static char g_wifi_ssid[33], g_wifi_pass[64]; /* guardado até o SAVE */
+static int g_wifi_staged;
+
+static int ble_get_state(void *ctx, char *out, size_t max)
+{
+    (void) ctx;
+    char cfgj[200], ssid[72];
+    echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
+    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    int n = snprintf(out, max,
+                     "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
+                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u}",
+                     ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
+                     g_wifi_staged ? "true" : "false", cfgj, file_exists("echofi/client.pem") ? "true" : "false",
+                     file_exists("echofi/client.key") ? "true" : "false",
+                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
+                     file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
+    return (n < 0 || (size_t) n >= max) ? -1 : n;
+}
+
+static int ble_get_pass(void *ctx, char *out, size_t max)
+{
+    (void) ctx;
+    byte *b = LFS_ReadFile(BLE_PASS_FILE);
+    if (!b) return 0;
+    size_t n = strnlen((const char *) b, max - 1);
+    memcpy(out, b, n);
+    out[n] = 0;
+    memset(b, 0, n);
+    free(b);
+    return (int) n;
+}
+
+static int ble_set_pass(void *ctx, const char *pass)
+{
+    (void) ctx;
+    return LFS_WriteFile(BLE_PASS_FILE, (const byte *) pass, (int) strlen(pass), false) >= 0 ? 0 : -1;
+}
+
+static void ble_random(void *ctx, uint8_t *out, size_t n)
+{
+    (void) ctx;
+    for (size_t i = 0; i < n; i++) out[i] = (uint8_t) (bk_rand() >> 3);
+}
+
+static int ble_set_wifi(void *ctx, const char *ssid, const char *pass)
+{
+    (void) ctx;
+    snprintf(g_wifi_ssid, sizeof g_wifi_ssid, "%s", ssid);
+    snprintf(g_wifi_pass, sizeof g_wifi_pass, "%s", pass);
+    g_wifi_staged = 1;
+    return 0;
+}
+
+static int ble_set_cfg(void *ctx, const char *json)
+{
+    (void) ctx;
+    return (echofi_settings_from_json(&g_set, json) == 0 && settings_save()) ? 0 : -1;
+}
+
+static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
+{
+    (void) ctx;
+    init_lfs(1);
+    if (!lfs_present()) return -1;
+    lfs_mkdir(&lfs, "echofi"); /* já existir não é erro */
+    return LFS_WriteFile(slot == EFB_SLOT_PEM ? "echofi/client.pem" : "echofi/client.key", data, (int) len, false) >= 0 ? 0 : -1;
+}
+
+static int ble_scan(void *ctx, char *out, size_t max)
+{
+    (void) ctx;
+    found_t *f = malloc(5 * sizeof(found_t));
+    if (!f) return -1;
+    int n = discover(f, 5, NULL), len = snprintf(out, max, "{\"ok\":true,\"found\":[");
+    for (int i = 0; i < n && len + 120 < (int) max; i++)
+        len += snprintf(out + len, max - len, "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u}", i ? "," : "", f[i].di, f[i].ip,
+                        (unsigned) f[i].port);
+    len += snprintf(out + len, max - len, "]}");
+    free(f);
+    return len < (int) max ? len : -1;
+}
+
+static int ble_test(void *ctx)
+{
+    (void) ctx;
+    if (!g_set.ip[0] && !g_set.di[0]) return 2; /* escolha o ar antes */
+    return start_air_read(g_set.ip, g_set.port, g_set.di) == 0 ? 0 : 1;
+}
+
+static int ble_save(void *ctx)
+{
+    (void) ctx;
+    if (g_wifi_staged) {
+        CFG_SetWiFiSSID(g_wifi_ssid);
+        CFG_SetWiFiPass(g_wifi_pass);
+        HAL_DisableEnhancedFastConnect(); /* rede nova: sem atalho de canal/chave */
+    }
+    memset(g_wifi_pass, 0, sizeof g_wifi_pass);
+    RESET_ScheduleModuleReset(2); /* salva e reinicia daqui a 2 s (a resposta sai antes) */
+    return 0;
+}
+
+static void ble_exit(void *ctx)
+{
+    (void) ctx;
+    memset(g_wifi_pass, 0, sizeof g_wifi_pass);
+    g_wifi_staged = 0;
+}
+
+/* send, id, seconds_left e exit_ ficam por conta de echofi_ble.c (exit_ chama este antes) */
+static const efb_host_t g_ble_host = {NULL, NULL, NULL, ble_get_state, ble_set_wifi, ble_set_cfg, ble_put_file,
+                                      ble_scan, ble_test, ble_save, ble_exit, NULL,
+                                      ble_get_pass, ble_set_pass, ble_random};
+
+static void ble_start(void)
+{
+    int r = EchoFiBle_Start(&g_ble_host);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth %s",
+                r == 0 ? "ligado" : (r == 1 ? "já estava ligado" : "não ligou (memória, ou já houve uma sessão neste boot: reinicie)"));
+}
+
+extern bool BTN_ShouldInvert(int index); /* new_pins.c */
+
+/* botão (pino com função Button): segurado BTN_HOLD_S segundos seguidos liga o Bluetooth */
+static int button_pressed(void)
+{
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int role = PIN_GetPinRoleForPinIndex(i);
+        if (role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n) {
+            int v = HAL_PIN_ReadDigitalInput(i);
+            if (BTN_ShouldInvert(i) ? v : !v) return 1;
+        }
+    }
+    return 0;
+}
+
+static commandResult_t CMD_Ble(const void *context, const char *cmd, const char *args, int flags)
+{
+    Tokenizer_TokenizeString(args, 0);
+    if (Tokenizer_GetArgsCount() > 0 && !strcmp(Tokenizer_GetArg(0), "stop")) EchoFiBle_Stop();
+    else if (Tokenizer_GetArgsCount() > 0 && !strcmp(Tokenizer_GetArg(0), "resetpass")) {
+        init_lfs(1);
+        lfs_remove(&lfs, BLE_PASS_FILE); /* volta à senha de fábrica */
+        ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: senha do Bluetooth voltou à de fábrica");
+    }
+    else ble_start();
+    return CMD_RES_OK;
+}
+#endif /* ECHOFI_BLE */
+
 /* ---- comandos ---- */
 static commandResult_t CMD_AirRead(const void *context, const char *cmd, const char *args, int flags)
 {
@@ -358,9 +521,27 @@ void EchoFi_Init(void)
     settings_load();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
     CMD_RegisterCommand("EchoFiAirRead", CMD_AirRead, NULL);
+#if ECHOFI_BLE
+    CMD_RegisterCommand("EchoFiBle", CMD_Ble, NULL);
+#endif
     HTTP_RegisterCallback("/echofi", HTTP_ANY, echofi_http, 1);
 }
 
-void EchoFi_OnEverySecond(void) { heap_note(); }
+void EchoFi_OnEverySecond(void)
+{
+    heap_note();
+#if ECHOFI_BLE
+    static int held;
+    if (EchoFiBle_Active()) {
+        /* acordado enquanto o app configura: sem deep sleep (ver README, "Bluetooth") */
+        if (DRV_IsRunning("DoorSensor")) CMD_ExecuteCommand("DSTime clear", 0);
+        held = 0;
+    } else if (button_pressed()) {
+        if (++held == BTN_HOLD_S) ble_start();
+    } else {
+        held = 0;
+    }
+#endif
+}
 
 #endif

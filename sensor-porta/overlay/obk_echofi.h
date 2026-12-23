@@ -11,6 +11,8 @@
 
 #define ENABLE_DRIVER_ECHOFI					1
 #define ECHOFI_DTLS								1
+/* Bluetooth LE de configuração (o build.sh ajusta; 0 = sem BLE, só a página Wi-Fi) */
+#define ECHOFI_BLE								1
 
 #undef ENABLE_MQTT
 #undef ENABLE_HA_DISCOVERY

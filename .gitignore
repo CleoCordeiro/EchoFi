@@ -12,3 +12,5 @@ sensor-porta/host/*.exe
 # Certificados/segredos locais (cliente DTLS do ar)
 *.pem
 *.key
+sensor-porta/host/ble_sim
+sensor-porta/host/test_ble_proto
