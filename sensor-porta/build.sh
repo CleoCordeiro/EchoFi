@@ -41,20 +41,25 @@ SYSCFG="$SRC/sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sy
 git -C "$SRC/sdk/OpenBK7231N" checkout -q -- "${SYSCFG#$SRC/sdk/OpenBK7231N/}"
 
 if [ "$MODE" = lean ]; then
-  # 0) SDK: sem Bluetooth (o sensor nunca usa; libera RAM estática e o init do BLE no boot)
-  # (não testado no aparelho; se o módulo não subir, ECHOFI_BLE=1 ./build.sh lean mantém o BLE)
-  if [ "${ECHOFI_BLE:-0}" != 1 ]; then
+  # 0) Bluetooth LE de configuração (docs/ble-gatt.md): ligado por padrão. ECHOFI_BLE=0 tira o BLE
+  # do SDK (libera ~20 KB de RAM estática) e fica só a página Wi-Fi. Nenhum dos dois foi testado no aparelho.
+  BLE="${ECHOFI_BLE:-1}"
+  if [ "$BLE" = 0 ]; then
     sed -i -E 's/^(#define CFG_SUPPORT_BLE[[:space:]]+)1/\10/; s/^(#define CFG_USE_BLE_PS[[:space:]]+)1/\10/' "$SYSCFG"
     grep -q '^#define CFG_SUPPORT_BLE[[:space:]]*0' "$SYSCFG"
+  else
+    grep -q '^#define CFG_SUPPORT_BLE[[:space:]]*1' "$SYSCFG"
   fi
   # 1) nossos arquivos entram em src/ (o SDK compila tudo que está em src/)
   cp "$HERE/overlay/obk_echofi.h" "$SRC/src/obk_echofi.h"
   # nível de log de partida (1 erro, 2 aviso, 3 info, 4 debug). Aviso poupa o boot:
   # a UART a 115200 leva ~0,1 s a cada 1 KB de log. Para depurar: ECHOFI_LOG_LEVEL=3 ./build.sh
   sed -i "s|^#define ECHOFI_LOG_LEVEL .*|#define ECHOFI_LOG_LEVEL ${ECHOFI_LOG_LEVEL:-2}|" "$SRC/src/obk_echofi.h"
+  sed -i -E "s|^(#define ECHOFI_BLE[[:space:]]+).*|\\1$BLE|" "$SRC/src/obk_echofi.h"
   mkdir -p "$SRC/src/driver/echofi"
   cp "$HERE"/overlay/echofi/*.[ch] "$HERE/overlay/echofi_mbedtls_config.h" "$SRC/src/driver/echofi/"
   cp "$HERE/overlay/echofi.mk" "$SRC/echofi.mk"
+  if [ "$BLE" = 0 ]; then rm -f "$SRC"/src/driver/echofi/echofi_ble*; fi
   rm -rf "$SRC/src/driver/echofi/web"
   # a página vira um vetor de bytes em C (echofi_web.h)
   python3 - "$HERE/overlay/echofi/web/index.html" "$SRC/src/driver/echofi/echofi_web.h" <<'PY'

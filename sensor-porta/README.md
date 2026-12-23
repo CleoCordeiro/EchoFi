@@ -38,7 +38,7 @@ O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_ma
 | API REST: canais, pinos, tipos de canal, logconfig, seriallog, info, flash, `cmnd`, `fsblock`, apagar/rodar arquivo | rotas fora (remendo em `rest_interface.c`) | ficam `api/lfs/` (certificado), `api/ota`, `api/reboot` |
 | OTA por URL (`/ota_exec`, `ota_http`) e comandos `SendGet/SendPost` | rota e registro fora; o cliente HTTP sai do link | OTA só por upload (`POST /api/ota`) |
 | Comandos de script/Tasmota/canais/eventos/repetição, `alias`, `echo`, `if`, `Choice` etc. | chamadas de `*_Init` e `CMD_RegisterCommand` fora | ficam `startDriver`, pinos, `flags`/`SetFlag`, `StartupCommand`, `DeepSleep`, `OpenAP`, `SafeMode`, reboot/clear* e os `EchoFi*` |
-| Bluetooth do SDK (`CFG_SUPPORT_BLE`) | `sys_config.h` do SDK, com `sed` no build | −20 KB de RAM estática; **não testado no aparelho** (se o módulo não subir: `ECHOFI_BLE=1 ./build.sh lean`) |
+| Bluetooth do SDK (`CFG_SUPPORT_BLE`) | **volta por padrão** para a configuração por BLE (veja abaixo); `ECHOFI_BLE=0 ./build.sh lean` tira de novo | sem BLE: −188 KB de flash e −24 KB de RAM estática; **nenhum dos dois testado no aparelho** |
 | Log em RAM de 4 KB → 1 KB e nível de partida em aviso | remendo em `logging.c` | menos RAM e boot mais curto (UART a 115200 leva ~0,1 s por KB). Para depurar no aparelho: `ECHOFI_LOG_LEVEL=3 ./build.sh lean` ou `loglevel 3` |
 
 Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/cmd_tool`, `/startup_command`, `/ota`, LittleFS, o driver DoorSensor (deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
@@ -60,6 +60,17 @@ Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`
 
 Do ganho sobre o lean anterior: páginas e REST (−25 KB), comandos e log (−23 KB) e Bluetooth (−6,5 KB de flash e −20 KB de RAM). `tools/map_top.py <tuya.map>` lista flash e RAM por arquivo objeto (o mapa fica em `work/OpenBK7231T_App/sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/tuya.map`). O BK7231N tem 256 KB de RAM. **O heap livre não sai do build**: para medir no aparelho use `EchoFiHeap` e `EchoFiAirRead <ip>`; essa medição ainda não foi feita (falta o TYWI-04).
 
+## Configuração por Bluetooth LE
+
+O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para um app Android futuro: **desligado no dia a dia, liga ao segurar o botão por 5 s**, fica ativo ~5 min e desliga. Protocolo GATT, segurança e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
+
+| | Flash | RAM estática |
+|---|---|---|
+| lean sem BLE (`ECHOFI_BLE=0`) | 607.332 B | 107.431 B |
+| **lean com BLE (padrão)** | 795.732 B | 131.271 B |
+
+A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap real que sobra para o DTLS só se mede no aparelho. Plano B se faltar memória: `ECHOFI_BLE=0` e a página Wi-Fi.
+
 ## Página de configuração
 
 `python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `startDriver EchoFi`, depois `http://<ip>/echofi`. Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. Porta e pilhas aparecem como "sem leitura" até ligar o sensor.
@@ -75,4 +86,5 @@ Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
 - ✅ Handshake e leitura validados no PC contra um "ar falso" local (mesmo código do firmware, mbedTLS 2.28.5).
 - ⏳ Falta no hardware: heap livre medido, handshake real no BK7231N, leitura do ar do escritório.
 - ✅ Fase 1 (parte que não precisa do sensor): decisão do timer de 3 min (`echofi_logic`), POST de desligar (`echofi_air_turn_off`: lê, só desliga se estiver ligado, confere) e descoberta OCF pelo `di`, todos testados no PC contra o ar falso. Nada disso é chamado sozinho pelo firmware ainda.
+- ✅ Configuração por BLE: protocolo + simulador + ferramenta de PC testados; cola com a pilha do SDK compila e liga, **falta testar no aparelho** (anúncio, conexão, escrita/notificação, desligar, heap).
 - ⏳ Com o sensor: ligar a decisão ao deep sleep/ímã do OpenBeken, guardar `tries` na flash, certificado via página → LittleFS, busca do ar pelo `di` (multicast + varredura) no lwip, medir heap.
