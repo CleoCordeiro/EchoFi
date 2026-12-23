@@ -173,6 +173,22 @@ def logs(s):
     return n
 patch(root + "/src/logging/logging.c", logs)
 
+def wifi_fast(s):
+    # reconexão rápida (canal+BSSID+PSK guardados: sem varredura nem PBKDF2). Se o roteador
+    # mudou de canal ou a senha mudou, apaga o que foi guardado e a próxima tentativa
+    # conecta do jeito normal e guarda de novo.
+    for case in ('\tcase WIFI_STA_DISCONNECTED:\n', '\tcase WIFI_STA_AUTH_FAILED:\n'):
+        assert case in s, case
+        s = s.replace(case, case + "\t\tif (CFG_HasFlag(OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT)) HAL_DisableEnhancedFastConnect();\n", 1)
+    return s
+patch(root + "/src/user_main.c", wifi_fast)
+
+def default_flags(s):
+    a = "\tstrcpy_safe(g_cfg.mqtt_clientId, g_cfg.shortDeviceName, sizeof(g_cfg.mqtt_clientId));\n"
+    assert a in s
+    return s.replace(a, a + "\tCFG_SetFlag(OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT, true);\n", 1)
+patch(root + "/src/new_cfg.c", default_flags)
+
 def comp(s):
     return s + "\n-include $(OBK_DIR)/echofi.mk\n"
 patch(root + "/components.mk", comp)
