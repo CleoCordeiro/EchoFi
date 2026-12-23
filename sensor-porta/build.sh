@@ -36,7 +36,17 @@ if ! "$SRC/sdk/OpenBK7231N/platforms/bk7231n/toolchain/gcc-arm-none-eabi-4_9-201
   fi
 fi
 
+# o SDK é um submódulo: volta ao original antes de qualquer remendo nosso
+SYSCFG="$SRC/sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sys_config.h"
+git -C "$SRC/sdk/OpenBK7231N" checkout -q -- "${SYSCFG#$SRC/sdk/OpenBK7231N/}"
+
 if [ "$MODE" = lean ]; then
+  # 0) SDK: sem Bluetooth (o sensor nunca usa; libera RAM estática e o init do BLE no boot)
+  # (não testado no aparelho; se o módulo não subir, ECHOFI_BLE=1 ./build.sh lean mantém o BLE)
+  if [ "${ECHOFI_BLE:-0}" != 1 ]; then
+    sed -i -E 's/^(#define CFG_SUPPORT_BLE[[:space:]]+)1/\10/; s/^(#define CFG_USE_BLE_PS[[:space:]]+)1/\10/' "$SYSCFG"
+    grep -q '^#define CFG_SUPPORT_BLE[[:space:]]*0' "$SYSCFG"
+  fi
   # 1) nossos arquivos entram em src/ (o SDK compila tudo que está em src/)
   cp "$HERE/overlay/obk_echofi.h" "$SRC/src/obk_echofi.h"
   # nível de log de partida (1 erro, 2 aviso, 3 info, 4 debug). Aviso poupa o boot:
