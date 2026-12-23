@@ -39,6 +39,9 @@ fi
 if [ "$MODE" = lean ]; then
   # 1) nossos arquivos entram em src/ (o SDK compila tudo que está em src/)
   cp "$HERE/overlay/obk_echofi.h" "$SRC/src/obk_echofi.h"
+  # nível de log de partida (1 erro, 2 aviso, 3 info, 4 debug). Aviso poupa o boot:
+  # a UART a 115200 leva ~0,1 s a cada 1 KB de log. Para depurar: ECHOFI_LOG_LEVEL=3 ./build.sh
+  sed -i "s|^#define ECHOFI_LOG_LEVEL .*|#define ECHOFI_LOG_LEVEL ${ECHOFI_LOG_LEVEL:-2}|" "$SRC/src/obk_echofi.h"
   mkdir -p "$SRC/src/driver/echofi"
   cp "$HERE"/overlay/echofi/*.[ch] "$HERE/overlay/echofi_mbedtls_config.h" "$SRC/src/driver/echofi/"
   cp "$HERE/overlay/echofi.mk" "$SRC/echofi.mk"
@@ -128,6 +131,37 @@ def home(s):
     assert ln in n
     return n.replace(ln, "", 1)
 patch(root + "/src/httpserver/http_fns.c", home)
+
+def routes2(s):
+    pat = '\tif (http_checkUrlBase(urlStr, "ota_exec"))\n\t\treturn http_fn_ota_exec(request);\n'
+    assert pat in s
+    return s.replace(pat, "#if !ECHOFI_LEAN_WEB\n" + pat + "#endif\n", 1)
+patch(root + "/src/httpserver/new_http.c", routes2)
+
+def init_calls(s):
+    # comandos tipo Tasmota/canais/eventos/repetição: scripts do OpenBeken, o sensor não usa
+    for call in ("\tRepeatingEvents_Init();\n", "\ttaslike_commands_init();\n",
+                 "\tCMD_InitChannelCommands();\n", "\tEventHandlers_Init();\n", "\tCMD_InitSendCommands();\n"):
+        assert call in s, call
+        s = s.replace(call, "#if !ECHOFI_LEAN_WEB\n" + call + "#endif\n", 1)
+    return s
+patch(root + "/src/user_main.c", init_calls)
+
+def early_cmds(s):
+    import re
+    for name in ("alias", "echo", "if", "Choice", "PWMFrequency", "IndexRefreshInterval",
+                 "SetStartValue", "ota_http", "PowerSave_WFI", "ClearNoPingTime", "Disconnect"):
+        pat = re.compile(r'^\tCMD_RegisterCommand\("%s", [A-Za-z_]+, NULL\);\n' % name, re.M)
+        assert pat.search(s), name
+        s = pat.sub(lambda m: "#if !ECHOFI_LEAN_WEB\n" + m.group(0) + "#endif\n", s, 1)
+    return s
+patch(root + "/src/cmnds/cmd_main.c", early_cmds)
+
+def logs(s):
+    n = s.replace("#define LOGSIZE 4096", "#define LOGSIZE 1024", 1)
+    n = n.replace("int g_loglevel = LOG_INFO;", "int g_loglevel = ECHOFI_LOG_LEVEL;", 1)
+    return n
+patch(root + "/src/logging/logging.c", logs)
 
 def comp(s):
     return s + "\n-include $(OBK_DIR)/echofi.mk\n"

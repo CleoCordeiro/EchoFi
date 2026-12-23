@@ -68,6 +68,7 @@
 #undef ENABLE_PING_WATCHDOG
 /* o build.sh usa isto para tirar rotas HTTP/REST do OpenBeken */
 #define ECHOFI_LEAN_WEB							1
+#define ECHOFI_LOG_LEVEL 2
 
 #endif
 #endif
