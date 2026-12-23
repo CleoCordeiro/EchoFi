@@ -22,6 +22,8 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` co
 | `overlay/echofi/echofi_coap.*` | CoAP/CBOR mínimo (sem E/S; testado no PC) |
 | `overlay/echofi/echofi_air.*` | Handshake DTLS + `GET /oic/d` + `GET /power/vs/0` (**só leitura**, sem POST) |
 | `overlay/echofi/echofi_logic.*` | Decisão pura do sensor: porta aberta 3 min seguidos → desliga o ar; fechar cancela; 3 tentativas se o ar não responder; não repete até a porta fechar e abrir |
+| `overlay/echofi/web/index.html` | Página de configuração `/echofi` (layout aprovado pelo Cléo em 23/12): estado, Wi-Fi, ar + certificado + teste de leitura, regra. Vira `echofi_web.h` no build |
+| `overlay/echofi/echofi_settings.*` | Configuração em `echofi_config.json` (valida limites, JSON), testada no PC |
 | `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
 | `overlay/remove-files.txt` | Arquivos do OpenBeken que só compilam com MQTT ligado |
 
@@ -31,12 +33,16 @@ O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_ma
 
 | | OpenBeken padrão (`full`) | EchoFi (`lean`, com DTLS+CoAP) |
 |---|---|---|
-| App `.bin` (flash usada) | 832.873 bytes | **645.028 bytes** (−22%) |
+| App `.bin` (flash usada) | 832.873 bytes | **661.644 bytes** (−21%, com a página) |
 | Código (`text`) | 825.396 | 640.600 |
-| RAM estática (`data`+`bss`) | 145.220 | **131.571** |
+| RAM estática (`data`+`bss`) | 145.220 | **131.835** |
 | DTLS + CoAP + mbedTLS + driver (soma dos objetos, antes do `--gc-sections`) | n/a | ≈ 90 KB de código, ≈ 1,6 KB de RAM estática |
 
 O BK7231N tem 256 KB de RAM. **O heap livre não sai do build**: depende do que o OpenBeken aloca ao subir. Para medir no aparelho: `EchoFiHeap` (heap livre agora) e `EchoFiAirRead <ip>` (loga heap antes/depois do handshake DTLS e no fim). Essa medição ainda não foi feita (falta o TYWI-04 chegar); só o build e o código de PC foram testados.
+
+## Página de configuração
+
+`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `startDriver EchoFi`, depois `http://<ip>/echofi`. Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. Porta e pilhas aparecem como "sem leitura" até ligar o sensor.
 
 ## Teste só-leitura do ar e simulador Windows
 

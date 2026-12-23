@@ -45,6 +45,7 @@ jobs:
           make MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
           ./test_coap
           ./test_logic
+          ./test_settings
           cd "$(mktemp -d)"
           openssl ecparam -name prime256v1 -genkey -noout -out s.key
           openssl req -new -x509 -key s.key -out s.pem -days 2 -subj /CN=ar -sha256
