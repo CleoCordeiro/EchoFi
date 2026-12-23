@@ -1,19 +1,14 @@
-# ESP-IDF build
-firmware/build/
-firmware/sdkconfig
-firmware/sdkconfig.old
-firmware/managed_components/
-firmware/dependencies.lock
+# Firmware: fontes do OpenBeken baixados e saídas do build
+sensor-porta/work/
+sensor-porta/out/
 
-# Python
-tools/.venv/
-tools/__pycache__/
-tools/echofi/__pycache__/
-*.pyc
+# Teste de PC
+sensor-porta/host/mbedtls-2.28.5-prefix/
+sensor-porta/host/read_air
+sensor-porta/host/fake_air
+sensor-porta/host/test_coap
+sensor-porta/host/*.exe
 
-# Gravações (grandes, e são dados pessoais do quarto do Cléo)
-data/*.csv
-
-# Certificados/segredos locais (ex.: cliente DTLS do ar, Fase 3)
+# Certificados/segredos locais (cliente DTLS do ar)
 *.pem
 *.key

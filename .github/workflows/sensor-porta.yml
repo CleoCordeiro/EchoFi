@@ -1,0 +1,54 @@
+name: sensor-porta
+on:
+  push:
+    paths: ['sensor-porta/**', '.github/workflows/sensor-porta.yml']
+  pull_request:
+    paths: ['sensor-porta/**', '.github/workflows/sensor-porta.yml']
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        mode: [lean, full]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bibliotecas de 32 bits (o compilador do SDK é 32-bit)
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386
+      - name: Compila (${{ matrix.mode }})
+        run: sensor-porta/build.sh ${{ matrix.mode }}
+      - name: Tamanho no resumo do job
+        run: |
+          { echo "### ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.mode }}
+          path: |
+            sensor-porta/out/${{ matrix.mode }}/*.bin
+            sensor-porta/out/${{ matrix.mode }}/*.map
+            sensor-porta/out/${{ matrix.mode }}/tamanho.txt
+
+  teste-pc:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y cmake openssl
+      - run: sensor-porta/tools/build_mbedtls_host.sh
+      - name: Testes do CoAP e laço com "ar falso" (sem rede externa)
+        working-directory: sensor-porta/host
+        run: |
+          P="$PWD/mbedtls-2.28.5-prefix"
+          make MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
+          ./test_coap
+          cd "$(mktemp -d)"
+          openssl ecparam -name prime256v1 -genkey -noout -out s.key
+          openssl req -new -x509 -key s.key -out s.pem -days 2 -subj /CN=ar -sha256
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout c.key -out c.pem -days 2 -subj /CN=echofi
+          H="$GITHUB_WORKSPACE/sensor-porta/host"
+          "$H/fake_air" 49154 s.pem s.key on 2>fa.log &
+          sleep 1
+          "$H/read_air" 127.0.0.1 49154 c.pem c.key e296de9c-34bf-e69a-6e16-e728c87fef44

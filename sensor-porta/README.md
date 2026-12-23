@@ -1,0 +1,50 @@
+# sensor-porta — firmware do sensor de porta (fase 0)
+
+Base: [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) para BK7231N (módulo CB3S do TYWI-04), **sem fork**: o `build.sh` baixa o OpenBeken numa versão fixa (`pins.env`), aplica um *overlay* nosso e compila. O SDK do BK7231N e o mbedTLS 2.28.5 vêm fixados pelo próprio OpenBeken.
+
+## Compilar
+
+```bash
+sudo apt install libc6:i386 libstdc++6:i386 zlib1g:i386   # o compilador do SDK é 32-bit (Linux 64-bit: antes, dpkg --add-architecture i386)
+./build.sh lean     # build enxuto do EchoFi  -> out/lean/
+./build.sh full     # OpenBeken padrão (só para comparar tamanho) -> out/full/
+```
+
+A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` como artefatos. Para gravar no CB3S use `out/lean/OpenBK7231N_QIO_lean.bin` (imagem completa); para OTA do OpenBeken, `OpenBK7231N_UA_lean.bin`. Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
+
+## O que tem no overlay
+
+| Arquivo | Para quê |
+|---|---|
+| `overlay/obk_echofi.h` | Variante 11: desliga MQTT, Home Assistant, LED, energia, displays, IR, sensores, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP, NTP |
+| `overlay/echofi_mbedtls_config.h` | mbedTLS só cliente **DTLS 1.2**, única suíte `ECDHE-ECDSA-AES128-GCM-SHA256`, só P-256; RSA só para o certificado de cliente |
+| `overlay/echofi.mk` | Lista os fontes do mbedTLS que entram no link |
+| `overlay/echofi/echofi_coap.*` | CoAP/CBOR mínimo (sem E/S; testado no PC) |
+| `overlay/echofi/echofi_air.*` | Handshake DTLS + `GET /oic/d` + `GET /power/vs/0` (**só leitura**, sem POST) |
+| `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
+| `overlay/remove-files.txt` | Arquivos do OpenBeken que só compilam com MQTT ligado |
+
+O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_main.c`, `components.mk`); se uma atualização do OpenBeken quebrar um deles, o script para com erro.
+
+## Medidas (build de 23/12/2026, gcc 4.9.3 do SDK)
+
+| | OpenBeken padrão (`full`) | EchoFi (`lean`, com DTLS+CoAP) |
+|---|---|---|
+| App `.bin` (flash usada) | 832.873 bytes | **645.028 bytes** (−22%) |
+| Código (`text`) | 825.396 | 640.600 |
+| RAM estática (`data`+`bss`) | 145.220 | **131.571** |
+| DTLS + CoAP + mbedTLS + driver (soma dos objetos, antes do `--gc-sections`) | n/a | ≈ 90 KB de código, ≈ 1,6 KB de RAM estática |
+
+O BK7231N tem 256 KB de RAM. **O heap livre não sai do build**: depende do que o OpenBeken aloca ao subir. Para medir no aparelho: `EchoFiHeap` (heap livre agora) e `EchoFiAirRead <ip>` (loga heap antes/depois do handshake DTLS e no fim). Essa medição ainda não foi feita (falta o TYWI-04 chegar); só o build e o código de PC foram testados.
+
+## Teste só-leitura do ar e simulador Windows
+
+Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
+
+## Estado da fase 0
+
+- ✅ Build lean e full compilam, versão fixa, Action pronta.
+- ✅ DTLS 1.2 + CoAP compilam e linkam no BK7231N.
+- ✅ Handshake e leitura validados no PC contra um "ar falso" local (mesmo código do firmware, mbedTLS 2.28.5).
+- ⏳ Falta no hardware: heap livre medido, handshake real no BK7231N, leitura do ar do escritório.
+- ⏳ Fase 1: certificado via página → LittleFS, timer de 3 min, deep sleep por ímã, desligar o ar (POST).
