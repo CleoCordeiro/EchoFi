@@ -23,6 +23,10 @@ git -C "$SRC" fetch --depth=1 origin "$OBK_COMMIT" 2>/dev/null || git -C "$SRC" 
 git -C "$SRC" checkout -q --force "$OBK_COMMIT"
 git -C "$SRC" clean -fdq -e output -e sdk -e libraries
 git -C "$SRC" checkout -q -- src components.mk
+# objetos de um build anterior (ficam ao lado dos fontes do SDK) misturam modos e
+# quebram o link: cada build parte do zero (~45 s)
+find "$SRC" -path '*/toolchain' -prune -o \( -name '*.o' -o -name '*.d' \) -type f -print0 | xargs -0 -r rm -f
+git -C "$SRC/sdk/OpenBK7231N" clean -fdxq -e apps/OpenBK7231N -e platforms/bk7231n/toolchain
 
 if ! "$SRC/sdk/OpenBK7231N/platforms/bk7231n/toolchain/gcc-arm-none-eabi-4_9-2015q1/bin/arm-none-eabi-gcc" --version >/dev/null 2>&1; then
   git -C "$SRC" submodule update --init --depth=1 sdk/OpenBK7231N
@@ -77,6 +81,53 @@ def drv(s):
     assert i is not None
     return s.replace('#include "drv_local.h"', '#include "drv_local.h"\n#include "echofi/drv_echofi.h"', 1)
 patch(root + "/src/driver/drv_main.c", drv)
+
+def http_routes(s):
+    # rotas que ficam: Wi-Fi, pinos, comando, comando de partida, OTA
+    for pat in ('\tif (http_checkUrlBase(urlStr, "testmsg"))\n\t\treturn http_fn_testmsg(request);\n',
+                '\tif (http_checkUrlBase(urlStr, "index"))\n\t\treturn http_fn_index(request);\n',
+                '\tif (http_checkUrlBase(urlStr, "about"))\n\t\treturn http_fn_about(request);\n',
+                '\tif (http_checkUrlBase(urlStr, "cfg_loglevel_set"))\n\t\treturn http_fn_cfg_loglevel_set(request);\n',
+                '\tif (http_checkUrlBase(urlStr, "cfg"))\n\t\treturn http_fn_cfg(request);\n',
+                '\tif (http_checkUrlBase(urlStr, "cm"))\n\t\treturn http_fn_cm(request);\n'):
+        assert pat in s, pat
+        s = s.replace(pat, "#if !ECHOFI_LEAN_WEB\n" + pat + "#endif\n", 1)
+    return s
+patch(root + "/src/httpserver/new_http.c", http_routes)
+
+def rest_routes(s):
+    # fica: GET/POST api/lfs/ (certificado), POST api/ota e api/reboot. O resto da API sai.
+    def wrap(s, start, nth=0):
+        i = -1
+        for _ in range(nth + 1):
+            i = s.index(start, i + 1)
+        j = s.index("\n\t}\n", i) + len("\n\t}\n")
+        return s[:i] + "#if !ECHOFI_LEAN_WEB\n" + s[i:j] + "#endif\n" + s[j:]
+    g = s.index("static int http_rest_get(http_request_t* request) {")
+    q = s.index("static int http_rest_post(http_request_t* request) {")
+    head, mid, tail = s[:g], s[g:q], s[q:]
+    for k in ("api/channels", "api/pins", "api/channelTypes", "api/logconfig"):
+        mid = wrap(mid, '\tif (!strcmp(request->url, "%s")) {' % k)
+        tail = wrap(tail, '\tif (!strcmp(request->url, "%s")) {' % k)
+    mid = wrap(mid, '\tif (!strncmp(request->url, "api/seriallog", 13)) {')
+    mid = wrap(mid, '\tif (!strcmp(request->url, "api/fsblock")) {')
+    mid = wrap(mid, '\tif (!strncmp(request->url, "api/run/", 8)) {')
+    mid = wrap(mid, '\tif (!strncmp(request->url, "api/del/", 8)) {')
+    mid = wrap(mid, '\tif (!strcmp(request->url, "api/info")) {')
+    mid = wrap(mid, '\tif (!strncmp(request->url, "api/flash/", 10)) {')
+    tail = wrap(tail, '\tif (!strncmp(request->url, "api/flash/", 10)) {')
+    tail = wrap(tail, '\tif (!strcmp(request->url, "api/cmnd")) {')
+    tail = wrap(tail, '\tif (!strcmp(request->url, "api/fsblock")) {')
+    return head + mid + tail
+patch(root + "/src/httpserver/rest_interface.c", rest_routes)
+
+def home(s):
+    n = s.replace("Location: /index", "Location: /echofi", 1)
+    # a lista de flags sai com ENABLE_HTTP_FLAGS; a página de partida cita só a flag 12
+    ln = '\thprintf255(request, "<a href=\'cfg_generic\'>Flag 12 - %s</a>", g_obk_flagNames[12]);\n'
+    assert ln in n
+    return n.replace(ln, "", 1)
+patch(root + "/src/httpserver/http_fns.c", home)
 
 def comp(s):
     return s + "\n-include $(OBK_DIR)/echofi.mk\n"
