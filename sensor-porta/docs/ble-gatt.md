@@ -11,9 +11,16 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 - **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Para configurar de novo, reinicie (o deep sleep já reinicia o aparelho).
 - A página Wi-Fi (`/echofi`, modo AP) continua existindo como plano B.
 
-## Segurança
+## Segurança: senha do Bluetooth
 
-Não há pareamento: quem estiver perto do sensor **durante a janela aberta pelo botão** consegue escrever a configuração. O que mitiga: a janela exige apertar o botão no aparelho; o app nunca lê de volta a senha do Wi-Fi nem o certificado (o `GET` só diz se existem). Se isso não bastar, o próximo passo é um código de 6 dígitos impresso na etiqueta, usado como chave de uma assinatura nos quadros.
+Não há pareamento do BLE; a proteção é uma **senha própria** do sensor, em cima da janela aberta pelo botão.
+
+- **Senha de fábrica: `echofi`.** Enquanto for essa, `GET` mostra `pass_default: true` e o app deve mandar o usuário trocá-la (`SETPASS`). A nova senha (4 a 31 caracteres ASCII imprimíveis) fica em `echofi_ble_pass` no LittleFS. Para voltar à de fábrica: comando `EchoFiBle resetpass` na UART (ou apagar a configuração do sensor).
+- **Sem autenticar só funcionam `HELLO`, `AUTH` e `EXIT`**; o resto responde `{"ok":false,"err":"auth"}`.
+- **Desafio e resposta, a senha não viaja.** `HELLO` devolve `nonce` (8 bytes aleatórios, hex). O app calcula `HMAC-SHA256(chave = senha em UTF-8, mensagem = nonce em bytes)` e manda os 32 bytes em `AUTH`. Cada nonce vale uma tentativa (um erro exige novo `HELLO`). **5 erros encerram a sessão.**
+- **Trocar a senha (`SETPASS`)**, só depois do `AUTH`: o `AUTH` ok devolve `n2` (8 bytes, hex, vale para uma troca). O app manda `[len][novaSenha XOR keystream]`, com `keystream = HMAC-SHA256(chave = senha atual, mensagem = n2 + "pw")` (usa os primeiros `len` bytes; `len` = 4..31). Quem escuta o ar não lê a senha nova, e o `n2` muda a cada troca (replay não repete). A resposta traz o novo `n2`.
+- O que **não** protege: a conversa em si não é criptografada (Wi-Fi e certificado seguem em claro no ar depois do login). O app nunca lê de volta a senha do Wi-Fi nem o certificado (`GET` só diz se existem). Se isso for pouco, o próximo passo é cifrar a carga com uma chave derivada da senha.
+- Senha de fábrica é pública: quem apertar o botão do sensor ainda sem trocar a senha consegue configurar. Por isso o app deve forçar a troca na primeira conexão.
 
 ## GATT
 
@@ -25,18 +32,18 @@ Anúncio: nome `EchoFi-XXXX` (XXXX = final do endereço MAC do Wi-Fi) e o UUID d
 | RX (app → sensor) | `e5c0f101-7b0e-4f6c-9a3d-0e6b3e8d1f00` | Write, Write Without Response |
 | TX (sensor → app) | `e5c0f102-7b0e-4f6c-9a3d-0e6b3e8d1f00` | Notify (precisa habilitar o CCCD antes) |
 
-Fluxo: conectar → habilitar notificações no TX → mandar `HELLO` → um pedido por vez, esperando a resposta de cada um (o sensor responde `busy` se chegar outro quadro antes de terminar o anterior).
+Fluxo: conectar → habilitar notificações no TX → `HELLO` → `AUTH` (senha de fábrica `echofi`; se `default` vier `true`, `SETPASS`) → um pedido por vez, esperando a resposta de cada um (o sensor responde `busy` se chegar outro quadro antes de terminar o anterior).
 
 ## Quadros e pedaços
 
-Uma mensagem é um **quadro** `[op][carga...]`, de até 520 bytes. Como o pacote tem 20 bytes, o quadro vai em **pedaços**:
+Uma mensagem é um **quadro** `[op][carga...]`, de até 640 bytes. Como o pacote tem 20 bytes, o quadro vai em **pedaços**:
 
 ```
 byte 0 do pedaço:  bit 7 = primeiro   bit 6 = último   bits 0-5 = número do pedaço (começa em 0, soma 1, volta a 0 após 63)
 bytes 1..19:       até 19 bytes do quadro
 ```
 
-Um pedaço "primeiro" sempre recomeça a montagem, então um quadro quebrado não desalinha os seguintes. Pedaço perdido ou quadro maior que 520 bytes → o sensor responde `{"ok":false,"err":"frame"}`. O mesmo formato vale nas notificações do TX. Escreva no RX sem resposta (Write Without Response) para ir mais rápido.
+Um pedaço "primeiro" sempre recomeça a montagem, então um quadro quebrado não desalinha os seguintes. Pedaço perdido ou quadro maior que 640 bytes → o sensor responde `{"ok":false,"err":"frame"}`. O mesmo formato vale nas notificações do TX. Escreva no RX sem resposta (Write Without Response) para ir mais rápido.
 
 ## Operações
 
@@ -44,8 +51,8 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 
 | op | Nome | Carga do pedido | Resposta (além de `ok`) |
 |---|---|---|---|
-| 0x01 | `HELLO` | 1 byte: versão do app (1) | `proto` (1), `id` ("AB12"), `file_max` (3072), `data_max` (400), `left` (segundos até desligar) |
-| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries}`, `cert{pem,key}` (existem?), `test{state,text}`, `heap`, `left` |
+| 0x01 | `HELLO` | 1 byte: versão do app (1) | `proto` (1), `id` ("AB12"), `nonce` (hex, para o `AUTH`), `authed`, `file_max` (3072), `data_max` (400), `left` (segundos até desligar) |
+| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries}`, `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
 | 0x03 | `WIFI` | `ssid` `0x00` `senha` (ssid 1-32 bytes; senha vazia = rede aberta, ou 8-63 bytes) | só guarda; vale no `SAVE` |
 | 0x04 | `CFG` | JSON de até 255 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10) | grava na hora (`echofi_config.json`) |
 | 0x05 | `FILE_BEGIN` | `slot`(1 byte: 1 = `client.pem`, 2 = `client.key`) `total`(u16 LE, ≤ 3072) `crc32`(u32 LE, o mesmo do zlib) | prepara |
@@ -55,10 +62,12 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | 0x09 | `TEST` | — | começa a leitura do ar (só lê, nunca manda comando); o resultado aparece em `GET` → `test` |
 | 0x0A | `SAVE` | — | aplica o Wi-Fi guardado e **reinicia** em ~2 s |
 | 0x0B | `EXIT` | — | encerra a sessão; descarta o Wi-Fi guardado |
+| 0x0C | `AUTH` | 32 bytes: HMAC-SHA256(senha, nonce do `HELLO`) | `n2` (hex), `default` (ainda é a senha de fábrica?); erro: `auth` + `left` (tentativas) |
+| 0x0D | `SETPASS` | `len`(1 byte, 4-31) + nova senha XOR keystream (veja Segurança) | novo `n2` |
 
-Códigos de erro: `bad_arg`, `bad_len`, `frame`, `busy`, `state` (sem arquivo aberto), `offset`, `short`, `crc`, `too_big`, `no_mem`, `fs`, `fail`, `bad_state` (`TEST` sem ar escolhido), `op`.
+Códigos de erro: `auth` (não autenticado ou senha errada), `bad_arg`, `bad_len`, `frame`, `busy`, `state` (sem arquivo aberto), `offset`, `short`, `crc`, `too_big`, `no_mem`, `fs`, `fail`, `bad_state` (`TEST` sem ar escolhido), `op`.
 
-Ordem típica de um app: `HELLO` → `GET` → `WIFI` → `SCAN` → `CFG` com o `di` escolhido → `FILE_*` (pem e key) → `TEST` → `GET` até `test.state` = `done` → `SAVE`.
+Ordem típica de um app: `HELLO` → `AUTH` → (`SETPASS`) → `GET` → `WIFI` → `SCAN` → `CFG` com o `di` escolhido → `FILE_*` (pem e key) → `TEST` → `GET` até `test.state` = `done` → `SAVE`.
 
 ## Testar no PC
 
@@ -70,13 +79,13 @@ python3 tools/echofi_ble.py --sim run "hello" "get" "wifi Casa senha12345" \
     'cfg {"di":"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22","wait_s":180}' "cert client.pem client.key" "air-scan" "test" "get" "save"
 ```
 
-Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): segure o botão por 5 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.send_file` o envio de arquivo.
+Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): segure o botão por 5 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta entra sozinha com a senha (`--password`, de fábrica `echofi`; `passwd NOVA` troca; no simulador, `--sim-password` define a inicial). Ela é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.login`/`set_password` a senha e `Client.send_file` o envio de arquivo.
 
 ## Custo (build de 23/12/2026, gcc 4.9.3 do SDK)
 
 | | Flash (app `.bin`) | RAM estática |
 |---|---|---|
 | lean sem BLE (`ECHOFI_BLE=0`) | 607.332 B | 107.431 B |
-| lean com BLE de configuração (padrão) | **795.732 B** (+188.400) | **131.271 B** (+23.840) |
+| lean com BLE de configuração (padrão) | **798.028 B** (+190.696) | **131.271 B** (+23.840) |
 
 A pilha BLE do SDK (`libble.a`, `rwip`) responde por quase tudo: ~175 KB de flash e ~20 KB de RAM; o nosso código (protocolo + cola) são ~3,5 KB de flash. A partição de aplicação do BK7231N tem 1156 KB, então cabe. **O heap livre real (e se o handshake DTLS cabe junto com o BLE) só se mede no aparelho**: durante uma sessão BLE há ainda a tarefa do BLE (4 KB de pilha), a nossa (6 KB) e ~1,3 KB do protocolo; fora da sessão o custo é só a RAM estática. Se faltar heap, `ECHOFI_BLE=0 ./build.sh lean` tira o BLE e fica a página Wi-Fi.

@@ -17,10 +17,13 @@ Exemplos:
   echofi_ble.py air-scan                     procura ares na rede (o sensor precisa estar no Wi-Fi)
   echofi_ble.py test                         leitura do ar (só lê; não manda comando)
   echofi_ble.py save                         aplica o Wi-Fi e reinicia o sensor
+  echofi_ble.py passwd NOVA                  troca a senha do Bluetooth (de fábrica: echofi; use --password se já trocou)
 Vários comandos em sequência (uma sessão só): echofi_ble.py run "hello" "get" "wifi X Y" "save"
 """
 import argparse
 import asyncio
+import hmac
+import hashlib
 import json
 import os
 import struct
@@ -36,7 +39,8 @@ CHUNK = 20
 FILE_DATA_MAX = 400
 
 OPS = {"hello": 1, "get": 2, "wifi": 3, "cfg": 4, "file_begin": 5, "file_data": 6,
-       "file_end": 7, "scan": 8, "test": 9, "save": 10, "exit": 11}
+       "file_end": 7, "scan": 8, "test": 9, "save": 10, "exit": 11, "auth": 12, "setpass": 13}
+DEFAULT_PASS = "echofi"
 
 
 def to_chunks(op: int, payload: bytes, mtu_data: int = CHUNK - 1):
@@ -72,9 +76,9 @@ class Assembler:
 class PipeTransport:
     """Simulador host/ble_sim por stdin/stdout (uma linha hex por pedaço)."""
 
-    def __init__(self, sim, outdir):
+    def __init__(self, sim, outdir, password=None):
         os.makedirs(outdir, exist_ok=True)
-        self.p = subprocess.Popen([sim, outdir], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([sim, outdir] + ([password] if password else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     async def write(self, chunk):
         self.p.stdin.write(chunk.hex() + "\n")
@@ -138,6 +142,26 @@ class Client:
     def __init__(self, transport):
         self.t = transport
         self.asm = Assembler()
+        self.n2 = None
+        self.password = DEFAULT_PASS
+
+    async def login(self, password):
+        """HELLO + AUTH (desafio e resposta: a senha não viaja). Devolve a resposta do AUTH."""
+        h = await self.call(OPS["hello"], bytes([1]))
+        mac = hmac.new(password.encode(), bytes.fromhex(h["nonce"]), hashlib.sha256).digest()
+        r = await self.call(OPS["auth"], mac)
+        if r.get("ok"):
+            self.n2, self.password = bytes.fromhex(r["n2"]), password
+        return r
+
+    async def set_password(self, new):
+        """Troca a senha: nova XOR HMAC(senha atual, n2 + 'pw'). Precisa de login antes."""
+        ks = hmac.new(self.password.encode(), self.n2 + b"pw", hashlib.sha256).digest()
+        nb = new.encode()
+        r = await self.call(OPS["setpass"], bytes([len(nb)]) + bytes(a ^ b for a, b in zip(nb, ks)))
+        if r.get("ok"):
+            self.n2, self.password = bytes.fromhex(r["n2"]), new
+        return r
 
     async def call(self, op, payload=b"", timeout=5.0):
         for c in to_chunks(op, payload):
@@ -169,6 +193,8 @@ async def run_command(c: Client, argv):
     cmd, args = argv[0], argv[1:]
     if cmd == "hello":
         return await c.call(OPS["hello"], bytes([1]))
+    if cmd == "passwd":
+        return await c.set_password(args[0])
     if cmd == "get":
         return await c.call(OPS["get"])
     if cmd == "wifi":
@@ -195,6 +221,8 @@ async def main():
     ap.add_argument("--sim", action="store_true", help="usa o simulador em vez do Bluetooth")
     ap.add_argument("--sim-dir", default="/tmp/echofi-sim", help="onde o simulador guarda os arquivos enviados")
     ap.add_argument("--sim-bin", default=os.path.join(os.path.dirname(__file__), "..", "host", "ble_sim"))
+    ap.add_argument("--password", default=DEFAULT_PASS, help="senha do Bluetooth do sensor (de fábrica: echofi)")
+    ap.add_argument("--sim-password", help="senha inicial do simulador (senão vale a de fábrica)")
     ap.add_argument("--address", help="endereço do sensor (senão usa o de maior sinal)")
     ap.add_argument("cmd")
     ap.add_argument("args", nargs="*")
@@ -205,7 +233,7 @@ async def main():
             print(f"{name}\t{addr}\t{rssi} dBm")
         return
     if a.sim:
-        t = PipeTransport(a.sim_bin, a.sim_dir)
+        t = PipeTransport(a.sim_bin, a.sim_dir, a.sim_password)
     else:
         t = BleTransport(a.address)
         await t.open()
@@ -213,6 +241,13 @@ async def main():
     try:
         # em "run" cada argumento é um comando; o texto depois do 1º espaço é o argumento (cfg leva JSON)
         cmds = [s.split(None, 1) if s.startswith("cfg ") else s.split() for s in a.args] if a.cmd == "run" else [[a.cmd] + a.args]
+        if cmds[0][0] != "hello":  # entra com a senha antes (hello puro mostra só o desafio)
+            r = await c.login(a.password)
+            if not r.get("ok"):
+                print(json.dumps(r, ensure_ascii=False))
+                raise SystemExit("senha recusada")
+            if r.get("default"):
+                print("aviso: ainda é a senha de fábrica; troque com: passwd <nova senha>", file=sys.stderr)
         for argv in cmds:
             print(json.dumps(await run_command(c, argv), ensure_ascii=False))
     finally:

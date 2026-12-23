@@ -16,9 +16,13 @@
 
 #define EFB_PROTO_VERSION 1
 #define EFB_CHUNK 20        /* tamanho máximo de um pedaço (MTU padrão 23 - 3) */
-#define EFB_FRAME_MAX 520   /* op + carga */
+#define EFB_FRAME_MAX 640   /* op + carga */
 #define EFB_FILE_MAX 3072   /* certificado ou chave */
 #define EFB_FILE_DATA_MAX 400
+#define EFB_DEFAULT_PASS "echofi" /* senha de fábrica; o app manda trocar (SETPASS) */
+#define EFB_PASS_MIN 4
+#define EFB_PASS_MAX 31
+#define EFB_AUTH_TRIES 5          /* AUTH errado 5 vezes encerra a sessão */
 
 /* pedido: op; resposta: op | 0x80; op desconhecido: 0xFF */
 enum {
@@ -33,6 +37,8 @@ enum {
     EFB_OP_TEST = 0x09,       /* sem carga: leitura do ar (só lê); resultado em GET */
     EFB_OP_SAVE = 0x0A,       /* aplica o Wi-Fi guardado e reinicia */
     EFB_OP_EXIT = 0x0B,       /* encerra a sessão sem aplicar o Wi-Fi */
+    EFB_OP_AUTH = 0x0C,       /* carga: HMAC-SHA256(senha, nonce do HELLO), 32 bytes */
+    EFB_OP_SETPASS = 0x0D,    /* carga: len(1) + nova senha (len bytes) XOR keystream; só depois do AUTH */
     EFB_OP_UNKNOWN = 0xFF
 };
 enum { EFB_SLOT_PEM = 1, EFB_SLOT_KEY = 2 };
@@ -50,6 +56,9 @@ typedef struct {
     int (*save)(void *ctx);                              /* aplica e reinicia (depois da resposta) */
     void (*exit_)(void *ctx);                            /* encerra a sessão */
     int (*send)(void *ctx, const uint8_t *chunk, size_t len); /* 0 = enviado; bloqueia até caber */
+    int (*get_pass)(void *ctx, char *out, size_t max);   /* senha guardada (texto); 0 = nenhuma (vale a de fábrica) */
+    int (*set_pass)(void *ctx, const char *pass);        /* guarda a nova senha; 0 = ok */
+    void (*random)(void *ctx, uint8_t *out, size_t n);   /* bytes aleatórios (nonces) */
 } efb_host_t;
 
 typedef struct {
@@ -68,6 +77,15 @@ typedef struct {
     uint8_t file_slot;
     uint32_t file_crc;
     uint8_t tx_seq;
+    /* autenticação */
+    char pass[EFB_PASS_MAX + 1];
+    uint8_t pass_default;   /* 1 = ainda é a senha de fábrica */
+    uint8_t pass_loaded;
+    uint8_t nonce[8];       /* do último HELLO; vale para um AUTH */
+    uint8_t nonce_ok;
+    uint8_t n2[8];          /* vale para um SETPASS */
+    uint8_t authed;
+    uint8_t fails;
     char tx[EFB_FRAME_MAX + 8];
 } efb_t;
 
@@ -82,6 +100,10 @@ int efb_poll(efb_t *p);
 
 /* Escreve a resposta (op|0x80 + JSON) em pedaços por host->send. */
 int efb_send_frame(efb_t *p, uint8_t op, const char *payload, size_t n);
+
+/* SHA-256 e HMAC-SHA256 (portáteis, sem mbedTLS) */
+void efb_sha256(const uint8_t *d, size_t n, uint8_t out[32]);
+void efb_hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32]);
 
 uint32_t efb_crc32(const uint8_t *d, size_t n); /* mesmo CRC32 do zlib */
 size_t efb_json_escape(char *dst, size_t max, const char *src); /* "..." sem as aspas; devolve o tamanho */

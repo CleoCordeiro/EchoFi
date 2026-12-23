@@ -1,7 +1,7 @@
 /* Driver EchoFi: página de configuração (/echofi), leitura do ar e comandos.
  *   EchoFiHeap                  heap livre agora
  *   EchoFiAirRead <ip> [porta]  handshake DTLS + GET /oic/d + GET /power/vs/0 (só leitura)
- *   EchoFiBle [start|stop]      Bluetooth LE de configuração (docs/ble-gatt.md); o botão
+ *   EchoFiBle [start|stop|resetpass]  Bluetooth LE de configuração (docs/ble-gatt.md); o botão
  *                               segurado por 5 s faz o mesmo que `EchoFiBle start`
  * Habilite com `startDriver EchoFi` (ponha no comando de inicialização).
  * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS
@@ -348,6 +348,7 @@ static int echofi_http(http_request_t *r)
 /* ---- Bluetooth LE de configuração (protocolo em echofi_ble_proto.c) ---- */
 #if ECHOFI_BLE
 #define BTN_HOLD_S 5
+#define BLE_PASS_FILE "echofi_ble_pass" /* senha do Bluetooth; sem o arquivo vale a de fábrica */
 static char g_wifi_ssid[33], g_wifi_pass[64]; /* guardado até o SAVE */
 static int g_wifi_staged;
 
@@ -359,13 +360,38 @@ static int ble_get_state(void *ctx, char *out, size_t max)
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
     int n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"heap\":%u,\"left\":%u}",
+                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
                      g_wifi_staged ? "true" : "false", cfgj, file_exists("echofi/client.pem") ? "true" : "false",
                      file_exists("echofi/client.key") ? "true" : "false",
                      g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
-                     (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
+                     file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
     return (n < 0 || (size_t) n >= max) ? -1 : n;
+}
+
+static int ble_get_pass(void *ctx, char *out, size_t max)
+{
+    (void) ctx;
+    byte *b = LFS_ReadFile(BLE_PASS_FILE);
+    if (!b) return 0;
+    size_t n = strnlen((const char *) b, max - 1);
+    memcpy(out, b, n);
+    out[n] = 0;
+    memset(b, 0, n);
+    free(b);
+    return (int) n;
+}
+
+static int ble_set_pass(void *ctx, const char *pass)
+{
+    (void) ctx;
+    return LFS_WriteFile(BLE_PASS_FILE, (const byte *) pass, (int) strlen(pass), false) >= 0 ? 0 : -1;
+}
+
+static void ble_random(void *ctx, uint8_t *out, size_t n)
+{
+    (void) ctx;
+    for (size_t i = 0; i < n; i++) out[i] = (uint8_t) (bk_rand() >> 3);
 }
 
 static int ble_set_wifi(void *ctx, const char *ssid, const char *pass)
@@ -435,7 +461,8 @@ static void ble_exit(void *ctx)
 
 /* send, id, seconds_left e exit_ ficam por conta de echofi_ble.c (exit_ chama este antes) */
 static const efb_host_t g_ble_host = {NULL, NULL, NULL, ble_get_state, ble_set_wifi, ble_set_cfg, ble_put_file,
-                                      ble_scan, ble_test, ble_save, ble_exit, NULL};
+                                      ble_scan, ble_test, ble_save, ble_exit, NULL,
+                                      ble_get_pass, ble_set_pass, ble_random};
 
 static void ble_start(void)
 {
@@ -463,6 +490,11 @@ static commandResult_t CMD_Ble(const void *context, const char *cmd, const char 
 {
     Tokenizer_TokenizeString(args, 0);
     if (Tokenizer_GetArgsCount() > 0 && !strcmp(Tokenizer_GetArg(0), "stop")) EchoFiBle_Stop();
+    else if (Tokenizer_GetArgsCount() > 0 && !strcmp(Tokenizer_GetArg(0), "resetpass")) {
+        init_lfs(1);
+        lfs_remove(&lfs, BLE_PASS_FILE); /* volta à senha de fábrica */
+        ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: senha do Bluetooth voltou à de fábrica");
+    }
     else ble_start();
     return CMD_RES_OK;
 }

@@ -32,7 +32,12 @@ static int h_send(void *c, const uint8_t *d, size_t n)
     g_out_n += n;
     return 0;
 }
-static const efb_host_t H = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send};
+static char g_stored[40];
+static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o, g_stored); return (int) strlen(g_stored); }
+static int h_setpass(void *c, const char *pw) { (void) c; strcpy(g_stored, pw); return 0; }
+static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; static uint8_t ctr = 1; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) (ctr++ * 37 + 11); }
+static const efb_host_t H = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send,
+                             h_getpass, h_setpass, h_rand};
 
 /* manda um quadro [op][carga] em pedaços de 19 bytes de dados */
 static void send_frame(efb_t *p, uint8_t op, const void *pl, size_t n)
@@ -91,14 +96,102 @@ static int call(efb_t *p, uint8_t op, const void *pl, size_t n, char *json, size
     return read_reply(json, max);
 }
 
+static void unhex(const char *s, uint8_t *o, size_t n) { for (size_t i = 0; i < n; i++) { unsigned v; sscanf(s + 2 * i, "%2x", &v); o[i] = (uint8_t) v; } }
+
+/* HELLO + AUTH com a senha; devolve 1 se entrou. Deixa o n2 em n2hex. */
+static char g_n2[17];
+static int login(efb_t *p, const char *pw)
+{
+    char j[600];
+    call(p, EFB_OP_HELLO, "\x01", 1, j, sizeof j);
+    char *q = strstr(j, "\"nonce\":\"");
+    assert(q);
+    uint8_t nonce[8], mac[32];
+    unhex(q + 9, nonce, 8);
+    efb_hmac_sha256((const uint8_t *) pw, strlen(pw), nonce, 8, mac);
+    int op = call(p, EFB_OP_AUTH, mac, 32, j, sizeof j);
+    assert(op == (EFB_OP_AUTH | 0x80));
+    q = strstr(j, "\"n2\":\"");
+    if (q) memcpy(g_n2, q + 6, 16), g_n2[16] = 0;
+    return strstr(j, "\"ok\":true") != NULL;
+}
+
 int main(void)
 {
     static efb_t p;
     char j[600];
+
+    /* vetores conhecidos de SHA-256 e HMAC-SHA256 (FIPS 180-4 e RFC 4231 caso 1) */
+    {
+        uint8_t o[32], want[32];
+        efb_sha256((const uint8_t *) "abc", 3, o);
+        unhex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", want, 32);
+        assert(!memcmp(o, want, 32));
+        uint8_t key[20];
+        memset(key, 0x0b, 20);
+        efb_hmac_sha256(key, 20, (const uint8_t *) "Hi There", 8, o);
+        unhex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", want, 32);
+        assert(!memcmp(o, want, 32));
+    }
+
     efb_init(&p, &H);
 
+    /* sem autenticar, nada funciona (menos HELLO/AUTH/EXIT) */
+    assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) == (EFB_OP_GET | 0x80) && strstr(j, "\"auth\""));
+    call(&p, EFB_OP_WIFI, "Casa\0senha1234", 14, j, sizeof j);
+    assert(strstr(j, "\"auth\"") && g_wifi_set == 0);
+    /* AUTH sem HELLO antes */
+    { uint8_t z[32] = {0}; call(&p, EFB_OP_AUTH, z, 32, j, sizeof j); assert(strstr(j, "bad_arg")); }
+    /* senha errada: erro, nonce gasto, sessão segue travada */
+    assert(!login(&p, "errada"));
+    assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) && strstr(j, "\"auth\""));
+    /* senha de fábrica entra */
+    assert(login(&p, "echofi"));
+    assert(g_n2[0]);
+    assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) == (EFB_OP_GET | 0x80) && strstr(j, "\"ok\":true"));
+    /* trocar a senha: nova = bytes XOR HMAC(senha, n2 || "pw") */
+    {
+        uint8_t n2[8], msg[10], ks[32], pl[1 + 10];
+        unhex(g_n2, n2, 8);
+        memcpy(msg, n2, 8); msg[8] = 'p'; msg[9] = 'w';
+        efb_hmac_sha256((const uint8_t *) "echofi", 6, msg, 10, ks);
+        const char *np = "nova-senha";
+        pl[0] = 10;
+        for (int i = 0; i < 10; i++) pl[1 + i] = (uint8_t) (np[i] ^ ks[i]);
+        call(&p, EFB_OP_SETPASS, pl, 11, j, sizeof j);
+        assert(strstr(j, "\"ok\":true") && !strcmp(g_stored, "nova-senha"));
+        /* replay do mesmo pacote: o n2 já mudou, então não vira a mesma senha */
+        call(&p, EFB_OP_SETPASS, pl, 11, j, sizeof j);
+        assert(strcmp(g_stored, "nova-senha") != 0 || strstr(j, "bad_arg"));
+        strcpy(g_stored, "nova-senha");
+    }
+    /* senha curta e caractere inválido */
+    {
+        uint8_t pl[4] = {3, 0, 0, 0};
+        call(&p, EFB_OP_SETPASS, pl, 4, j, sizeof j);
+        assert(strstr(j, "bad_arg"));
+    }
+
+    /* sessão nova: a senha de fábrica não vale mais; a nova vale */
+    efb_free(&p);
+    efb_init(&p, &H);
+    assert(!login(&p, "echofi"));
+    assert(login(&p, "nova-senha"));
+
+    /* 5 erros travam a sessão */
+    efb_init(&p, &H);
+    g_exited = 0;
+    for (int i = 0; i < EFB_AUTH_TRIES; i++) { assert(!login(&p, "x")); if (i < EFB_AUTH_TRIES - 1) assert(!g_exited); }
+    assert(g_exited);
+    g_exited = 0;
+
+    /* daqui em diante, os testes dos comandos com a sessão autenticada (senha guardada vazia = fábrica) */
+    g_stored[0] = 0;
+    efb_init(&p, &H);
+    assert(login(&p, "echofi"));
+
     assert(call(&p, EFB_OP_HELLO, "\x01", 1, j, sizeof j) == (EFB_OP_HELLO | 0x80));
-    assert(strstr(j, "\"proto\":1") && strstr(j, "\"id\":\"T\\\"1\"") && strstr(j, "\"left\":42"));
+    assert(strstr(j, "\"authed\":true") && strstr(j, "\"proto\":1") && strstr(j, "\"id\":\"T\\\"1\"") && strstr(j, "\"left\":42"));
 
     assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) == (EFB_OP_GET | 0x80) && !strcmp(j, "{\"ok\":true,\"x\":1}"));
 

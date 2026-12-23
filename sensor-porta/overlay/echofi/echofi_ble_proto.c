@@ -33,6 +33,94 @@ size_t efb_json_escape(char *dst, size_t max, const char *src)
     return n;
 }
 
+
+/* ---- SHA-256 / HMAC ---- */
+static const uint32_t K256[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+    0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08,
+    0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+
+typedef struct { uint32_t h[8]; uint8_t buf[64]; size_t n; uint64_t total; } sha_t;
+
+static void sha_block(sha_t *s, const uint8_t *b)
+{
+    uint32_t w[64], v[8];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t) b[4 * i] << 24) | ((uint32_t) b[4 * i + 1] << 16) | ((uint32_t) b[4 * i + 2] << 8) | b[4 * i + 3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    memcpy(v, s->h, sizeof v);
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = ROR(v[4], 6) ^ ROR(v[4], 11) ^ ROR(v[4], 25), ch = (v[4] & v[5]) ^ (~v[4] & v[6]);
+        uint32_t t1 = v[7] + S1 + ch + K256[i] + w[i];
+        uint32_t S0 = ROR(v[0], 2) ^ ROR(v[0], 13) ^ ROR(v[0], 22), mj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+        uint32_t t2 = S0 + mj;
+        v[7] = v[6]; v[6] = v[5]; v[5] = v[4]; v[4] = v[3] + t1; v[3] = v[2]; v[2] = v[1]; v[1] = v[0]; v[0] = t1 + t2;
+    }
+    for (int i = 0; i < 8; i++) s->h[i] += v[i];
+}
+
+static void sha_init(sha_t *s)
+{
+    static const uint32_t iv[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    memcpy(s->h, iv, sizeof iv);
+    s->n = 0;
+    s->total = 0;
+}
+
+static void sha_update(sha_t *s, const uint8_t *d, size_t n)
+{
+    s->total += n;
+    while (n) {
+        size_t t = 64 - s->n < n ? 64 - s->n : n;
+        memcpy(s->buf + s->n, d, t);
+        s->n += t; d += t; n -= t;
+        if (s->n == 64) { sha_block(s, s->buf); s->n = 0; }
+    }
+}
+
+static void sha_final(sha_t *s, uint8_t out[32])
+{
+    uint64_t bits = s->total * 8;
+    uint8_t pad = 0x80;
+    sha_update(s, &pad, 1);
+    pad = 0;
+    while (s->n != 56) sha_update(s, &pad, 1);
+    uint8_t l[8];
+    for (int i = 0; i < 8; i++) l[i] = (uint8_t) (bits >> (56 - 8 * i));
+    sha_update(s, l, 8);
+    for (int i = 0; i < 8; i++) {
+        out[4 * i] = (uint8_t) (s->h[i] >> 24); out[4 * i + 1] = (uint8_t) (s->h[i] >> 16);
+        out[4 * i + 2] = (uint8_t) (s->h[i] >> 8); out[4 * i + 3] = (uint8_t) s->h[i];
+    }
+}
+
+void efb_sha256(const uint8_t *d, size_t n, uint8_t out[32])
+{
+    sha_t s;
+    sha_init(&s);
+    sha_update(&s, d, n);
+    sha_final(&s, out);
+}
+
+void efb_hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32])
+{
+    uint8_t k[64] = {0}, ip[64], op[64], in[32];
+    if (klen > 64) efb_sha256(key, klen, k); else memcpy(k, key, klen);
+    for (int i = 0; i < 64; i++) { ip[i] = k[i] ^ 0x36; op[i] = k[i] ^ 0x5c; }
+    sha_t s;
+    sha_init(&s); sha_update(&s, ip, 64); sha_update(&s, msg, mlen); sha_final(&s, in);
+    sha_init(&s); sha_update(&s, op, 64); sha_update(&s, in, 32); sha_final(&s, out);
+}
+
 void efb_init(efb_t *p, const efb_host_t *h)
 {
     memset(p, 0, sizeof *p);
@@ -118,14 +206,95 @@ static int reply_err(efb_t *p, uint8_t op, const char *code)
 
 static uint16_t rd16(const uint8_t *b) { return (uint16_t) (b[0] | (b[1] << 8)); }
 
+
+/* ---- autenticação por senha (desafio e resposta; a senha nunca viaja) ---- */
+static void hex(char *dst, const uint8_t *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) sprintf(dst + 2 * i, "%02x", b[i]);
+}
+
+static void load_pass(efb_t *p)
+{
+    if (p->pass_loaded) return;
+    p->pass_loaded = 1;
+    int n = p->h->get_pass ? p->h->get_pass(p->h->ctx, p->pass, sizeof p->pass) : 0;
+    if (n < EFB_PASS_MIN || n > EFB_PASS_MAX) {
+        snprintf(p->pass, sizeof p->pass, "%s", EFB_DEFAULT_PASS);
+        p->pass_default = 1;
+    } else {
+        p->pass[n] = 0;
+        p->pass_default = 0;
+    }
+}
+
+static void new_nonce(efb_t *p, uint8_t *n8)
+{
+    p->h->random(p->h->ctx, n8, 8);
+}
+
+static void op_auth(efb_t *p, const uint8_t *d, size_t n)
+{
+    load_pass(p);
+    uint8_t want[32];
+    if (!p->nonce_ok || n != 32) { reply_err(p, EFB_OP_AUTH, "bad_arg"); return; }
+    efb_hmac_sha256((const uint8_t *) p->pass, strlen(p->pass), p->nonce, 8, want);
+    p->nonce_ok = 0; /* cada nonce vale uma tentativa */
+    uint8_t diff = 0;
+    for (int i = 0; i < 32; i++) diff |= (uint8_t) (want[i] ^ d[i]);
+    if (diff) {
+        char j[64];
+        p->fails++;
+        snprintf(j, sizeof j, "{\"ok\":false,\"err\":\"auth\",\"left\":%d}", EFB_AUTH_TRIES - p->fails);
+        reply_str(p, EFB_OP_AUTH, j);
+        if (p->fails >= EFB_AUTH_TRIES) p->h->exit_(p->h->ctx); /* trava a sessão */
+        return;
+    }
+    p->authed = 1;
+    p->fails = 0;
+    new_nonce(p, p->n2);
+    char j[64], h[17];
+    hex(h, p->n2, 8);
+    snprintf(j, sizeof j, "{\"ok\":true,\"n2\":\"%s\",\"default\":%s}", h, p->pass_default ? "true" : "false");
+    reply_str(p, EFB_OP_AUTH, j);
+}
+
+/* nova senha = bytes XOR HMAC(senha atual, n2 || "pw"): quem escuta o ar não lê a nova senha */
+static void op_setpass(efb_t *p, const uint8_t *d, size_t n)
+{
+    if (n < 1 || (size_t) d[0] + 1 != n || d[0] < EFB_PASS_MIN || d[0] > EFB_PASS_MAX) { reply_err(p, EFB_OP_SETPASS, "bad_arg"); return; }
+    uint8_t msg[10], ks[32];
+    memcpy(msg, p->n2, 8);
+    msg[8] = 'p'; msg[9] = 'w';
+    efb_hmac_sha256((const uint8_t *) p->pass, strlen(p->pass), msg, 10, ks);
+    char np[EFB_PASS_MAX + 1];
+    for (int i = 0; i < d[0]; i++) {
+        np[i] = (char) (d[1 + i] ^ ks[i]);
+        if ((unsigned char) np[i] < 0x20 || (unsigned char) np[i] > 0x7E) { reply_err(p, EFB_OP_SETPASS, "bad_arg"); return; }
+    }
+    np[d[0]] = 0;
+    if (p->h->set_pass(p->h->ctx, np) != 0) { reply_err(p, EFB_OP_SETPASS, "fs"); return; }
+    memcpy(p->pass, np, sizeof np);
+    p->pass_default = 0;
+    new_nonce(p, p->n2); /* o keystream não se repete */
+    char j[48], h[17];
+    hex(h, p->n2, 8);
+    snprintf(j, sizeof j, "{\"ok\":true,\"n2\":\"%s\"}", h);
+    reply_str(p, EFB_OP_SETPASS, j);
+    memset(np, 0, sizeof np);
+}
+
 /* ---- comandos ---- */
 static void op_hello(efb_t *p)
 {
-    char j[160], id[24];
+    char j[200], id[24], nh[17];
+    load_pass(p);
+    new_nonce(p, p->nonce);
+    p->nonce_ok = 1;
+    hex(nh, p->nonce, 8);
     const char *i = p->h->id ? p->h->id(p->h->ctx) : "";
     efb_json_escape(id, sizeof id, i);
-    snprintf(j, sizeof j, "{\"ok\":true,\"proto\":%d,\"id\":\"%s\",\"file_max\":%d,\"data_max\":%d,\"left\":%u}",
-             EFB_PROTO_VERSION, id, EFB_FILE_MAX, EFB_FILE_DATA_MAX,
+    snprintf(j, sizeof j, "{\"ok\":true,\"proto\":%d,\"id\":\"%s\",\"nonce\":\"%s\",\"authed\":%s,\"file_max\":%d,\"data_max\":%d,\"left\":%u}",
+             EFB_PROTO_VERSION, id, nh, p->authed ? "true" : "false", EFB_FILE_MAX, EFB_FILE_DATA_MAX,
              p->h->seconds_left ? p->h->seconds_left(p->h->ctx) : 0u);
     reply_str(p, EFB_OP_HELLO, j);
 }
@@ -213,8 +382,15 @@ int efb_poll(efb_t *p)
     if (bad) {
         reply_err(p, op & 0x7F, "frame");
     } else {
+        if (op != EFB_OP_HELLO && op != EFB_OP_AUTH && op != EFB_OP_EXIT && !p->authed) {
+            reply_err(p, op, "auth");
+            p->ready = 0;
+            return 1;
+        }
         switch (op) {
         case EFB_OP_HELLO: op_hello(p); break;
+        case EFB_OP_AUTH: op_auth(p, d, n); break;
+        case EFB_OP_SETPASS: op_setpass(p, d, n); break;
         case EFB_OP_GET:
             if (p->h->get_state(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, op, "too_big");
             else reply_str(p, op, p->tx);

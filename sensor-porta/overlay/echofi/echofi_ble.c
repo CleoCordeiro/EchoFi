@@ -217,7 +217,7 @@ static void ble_task(beken_thread_arg_t arg)
     efb_t *p = g_p;
     g_p = NULL;
     rtos_delay_milliseconds(50);
-    if (p) { efb_free(p); free(p); }
+    if (p) { efb_free(p); memset(p, 0, sizeof *p); free(p); } /* limpa a senha da RAM */
     ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth de configuração desligado");
     rtos_delete_thread(NULL);
 }

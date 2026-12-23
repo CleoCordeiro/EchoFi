@@ -1,12 +1,14 @@
 /* Simulador do lado do sensor para o protocolo BLE (docs/ble-gatt.md).
  * Usa o MESMO código do firmware (echofi_ble_proto.c e echofi_settings.c); só o
  * "rádio" é trocado por stdin/stdout: uma linha de texto por pedaço, em hexadecimal.
- *   ./ble_sim <pasta-dos-arquivos>
+ *   ./ble_sim <pasta-dos-arquivos> [senha-inicial]   (sem 2º argumento vale a senha de fábrica)
  * entrada: pedaços que o celular escreveria (RX); saída: pedaços que o sensor notificaria (TX).
  * Serve para testar tools/echofi_ble.py sem aparelho e sem Bluetooth no PC. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "echofi_ble_proto.h"
 #include "echofi_settings.h"
@@ -15,6 +17,7 @@ static echofi_settings_t g_set;
 static char g_ssid[33], g_pass[64];
 static int g_pem, g_key, g_test_done, g_quit;
 static const char *g_dir = ".";
+static char g_pw[40]; /* senha guardada ("" = de fábrica) */
 
 static const char *h_id(void *c) { (void) c; return "SIM1"; }
 static unsigned h_left(void *c) { (void) c; return 300; }
@@ -71,6 +74,10 @@ static int h_test(void *c) { (void) c; g_test_done = 1; return 0; }
 static int h_save(void *c) { (void) c; fprintf(stderr, "SAVE ssid=%s\n", g_ssid); g_quit = 1; return 0; }
 static void h_exit(void *c) { (void) c; fprintf(stderr, "EXIT\n"); g_quit = 1; }
 
+static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o, g_pw); return (int) strlen(g_pw); }
+static int h_setpass(void *c, const char *pw) { (void) c; snprintf(g_pw, sizeof g_pw, "%s", pw); fprintf(stderr, "SENHA trocada\n"); return 0; }
+static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) rand(); }
+
 static int h_send(void *c, const uint8_t *d, size_t n)
 {
     (void) c;
@@ -83,8 +90,10 @@ static int h_send(void *c, const uint8_t *d, size_t n)
 int main(int argc, char **argv)
 {
     if (argc > 1) g_dir = argv[1];
+    if (argc > 2) snprintf(g_pw, sizeof g_pw, "%s", argv[2]);
     echofi_settings_defaults(&g_set);
-    static const efb_host_t h = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send};
+    srand((unsigned) time(NULL) ^ (unsigned) getpid());
+    static const efb_host_t h = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand};
     efb_t *p = malloc(sizeof *p);
     efb_init(p, &h);
     char line[128];

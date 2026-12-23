@@ -62,12 +62,12 @@ Do ganho sobre o lean anterior: páginas e REST (−25 KB), comandos e log (−2
 
 ## Configuração por Bluetooth LE
 
-O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para um app Android futuro: **desligado no dia a dia, liga ao segurar o botão por 5 s**, fica ativo ~5 min e desliga. Protocolo GATT, segurança e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
+O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para um app Android futuro: **desligado no dia a dia, liga ao segurar o botão por 5 s**, fica ativo ~5 min e desliga. Protocolo GATT, senha (de fábrica `echofi`, trocável pelo app) e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
 
 | | Flash | RAM estática |
 |---|---|---|
 | lean sem BLE (`ECHOFI_BLE=0`) | 607.332 B | 107.431 B |
-| **lean com BLE (padrão)** | 795.732 B | 131.271 B |
+| **lean com BLE (padrão)** | 798.028 B | 131.271 B |
 
 A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap real que sobra para o DTLS só se mede no aparelho. Plano B se faltar memória: `ECHOFI_BLE=0` e a página Wi-Fi.
 
