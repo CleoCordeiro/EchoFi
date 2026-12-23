@@ -117,3 +117,85 @@ int echofi_parse_power(const uint8_t *p, size_t n)
     if (strcmp(v, "Off") == 0) return 0;
     return -1;
 }
+
+size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
+                                    const uint8_t token[ECHOFI_COAP_TOKEN_LEN], int on)
+{
+    static const char *const path[] = {"power", "vs", "0"};
+    static const char key[] = "x.com.samsung.da.power";
+    /* CBOR: mapa de 1 par {chave: "On"/"Off"} */
+    uint8_t body[1 + 1 + 22 + 1 + 3];
+    size_t bl = 0;
+    body[bl++] = 0xa1;
+    body[bl++] = (uint8_t) (0x60 | (sizeof key - 1));
+    memcpy(body + bl, key, sizeof key - 1);
+    bl += sizeof key - 1;
+    if (on) { body[bl++] = 0x62; body[bl++] = 'O'; body[bl++] = 'n'; }
+    else    { body[bl++] = 0x63; body[bl++] = 'O'; body[bl++] = 'f'; body[bl++] = 'f'; }
+
+    size_t n = 0;
+    if (max < 8 + 6 + 3 + 2 + 2 + 2 + 1 + bl) return 0;
+    buf[n++] = 0x40 | ECHOFI_COAP_TOKEN_LEN;
+    buf[n++] = 2; /* POST = 0.02 */
+    buf[n++] = (uint8_t) (mid >> 8);
+    buf[n++] = (uint8_t) (mid & 0xff);
+    memcpy(buf + n, token, ECHOFI_COAP_TOKEN_LEN);
+    n += ECHOFI_COAP_TOKEN_LEN;
+    int last = 0;
+    for (int i = 0; i < 3; i++) n += put_opt(buf + n, &last, 11, (const uint8_t *) path[i], strlen(path[i]));
+    const uint8_t ct = ECHOFI_CBOR_CT;
+    n += put_opt(buf + n, &last, 12, &ct, 1); /* Content-Format */
+    n += put_opt(buf + n, &last, 17, &ct, 1); /* Accept */
+    buf[n++] = 0xFF;
+    memcpy(buf + n, body, bl);
+    return n + bl;
+}
+
+size_t echofi_ocf_build_discovery(uint8_t *b, size_t max, uint16_t mid, const uint8_t token[8])
+{
+    if (max < 4 + 8 + 4 + 4 + 15 + 2) return 0;
+    size_t n = 0;
+    b[n++] = 0x58; /* ver 1, NON, TKL 8 */
+    b[n++] = 0x01;
+    b[n++] = (uint8_t) (mid >> 8);
+    b[n++] = (uint8_t) (mid & 0xff);
+    memcpy(b + n, token, 8); n += 8;
+    b[n++] = 0xb3; memcpy(b + n, "oic", 3); n += 3;  /* Uri-Path oic */
+    b[n++] = 0x03; memcpy(b + n, "res", 3); n += 3;  /* Uri-Path res */
+    b[n++] = 0x4d; b[n++] = 0x00; memcpy(b + n, "rt=oic.r.doxm", 13); n += 13; /* Uri-Query (13 + 0) */
+    b[n++] = 0x21; b[n++] = 0x3c; /* Accept CBOR */
+    return n;
+}
+
+int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t *port)
+{
+    if (n < 6 || (d[0] >> 6) != 1) return -1;
+    size_t i = 4 + (size_t) (d[0] & 0x0f);
+    while (i < n && d[i] != 0xFF) { /* pula as options */
+        int dl = d[i] >> 4, l = d[i] & 0x0f;
+        i++;
+        if (dl == 13) i++; else if (dl == 14) i += 2; else if (dl == 15) return -1;
+        if (i > n) return -1;
+        if (l == 13) { if (i >= n) return -1; l = d[i] + 13; i++; }
+        else if (l == 14) { if (i + 1 >= n) return -1; l = ((d[i] << 8) | d[i + 1]) + 269; i += 2; }
+        else if (l == 15) return -1;
+        i += (size_t) l;
+    }
+    if (i >= n || d[i] != 0xFF) return -1;
+    const uint8_t *p = d + i + 1;
+    size_t pn = n - (i + 1);
+    int have_di = 0, have_port = 0;
+    for (size_t k = 0; k + 5 < pn; k++) {
+        if (!have_di && p[k] == 0x62 && p[k + 1] == 'd' && p[k + 2] == 'i' && p[k + 3] == 0x78 &&
+            p[k + 4] == 36 && k + 5 + 36 <= pn) {
+            memcpy(di, p + k + 5, 36);
+            di[36] = 0;
+            have_di = 1;
+        }
+        if (!have_port && p[k] == 0x64 && memcmp(p + k + 1, "port", 4) == 0 && k + 7 < pn) {
+            if (p[k + 5] == 0x19) { *port = (uint16_t) ((p[k + 6] << 8) | p[k + 7]); have_port = 1; }
+            else if (p[k + 5] == 0x18) { *port = p[k + 6]; have_port = 1; }
+        }
+    }
+    return (have_di && have_port) ? 0 : -1;
+}

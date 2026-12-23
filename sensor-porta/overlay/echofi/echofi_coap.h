@@ -46,4 +46,17 @@ int echofi_cbor_find_text(const uint8_t *p, size_t n, const char *key,
 /* "x.com.samsung.da.power": 1 = On, 0 = Off, -1 = não achou. */
 int echofi_parse_power(const uint8_t *p, size_t n);
 
+
+/* POST /power/vs/0 com CBOR {"x.com.samsung.da.power": "On"|"Off"}.
+ * CON, token de 4 bytes, Content-Format e Accept CBOR. 0 se não couber. */
+size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
+                                    const uint8_t token[ECHOFI_COAP_TOKEN_LEN], int on);
+
+/* Descoberta OCF: GET /oic/res?rt=oic.r.doxm, NON, token de 8 bytes. */
+size_t echofi_ocf_build_discovery(uint8_t *buf, size_t max, uint16_t mid, const uint8_t token[8]);
+
+/* Resposta de descoberta (qualquer token): extrai di e porta segura.
+ * 0 = ok, -1 = não é uma resposta de aparelho. */
+int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t *port);
+
 #endif

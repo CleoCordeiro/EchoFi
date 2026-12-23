@@ -44,6 +44,7 @@ jobs:
           P="$PWD/mbedtls-2.28.5-prefix"
           make MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
           ./test_coap
+          ./test_logic
           cd "$(mktemp -d)"
           openssl ecparam -name prime256v1 -genkey -noout -out s.key
           openssl req -new -x509 -key s.key -out s.pem -days 2 -subj /CN=ar -sha256
@@ -52,3 +53,6 @@ jobs:
           "$H/fake_air" 49154 s.pem s.key on 2>fa.log &
           sleep 1
           "$H/read_air" 127.0.0.1 49154 c.pem c.key e296de9c-34bf-e69a-6e16-e728c87fef44
+          # comando (POST) só contra o ar falso em 127.0.0.1: tem de mandar exatamente um POST
+          "$H/test_post" 49154 c.pem c.key
+          test "$(grep -c '^POST recebido' fa.log)" = 1

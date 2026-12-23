@@ -21,6 +21,7 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` co
 | `overlay/echofi.mk` | Lista os fontes do mbedTLS que entram no link |
 | `overlay/echofi/echofi_coap.*` | CoAP/CBOR mínimo (sem E/S; testado no PC) |
 | `overlay/echofi/echofi_air.*` | Handshake DTLS + `GET /oic/d` + `GET /power/vs/0` (**só leitura**, sem POST) |
+| `overlay/echofi/echofi_logic.*` | Decisão pura do sensor: porta aberta 3 min seguidos → desliga o ar; fechar cancela; 3 tentativas se o ar não responder; não repete até a porta fechar e abrir |
 | `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
 | `overlay/remove-files.txt` | Arquivos do OpenBeken que só compilam com MQTT ligado |
 
@@ -47,4 +48,5 @@ Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
 - ✅ DTLS 1.2 + CoAP compilam e linkam no BK7231N.
 - ✅ Handshake e leitura validados no PC contra um "ar falso" local (mesmo código do firmware, mbedTLS 2.28.5).
 - ⏳ Falta no hardware: heap livre medido, handshake real no BK7231N, leitura do ar do escritório.
-- ⏳ Fase 1: certificado via página → LittleFS, timer de 3 min, deep sleep por ímã, desligar o ar (POST).
+- ✅ Fase 1 (parte que não precisa do sensor): decisão do timer de 3 min (`echofi_logic`), POST de desligar (`echofi_air_turn_off`: lê, só desliga se estiver ligado, confere) e descoberta OCF pelo `di`, todos testados no PC contra o ar falso. Nada disso é chamado sozinho pelo firmware ainda.
+- ⏳ Com o sensor: ligar a decisão ao deep sleep/ímã do OpenBeken, guardar `tries` na flash, certificado via página → LittleFS, busca do ar pelo `di` (multicast + varredura) no lwip, medir heap.
