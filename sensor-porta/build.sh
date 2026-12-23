@@ -36,8 +36,19 @@ if [ "$MODE" = lean ]; then
   # 1) nossos arquivos entram em src/ (o SDK compila tudo que está em src/)
   cp "$HERE/overlay/obk_echofi.h" "$SRC/src/obk_echofi.h"
   mkdir -p "$SRC/src/driver/echofi"
-  cp "$HERE"/overlay/echofi/* "$HERE/overlay/echofi_mbedtls_config.h" "$SRC/src/driver/echofi/"
+  cp "$HERE"/overlay/echofi/*.[ch] "$HERE/overlay/echofi_mbedtls_config.h" "$SRC/src/driver/echofi/"
   cp "$HERE/overlay/echofi.mk" "$SRC/echofi.mk"
+  rm -rf "$SRC/src/driver/echofi/web"
+  # a página vira um vetor de bytes em C (echofi_web.h)
+  python3 - "$HERE/overlay/echofi/web/index.html" "$SRC/src/driver/echofi/echofi_web.h" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read()
+with open(sys.argv[2], "w") as o:
+    o.write("/* gerado por build.sh: web/index.html */\nstatic const char echofi_web[] = {\n")
+    for i in range(0, len(d), 24):
+        o.write(",".join(str(b) for b in d[i:i+24]) + ",\n")
+    o.write("0};\nstatic const unsigned echofi_web_len = %d;\n" % len(d))
+PY
   # arquivos do OpenBeken que só compilam com MQTT ligado (sem guarda própria)
   while read -r f; do [ -n "$f" ] && rm -f "$SRC/$f"; done < "$HERE/overlay/remove-files.txt"
   # 2) três remendos pequenos nos arquivos do OpenBeken

@@ -1,0 +1,36 @@
+/* Configuração do sensor (guardada em /echofi/config.json no LittleFS).
+ * Portátil e sem E/S: valida e converte de/para JSON. */
+#ifndef ECHOFI_SETTINGS_H
+#define ECHOFI_SETTINGS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "echofi_logic.h"
+
+typedef struct {
+    char di[37];       /* identificador do ar (vazio = nenhum escolhido) */
+    char ip[16];       /* último IP conhecido (só uma dica; o di manda) */
+    uint16_t port;     /* porta segura do ar (49154) */
+    echofi_cfg_t rule; /* espera, intervalo, tentativas */
+} echofi_settings_t;
+
+#define ECHOFI_WAIT_MIN_S 30
+#define ECHOFI_WAIT_MAX_S 3600
+#define ECHOFI_RETRY_MIN_S 10
+#define ECHOFI_RETRY_MAX_S 600
+#define ECHOFI_TRIES_MAX 10
+
+void echofi_settings_defaults(echofi_settings_t *s);
+
+/* 1 se os valores estão dentro dos limites e di/ip têm formato válido. */
+int echofi_settings_valid(const echofi_settings_t *s);
+
+/* Escreve o JSON (sempre com '\0'). Devolve o tamanho ou -1 se não couber. */
+int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max);
+
+/* Lê o JSON sobre s (campos ausentes ficam como estão). Só aceita se o
+ * resultado for válido; senão s não muda. 0 = ok, -1 = erro. */
+int echofi_settings_from_json(echofi_settings_t *s, const char *json);
+
+#endif
