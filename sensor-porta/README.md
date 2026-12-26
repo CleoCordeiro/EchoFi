@@ -1,16 +1,16 @@
 # sensor-porta — firmware do sensor de porta (fase 0)
 
-Base: [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) para BK7231N (módulo CB3S do TYWI-04), **sem fork**: o `build.sh` baixa o OpenBeken numa versão fixa (`pins.env`), aplica um *overlay* nosso e compila. O SDK do BK7231N e o mbedTLS 2.28.5 vêm fixados pelo próprio OpenBeken.
+Base: [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) para **BK7238** (módulo T1-U-HL do sensor que chegou, 26/12) e também BK7231N (CB3S), **sem fork**: o `build.sh` baixa o OpenBeken numa versão fixa (`pins.env`), aplica um *overlay* nosso e compila. O SDK do BK7231N e o mbedTLS 2.28.5 vêm fixados pelo próprio OpenBeken.
 
 ## Compilar
 
 ```bash
 sudo apt install libc6:i386 libstdc++6:i386 zlib1g:i386   # o compilador do SDK é 32-bit (Linux 64-bit: antes, dpkg --add-architecture i386)
-./build.sh lean     # build enxuto do EchoFi  -> out/lean/
-./build.sh full     # OpenBeken padrão (só para comparar tamanho) -> out/full/
+./build.sh lean [bk7238|bk7231n]   # enxuto do EchoFi -> out/<chip>-lean/ (padrão: bk7238)
+./build.sh full [bk7238|bk7231n]   # OpenBeken padrão (comparação) -> out/<chip>-full/
 ```
 
-A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` como artefatos. Para gravar no CB3S use `out/lean/OpenBK7231N_QIO_lean.bin` (imagem completa); para OTA do OpenBeken, `OpenBK7231N_UA_lean.bin`. Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
+A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` como artefatos. Para gravar no CB3S use `out/bk7231n-lean/OpenBK7231N_QIO_lean.bin` (imagem completa); para OTA do OpenBeken, `OpenBK7231N_UA_lean.bin`. Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
 
 ## O que tem no overlay
 
@@ -56,3 +56,11 @@ Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
 - ⏳ Falta no hardware: heap livre medido, handshake real no BK7231N, leitura do ar do escritório.
 - ✅ Fase 1 (parte que não precisa do sensor): decisão do timer de 3 min (`echofi_logic`), POST de desligar (`echofi_air_turn_off`: lê, só desliga se estiver ligado, confere) e descoberta OCF pelo `di`, todos testados no PC contra o ar falso. Nada disso é chamado sozinho pelo firmware ainda.
 - ⏳ Com o sensor: ligar a decisão ao deep sleep/ímã do OpenBeken, guardar `tries` na flash, certificado via página → LittleFS, busca do ar pelo `di` (multicast + varredura) no lwip, medir heap.
+
+## BK7238 (T1-U-HL) — medidas do build (26/12)
+| | app .bin | flash completo (QIO) | RAM estática |
+|---|---|---|---|
+| lean | 630.952 B | 1.253.376 B | 78.896 B |
+| full | 754.496 B | 1.253.376 B | 92.840 B |
+
+Toolchain 64-bit (gcc 15.2 do próprio SDK, sem libs i386). O SDK injeta `-DMBEDTLS_CONFIG_FILE=tls_config.h`; o `echofi.mk` troca por `echofi_mbedtls_config.h` só nos objetos do mbedTLS 2.28.5 e do EchoFi. Gravação: `docs/gravar-t1-u-hl.md`. Ainda sem teste no aparelho.

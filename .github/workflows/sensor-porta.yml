@@ -11,26 +11,28 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       matrix:
+        chip: [bk7238, bk7231n]
         mode: [lean, full]
     steps:
       - uses: actions/checkout@v4
-      - name: Bibliotecas de 32 bits (o compilador do SDK é 32-bit)
+      - name: Bibliotecas de 32 bits (só o SDK do BK7231N usa compilador 32-bit)
+        if: matrix.chip == 'bk7231n'
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386
-      - name: Compila (${{ matrix.mode }})
-        run: sensor-porta/build.sh ${{ matrix.mode }}
+      - name: Compila (${{ matrix.chip }} ${{ matrix.mode }})
+        run: sensor-porta/build.sh ${{ matrix.mode }} ${{ matrix.chip }}
       - name: Tamanho no resumo do job
         run: |
-          { echo "### ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.chip }} ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.mode }}
+          name: firmware-${{ matrix.chip }}-${{ matrix.mode }}
           path: |
-            sensor-porta/out/${{ matrix.mode }}/*.bin
-            sensor-porta/out/${{ matrix.mode }}/*.map
-            sensor-porta/out/${{ matrix.mode }}/tamanho.txt
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.bin
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.map
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt
 
   teste-pc:
     runs-on: ubuntu-22.04
