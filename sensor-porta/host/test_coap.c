@@ -59,6 +59,33 @@ int main(void)
 
     /* lixo e truncamento não podem estourar */
     for (size_t k = 0; k < rn; k++) (void) echofi_coap_parse(r, k, 0x1234, tok, &o);
+    /* POST de potência */
+    n = echofi_coap_build_post_power(b, sizeof b, 0x0102, tok, 0);
+    CHECK(n > 0 && b[1] == 2);
+    CHECK(b[n - 4] == 0x63 && memcmp(b + n - 3, "Off", 3) == 0); /* termina em "Off" */
+    CHECK(memchr(b, 0xFF, n) != NULL);
+    CHECK(echofi_coap_build_post_power(b, 10, 1, tok, 1) == 0);
+    n = echofi_coap_build_post_power(b, sizeof b, 0x0102, tok, 1);
+    CHECK(n > 0 && b[n - 3] == 0x62 && b[n - 2] == 'O' && b[n - 1] == 'n');
+
+    /* descoberta OCF: pedido e resposta (token de 8) */
+    const uint8_t t8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    n = echofi_ocf_build_discovery(b, sizeof b, 0x0a0b, t8);
+    CHECK(n == 4 + 8 + 4 + 4 + 15 + 2 && b[0] == 0x58 && b[n - 1] == 0x3c);
+    CHECK(memcmp(b + 12 + 1, "oic", 3) == 0);
+    uint8_t dr[96]; size_t dl = 0;
+    dr[dl++] = 0x68; dr[dl++] = 0x45; dr[dl++] = 0; dr[dl++] = 1;
+    memcpy(dr + dl, t8, 8); dl += 8;
+    dr[dl++] = 0xff; dr[dl++] = 0xbf;
+    dr[dl++] = 0x62; dr[dl++] = 'd'; dr[dl++] = 'i'; dr[dl++] = 0x78; dr[dl++] = 36;
+    memcpy(dr + dl, "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", 36); dl += 36;
+    dr[dl++] = 0x64; memcpy(dr + dl, "port", 4); dl += 4; dr[dl++] = 0x19; dr[dl++] = 0xc0; dr[dl++] = 0x02;
+    uint16_t port = 0;
+    CHECK(echofi_ocf_parse_discovery(dr, dl, di, &port) == 0);
+    CHECK(port == 0xc002 && strcmp(di, "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22") == 0);
+    for (size_t k = 0; k < dl; k++) (void) echofi_ocf_parse_discovery(dr, k, di, &port);
+    CHECK(echofi_ocf_parse_discovery(r, rn, di, &port) == -1); /* resposta de potência não é descoberta */
+
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;
 }

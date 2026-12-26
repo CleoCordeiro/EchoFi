@@ -17,11 +17,22 @@
 
 #define DI "e296de9c-34bf-e69a-6e16-e728c87fef44"
 
-static size_t reply(uint8_t *o, const uint8_t *rq, size_t n, int on)
+static size_t reply(uint8_t *o, const uint8_t *rq, size_t n, int *pon)
 {
+    int on = *pon;
     size_t k = 0;
     uint8_t tkl = rq[0] & 0x0f;
     o[k++] = 0x60 | tkl; /* ACK piggyback */
+    if (rq[1] == 2) { /* POST: só vale em /power/vs/0; muda o estado e responde 2.04 */
+        for (size_t i = 4; i + 2 < n; i++) {
+            if (rq[i] == 0x62 && rq[i + 1] == 'O' && rq[i + 2] == 'n') *pon = 1;
+            if (rq[i] == 0x63 && rq[i + 1] == 'O' && rq[i + 2] == 'f') *pon = 0;
+        }
+        fprintf(stderr, "POST recebido -> ar %s\n", *pon ? "ligado" : "desligado");
+        o[k++] = 0x44; o[k++] = rq[2]; o[k++] = rq[3];
+        memcpy(o + k, rq + 4, tkl); k += tkl;
+        return k;
+    }
     o[k++] = 0x45;       /* 2.05 */
     o[k++] = rq[2]; o[k++] = rq[3];
     memcpy(o + k, rq + 4, tkl); k += tkl;
@@ -93,7 +104,7 @@ int main(int argc, char **argv)
         uint8_t rq[256], rs[256];
         int n;
         while ((n = mbedtls_ssl_read(&ssl, rq, sizeof rq)) > 0) {
-            size_t k = reply(rs, rq, (size_t) n, on);
+            size_t k = reply(rs, rq, (size_t) n, &on);
             mbedtls_ssl_write(&ssl, rs, k);
         }
     }

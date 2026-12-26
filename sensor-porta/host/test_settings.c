@@ -1,0 +1,50 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "echofi_settings.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+
+int main(void)
+{
+    echofi_settings_t s;
+    char j[200];
+    echofi_settings_defaults(&s);
+    CHECK(echofi_settings_valid(&s));
+    CHECK(s.port == 49154 && s.rule.wait_s == 180 && s.di[0] == 0);
+
+    strcpy(s.di, "e296de9c-34bf-e69a-6e16-e728c87fef44");
+    strcpy(s.ip, "192.168.1.124");
+    int n = echofi_settings_to_json(&s, j, sizeof j);
+    char small[20];
+    CHECK(n > 0 && echofi_settings_to_json(&s, small, sizeof small) == -1);
+
+    echofi_settings_t r;
+    echofi_settings_defaults(&r);
+    CHECK(echofi_settings_from_json(&r, j) == 0);
+    CHECK(memcmp(&r, &s, sizeof r) == 0);
+
+    /* parcial, com espaços e quebras: só muda o que veio */
+    CHECK(echofi_settings_from_json(&r, "{ \"wait_s\" :\n 240, \"max_tries\": 5 }") == 0);
+    CHECK(r.rule.wait_s == 240 && r.rule.max_tries == 5 && r.rule.retry_s == 60);
+
+    /* inválidos não mudam nada */
+    echofi_settings_t before = r;
+    CHECK(echofi_settings_from_json(&r, "{\"wait_s\": 5}") == -1);          /* abaixo do mínimo */
+    CHECK(echofi_settings_from_json(&r, "{\"wait_s\": 99999}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"max_tries\": 0}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"max_tries\": 300}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"port\": 70000}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"di\": \"nao-e-um-di\"}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"di\": \"E296DE9C-34BF-E69A-6E16-E728C87FEF44\"}") == -1); /* maiúsculas */
+    CHECK(echofi_settings_from_json(&r, "{\"ip\": \"192.168.1.300\"}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"ip\": \"1.2.3\"}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"ip\": \"a\\\"b\"}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"wait_s\": \"180\"}") == -1);     /* texto no lugar de número */
+    CHECK(memcmp(&r, &before, sizeof r) == 0);
+    CHECK(echofi_settings_from_json(&r, "{\"di\": \"\", \"ip\": \"\"}") == 0 && r.di[0] == 0);
+
+    puts(fails ? "COM FALHAS" : "ok");
+    return fails != 0;
+}

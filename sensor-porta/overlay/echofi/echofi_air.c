@@ -109,22 +109,15 @@ fail:
     return ret ? ret : -1;
 }
 
-int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
-                   uint8_t *out, size_t out_max, int *code)
+/* Envia req e espera a resposta com o nosso token. tries = envios (GET: 3;
+ * POST: 1, para nunca repetir um comando). */
+static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t mid,
+                    const uint8_t *token, int tries, uint8_t *out, size_t out_max, int *code)
 {
-    uint8_t req[64], rsp[MAX_PKT], token[ECHOFI_COAP_TOKEN_LEN];
-    uint16_t mid = a->next_mid++;
-    uint8_t rnd[ECHOFI_COAP_TOKEN_LEN];
-    if (mbedtls_ctr_drbg_random(&a->drbg, rnd, sizeof rnd) != 0) return -1;
-    memcpy(token, rnd, sizeof token);
-
-    size_t rlen = echofi_coap_build_get(req, sizeof req, mid, token, path, nseg);
-    if (rlen == 0) return -1;
-
-    /* até 3 envios; por envio, até 2 leituras de 4 s (resposta separada) */
-    for (int t = 0; t < 3; t++) {
+    uint8_t rsp[MAX_PKT];
+    for (int t = 0; t < tries; t++) {
         if (mbedtls_ssl_write(&a->ssl, req, rlen) < 0) return -1;
-        for (int w = 0; w < 2; w++) {
+        for (int w = 0; w < 2; w++) { /* até 2 leituras de 4 s por envio (resposta separada) */
             int n = mbedtls_ssl_read(&a->ssl, rsp, sizeof rsp);
             if (n == MBEDTLS_ERR_SSL_TIMEOUT) break;
             if (n < 0) return -1;
@@ -144,6 +137,30 @@ int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
         }
     }
     return -1;
+}
+
+int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
+                   uint8_t *out, size_t out_max, int *code)
+{
+    uint8_t req[64], token[ECHOFI_COAP_TOKEN_LEN];
+    uint16_t mid = a->next_mid++;
+    if (mbedtls_ctr_drbg_random(&a->drbg, token, sizeof token) != 0) return -1;
+    size_t rlen = echofi_coap_build_get(req, sizeof req, mid, token, path, nseg);
+    if (rlen == 0) return -1;
+    return exchange(a, req, rlen, mid, token, 3, out, out_max, code);
+}
+
+int echofi_air_set_power(echofi_air_t *a, int on)
+{
+    uint8_t req[96], token[ECHOFI_COAP_TOKEN_LEN], body[64];
+    uint16_t mid = a->next_mid++;
+    int code = 0;
+    if (mbedtls_ctr_drbg_random(&a->drbg, token, sizeof token) != 0) return -1;
+    size_t rlen = echofi_coap_build_post_power(req, sizeof req, mid, token, on);
+    if (rlen == 0) return -1;
+    int n = exchange(a, req, rlen, mid, token, 1, body, sizeof body, &code);
+    if (n < 0) return -1;
+    return (code == 204 || code == 205) ? 0 : -1; /* 2.04 Changed (ou 2.05) */
 }
 
 int echofi_air_read_info(echofi_air_t *a, char di[37], char *name, size_t name_max)
@@ -168,4 +185,13 @@ int echofi_air_read_power(echofi_air_t *a)
     int n = echofi_air_get(a, path, 3, body, sizeof body, &code);
     if (n < 0 || code != 205) return -1;
     return echofi_parse_power(body, (size_t) n);
+}
+
+int echofi_air_turn_off(echofi_air_t *a)
+{
+    int p = echofi_air_read_power(a);
+    if (p < 0) return -1;
+    if (p == 0) return 0; /* já desligado: não manda nada */
+    if (echofi_air_set_power(a, 0) != 0) return -1;
+    return echofi_air_read_power(a) == 0 ? 0 : -1; /* confere */
 }

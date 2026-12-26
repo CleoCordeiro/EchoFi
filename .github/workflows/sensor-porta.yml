@@ -11,26 +11,28 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       matrix:
+        chip: [bk7238, bk7231n]
         mode: [lean, full]
     steps:
       - uses: actions/checkout@v4
-      - name: Bibliotecas de 32 bits (o compilador do SDK é 32-bit)
+      - name: Bibliotecas de 32 bits (só o SDK do BK7231N usa compilador 32-bit)
+        if: matrix.chip == 'bk7231n'
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386
-      - name: Compila (${{ matrix.mode }})
-        run: sensor-porta/build.sh ${{ matrix.mode }}
+      - name: Compila (${{ matrix.chip }} ${{ matrix.mode }})
+        run: sensor-porta/build.sh ${{ matrix.mode }} ${{ matrix.chip }}
       - name: Tamanho no resumo do job
         run: |
-          { echo "### ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.chip }} ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.mode }}
+          name: firmware-${{ matrix.chip }}-${{ matrix.mode }}
           path: |
-            sensor-porta/out/${{ matrix.mode }}/*.bin
-            sensor-porta/out/${{ matrix.mode }}/*.map
-            sensor-porta/out/${{ matrix.mode }}/tamanho.txt
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.bin
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.map
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt
 
   teste-pc:
     runs-on: ubuntu-22.04
@@ -44,6 +46,8 @@ jobs:
           P="$PWD/mbedtls-2.28.5-prefix"
           make MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
           ./test_coap
+          ./test_logic
+          ./test_settings
           cd "$(mktemp -d)"
           openssl ecparam -name prime256v1 -genkey -noout -out s.key
           openssl req -new -x509 -key s.key -out s.pem -days 2 -subj /CN=ar -sha256
@@ -52,3 +56,6 @@ jobs:
           "$H/fake_air" 49154 s.pem s.key on 2>fa.log &
           sleep 1
           "$H/read_air" 127.0.0.1 49154 c.pem c.key e296de9c-34bf-e69a-6e16-e728c87fef44
+          # comando (POST) só contra o ar falso em 127.0.0.1: tem de mandar exatamente um POST
+          "$H/test_post" 49154 c.pem c.key
+          test "$(grep -c '^POST recebido' fa.log)" = 1
