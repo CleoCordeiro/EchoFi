@@ -117,6 +117,10 @@ static void cloud_load(void);
 #define DIAG_FILE "echofi_diag"
 static struct { uint32_t wakes, awake_s; } g_diag;
 
+/* Só os despertares pelo relógio (conferir o ar): quantos, quanto tempo acordado e no que deu. */
+#define CHECKS_FILE "echofi_checks"
+static struct { uint32_t n, total_ms, max_ms, last_ms, off, fail; } g_checks;
+
 static void diag_load(void)
 {
     byte *b = LFS_ReadFile(DIAG_FILE);
@@ -125,6 +129,13 @@ static void diag_load(void)
         free(b);
     }
     g_diag.wakes++;
+    lfs_file_t f;
+    memset(&f, 0, sizeof f);
+    if (lfs_present() && lfs_file_open(&lfs, &f, CHECKS_FILE, LFS_O_RDONLY) >= 0) {
+        if (lfs_file_read(&lfs, &f, &g_checks, sizeof g_checks) != sizeof g_checks)
+            memset(&g_checks, 0, sizeof g_checks);
+        lfs_file_close(&lfs, &f);
+    }
 }
 
 static void heap_note(void)
@@ -495,6 +506,10 @@ static volatile int g_touched;
 static int g_btn_busy; /* botão apertado, ou reinício pedido por ele: não dormir */
 static volatile int g_air_result = ECHOFI_AIR_NONE;
 static volatile int g_new_ip; /* t_ip/t_port acharam o ar em outro endereço */
+static volatile int g_air_sent; /* a última conversa mandou o comando de desligar */
+static int g_turned_off;        /* desligou de fato neste despertar */
+static int g_recheck_wake;      /* nº da conferência periódica que acordou o sensor; 0 = não é uma */
+static int g_periodic;          /* o pedido em curso é uma conferência periódica */
 
 static void door_pin_setup(void)
 {
@@ -518,9 +533,9 @@ static int door_read(void)
 static void door_save(void)
 {
     echofi_saved_t s = echofi_door_saved(&g_door);
-    if (s.tries == g_saved.tries && s.in_air == g_saved.in_air) return;
-    byte b[2] = {s.tries, s.in_air};
-    if (LFS_WriteFile(DOOR_FILE, b, 2, false) >= 0) g_saved = s;
+    if (s.tries == g_saved.tries && s.in_air == g_saved.in_air && s.recheck == g_saved.recheck) return;
+    byte b[3] = {s.tries, s.in_air, s.recheck};
+    if (save_small(DOOR_FILE, b, 3) == 0) g_saved = s;
     else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", DOOR_FILE);
 }
 
@@ -575,7 +590,8 @@ static void air_off_task(beken_thread_arg_t arg)
             strcpy(t_ip, f.ip);
             t_port = f.port;
         }
-        for (int t = 0; t < AIR_TRIES && millis_() - t0 < AIR_DEADLINE_MS; t++) {
+        /* na conferência periódica, um handshake por endereço: a próxima vem em 10 min */
+        for (int t = 0; t < (g_periodic ? 1 : AIR_TRIES) && millis_() - t0 < AIR_DEADLINE_MS; t++) {
             if (t) rtos_delay_milliseconds(2000);
             int o = air_open_ours((const char *) cert, (const char *) key);
             if (o < 0) continue;
@@ -584,6 +600,7 @@ static void air_off_task(beken_thread_arg_t arg)
                 if (k == 1) g_new_ip = 1;
                 if (echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
                 else err_set(g_air.step, g_air.code);
+                g_air_sent = g_air.sent;
                 air_disconnect();
             }
             break;
@@ -605,7 +622,8 @@ static void air_off_task(beken_thread_arg_t arg)
     else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: desligar o ar: %s", g_err);
     err_save();
     heap_note();
-    last_set(result == ECHOFI_AIR_OK ? "porta aberta: ar desligado" : "não consegui desligar o ar");
+    last_set(result != ECHOFI_AIR_OK ? "não consegui desligar o ar"
+             : g_air_sent ? "porta aberta: ar desligado" : "porta aberta: ar já estava desligado");
     g_air_result = result;
     g_busy = 0;
     rtos_delete_thread(NULL);
@@ -617,6 +635,8 @@ static void start_air_off(void)
     strcpy(t_di, g_set.di);
     t_port = g_set.port;
     g_new_ip = 0;
+    g_air_sent = 0;
+    g_periodic = g_door.st.recheck != 0;
     g_busy = 1;
     g_cloud_abort = 1; /* o ar tem prioridade: o envio em curso desiste e é refeito depois */
     beken_thread_t th;
@@ -662,11 +682,18 @@ static void door_init(void)
         free(b);
     }
     b = LFS_ReadFile(DOOR_FILE);
-    if (b) { /* sempre gravado com 2 bytes */
+    if (b) { /* 3 bytes; o firmware anterior gravava 2 */
         g_saved.tries = b[0];
         g_saved.in_air = b[1] == 1;
+        lfs_file_t f;
+        memset(&f, 0, sizeof f);
+        if (lfs_file_open(&lfs, &f, DOOR_FILE, LFS_O_RDONLY) >= 0) {
+            if (lfs_file_size(&lfs, &f) >= 3) g_saved.recheck = b[2];
+            lfs_file_close(&lfs, &f);
+        }
         free(b);
     }
+    if (g_rebootReason == 4) g_recheck_wake = g_saved.recheck;
     echofi_wake_t wake = g_rebootReason == 3 ? ECHOFI_WAKE_MAGNET
                          : g_rebootReason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
     /* energia ou reinício pedido: fica um tempo acordado para configurar; travamento, não */
@@ -912,6 +939,8 @@ static int cloud_second(int raw)
         }
     }
     if (!g_owner[0]) return g_cloud_busy;
+    /* conferência periódica sem novidade: nada vai à nuvem. Pendência antiga só a cada 1 h. */
+    if (!g_cloud_busy && g_recheck_wake > 1 && raw == 1 && !g_turned_off) return 0;
     int what = raw * 4 + g_sent[1];
     if (what != seen) { /* novidade (porta ou desligamento): tenta outra vez */
         seen = what;
@@ -954,8 +983,18 @@ static void door_second(void)
     int result = g_air_result;
     if (result != ECHOFI_AIR_NONE) {
         g_air_result = ECHOFI_AIR_NONE;
-        g_sent[1] = result == ECHOFI_AIR_OK ? 1 : 2; /* vai junto no próximo envio */
-        sent_save();
+        /* vai junto no próximo envio: só quando desligou de fato, ou falhou fora das
+         * conferências periódicas (senão repetiria a cada 10 min) */
+        int news = result == ECHOFI_AIR_OK ? (g_air_sent ? 1 : 0) : (g_periodic ? 0 : 2);
+        if (result == ECHOFI_AIR_OK && g_air_sent) g_turned_off = 1;
+        if (g_recheck_wake || g_rebootReason == 4) {
+            g_checks.off += news == 1;
+            g_checks.fail += result != ECHOFI_AIR_OK;
+        }
+        if (news) {
+            g_sent[1] = (uint8_t) news;
+            sent_save();
+        }
     }
     int raw = door_read();
     int cloud_hold = cloud_second(raw);
@@ -978,6 +1017,14 @@ static void door_second(void)
         HAL_FlashVars_SaveBootComplete();
         g_diag.awake_s = millis_() / 1000;
         save_small(DIAG_FILE, &g_diag, sizeof g_diag);
+        if (g_rebootReason == 4) {
+            uint32_t ms = millis_();
+            g_checks.n++;
+            g_checks.total_ms += ms;
+            g_checks.last_ms = ms;
+            if (ms > g_checks.max_ms) g_checks.max_ms = ms;
+            save_small(CHECKS_FILE, &g_checks, sizeof g_checks);
+        }
         ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: dormindo (%u s; 0 = só o ímã)", (unsigned) out.sleep_s);
         g_pinDeepSleepWakeUp = out.sleep_s;
         g_bWantPinDeepSleep = true;
@@ -1053,17 +1100,18 @@ static int send_page(http_request_t *r)
 
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(1216);
+    char *j = malloc(1344);
     if (!j) return json_reply(r, 500, "{}");
     char cfgj[200];
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     heap_note();
-    snprintf(j, 1216,
+    snprintf(j, 1344,
              "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
              "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
              "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
-             "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d}",
+             "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
+             "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
              g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
@@ -1072,7 +1120,9 @@ static int api_state(http_request_t *r)
              cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
              g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
              g_auth ? g_auth->uid : "", g_owner, g_cloud_err,
-             (unsigned) g_diag.wakes, (unsigned) g_diag.awake_s, (int) g_rebootReason);
+             (unsigned) g_diag.wakes, (unsigned) g_diag.awake_s, (int) g_rebootReason,
+             (unsigned) g_checks.n, (unsigned) g_checks.total_ms, (unsigned) g_checks.max_ms,
+             (unsigned) g_checks.last_ms, (unsigned) g_checks.off, (unsigned) g_checks.fail);
     json_reply(r, 200, j);
     free(j);
     return 0;
@@ -1369,6 +1419,8 @@ static void button_second(void)
     }
     int down = button_pressed();
     if (down >= 0) {
+        static int stale = -1;
+        down = echofi_hold_filter(&stale, g_rebootReason == 4, down);
         held = down ? held + 1 : 0;
         g_btn_busy = down && held <= ECHOFI_HOLD_S; /* preso não segura o sensor acordado */
         if (held == ECHOFI_HOLD_S) ble_from_button();

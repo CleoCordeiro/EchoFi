@@ -10,12 +10,14 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
     memset(d, 0, sizeof *d);
     d->rule = *rule;
     d->st.tries = saved->tries < rule->max_tries ? saved->tries : 0;
+    d->st.recheck = saved->recheck <= ECHOFI_RECHECK_CYCLE ? saved->recheck : 0;
     d->wake = wake;
     d->crashed = saved->in_air && wake == ECHOFI_WAKE_BOOT;
     d->phase = PH_START;
     d->raw = d->open = -1;
     d->window = window ? ECHOFI_BOOT_S : 0;
-    if (wake == ECHOFI_WAKE_TIMER) d->door_s = rule->wait_s + d->st.tries * rule->retry_s;
+    if (wake == ECHOFI_WAKE_TIMER)
+        d->door_s = rule->wait_s + d->st.tries * rule->retry_s + d->st.recheck * ECHOFI_RECHECK_S;
 }
 
 static void apply(echofi_door_t *d, echofi_decision_t dec)
@@ -52,7 +54,7 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
     if (!same) return out;
     /* o tempo mudou no meio da contagem (ajuste que chegou com a porta já aberta) */
     if (d->phase == PH_WAIT && d->left) {
-        uint32_t now = d->st.tries ? d->rule.retry_s : d->rule.wait_s;
+        uint32_t now = d->st.recheck ? ECHOFI_RECHECK_S : d->st.tries ? d->rule.retry_s : d->rule.wait_s;
         if (now != d->counting) {
             d->left = now + d->left > d->counting ? now + d->left - d->counting : 1;
             d->counting = now;
@@ -95,6 +97,6 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
 
 echofi_saved_t echofi_door_saved(const echofi_door_t *d)
 {
-    echofi_saved_t s = {d->st.tries, d->phase == PH_AIR || d->crashed};
+    echofi_saved_t s = {d->st.tries, d->phase == PH_AIR || d->crashed, d->st.recheck};
     return s;
 }

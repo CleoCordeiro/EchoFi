@@ -39,7 +39,7 @@ pendente e vai no próximo despertar; `porta_em` e `desligou_em` saem então atr
 
 ## Quando envia
 
-A cada abertura e fechamento e depois de cada tentativa de desligar o ar. Espera acordado no máximo
+A cada abertura e fechamento, quando o ar é desligado e quando desligar falha (nas conferências de 10 min com a porta aberta, só quando desliga; ar que já estava desligado não é notícia). Espera acordado no máximo
 30 s por mudança. O desligamento do ar é local e tem prioridade: ao começar, o envio em curso é
 abandonado e refeito depois.
 

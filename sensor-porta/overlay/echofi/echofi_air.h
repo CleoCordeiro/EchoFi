@@ -40,6 +40,7 @@ typedef struct {
     uint16_t next_mid;
     const char *step; /* último passo que falhou (texto fixo), NULL = nenhum */
     int code;         /* dele: código do mbedTLS (<0), código CoAP (>0) ou 0 */
+    int sent;         /* 1 = um comando foi enviado nesta conversa */
 } echofi_air_t;
 
 /* Faz o handshake. 0 = ok, <0 = código do mbedTLS (ou -1 de uso). */

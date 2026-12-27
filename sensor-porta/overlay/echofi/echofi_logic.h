@@ -4,12 +4,19 @@
  * Regra: porta aberta por 3 minutos SEGUIDOS (configurável) -> desliga o ar.
  * Fechar a porta cancela (o deep sleep seguinte troca o timer); abrir de novo
  * recomeça a contagem. Depois de desligar, não repete até a porta fechar e
- * abrir outra vez. Se o ar não responder, tenta de novo a cada retry_s, até
- * max_tries vezes. */
+ * abrir outra vez.
+ *
+ * Se o ar não responder, tenta de novo a cada retry_s, até max_tries vezes.
+ * Enquanto a porta seguir aberta, depois disso o sensor acorda a cada
+ * ECHOFI_RECHECK_S para conferir se ligaram o ar (uma tentativa por vez) e
+ * desliga se estiver ligado. Fechar a porta encerra as conferências. */
 #ifndef ECHOFI_LOGIC_H
 #define ECHOFI_LOGIC_H
 
 #include <stdint.h>
+
+#define ECHOFI_RECHECK_S 600   /* conferência periódica com a porta aberta */
+#define ECHOFI_RECHECK_CYCLE 6 /* a contagem volta a 1 depois disto (1 h) */
 
 typedef enum {
     ECHOFI_WAKE_BOOT = 0,   /* energia/reset/pilha nova */
@@ -31,6 +38,7 @@ typedef struct {
 
 typedef struct {
     uint8_t tries;      /* tentativas já feitas nesta abertura; guardar na flash entre sonos */
+    uint8_t recheck;    /* 0 = ainda não; 1..ECHOFI_RECHECK_CYCLE = nº da conferência marcada; idem */
 } echofi_state_t;
 
 typedef struct {

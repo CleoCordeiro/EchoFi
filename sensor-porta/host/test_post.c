@@ -47,9 +47,10 @@ int main(int argc, char **argv)
     if (echofi_air_open(&air, &cfg) != 0) { puts("FALHOU: handshake"); return 1; }
     int fails = 0;
     if (echofi_air_read_power(&air) != 1) { puts("FALHOU: esperava ar ligado"); fails++; }
-    if (echofi_air_turn_off(&air) != 0) { puts("FALHOU: turn_off"); fails++; }
+    if (echofi_air_turn_off(&air) != 0 || !air.sent) { puts("FALHOU: turn_off"); fails++; }
     if (echofi_air_read_power(&air) != 0) { puts("FALHOU: esperava desligado"); fails++; }
-    if (echofi_air_turn_off(&air) != 0) { puts("FALHOU: turn_off com ar já desligado"); fails++; }
+    air.sent = 0;
+    if (echofi_air_turn_off(&air) != 0 || air.sent) { puts("FALHOU: turn_off com ar já desligado"); fails++; }
     echofi_air_close(&air);
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;

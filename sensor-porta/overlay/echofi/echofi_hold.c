@@ -17,3 +17,10 @@ int echofi_hold_step(echofi_hold_t *h, uint32_t mask, uint32_t level)
     }
     return hit;
 }
+
+int echofi_hold_filter(int *stale, int timer_wake, int down)
+{
+    if (*stale < 0) *stale = timer_wake && down;
+    if (!down) *stale = 0;
+    return down && !*stale;
+}
