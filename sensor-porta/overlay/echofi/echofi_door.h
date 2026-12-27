@@ -16,6 +16,7 @@
 typedef struct {
     uint8_t tries;
     uint8_t in_air; /* 1 = pedido ao ar em andamento; se reiniciar assim, conta como falha */
+    uint8_t recheck; /* echofi_state_t.recheck */
 } echofi_saved_t;
 
 typedef enum { ECHOFI_AIR_NONE = -1, ECHOFI_AIR_FAIL = 0, ECHOFI_AIR_OK = 1 } echofi_air_result_t;

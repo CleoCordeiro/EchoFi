@@ -48,7 +48,35 @@ int main(void)
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF && flash.in_air == 1 && d.door_s >= 180);
     CHECK(run(3) == 4); /* esperando a resposta: um pedido só */
     in.air_result = ECHOFI_AIR_OK;
-    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == 0 && flash.tries == 0 && flash.in_air == 0);
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == ECHOFI_RECHECK_S && flash.tries == 0 && flash.in_air == 0);
+    CHECK(flash.recheck == 1);
+
+    /* porta segue aberta: confere a cada 10 min, sem parar; a contagem dá a volta */
+    for (int k = 1; k <= 14; k++) {
+        boot(ECHOFI_WAKE_TIMER, 0);
+        CHECK(flash.recheck == (k - 1) % ECHOFI_RECHECK_CYCLE + 1);
+        CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF);
+        in.air_result = k % 3 ? ECHOFI_AIR_OK : ECHOFI_AIR_FAIL; /* falhou: sem tentativas seguidas */
+        CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == ECHOFI_RECHECK_S && flash.tries == 0);
+    }
+    /* o ímã acorda no meio e a porta está fechada: acabaram as conferências */
+    in.open = 0;
+    boot(ECHOFI_WAKE_MAGNET, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0 && flash.recheck == 0);
+    /* fechou e abriu de novo: recomeça pela espera normal */
+    in.open = 1;
+    boot(ECHOFI_WAKE_MAGNET, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 && flash.recheck == 0);
+
+    /* acordado durante a conferência marcada: o ajuste da espera não mexe nos 10 min */
+    boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2);
+    in.air_result = ECHOFI_AIR_OK; in.keep_awake = 1;
+    CHECK(sec() == ECHOFI_DO_NOTHING);
+    in.air_result = ECHOFI_AIR_NONE;
+    d.rule.wait_s = 60;
+    in.keep_awake = 0;
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > ECHOFI_RECHECK_S - 5);
 
     /* fechou antes dos 3 min: volta a dormir sem mexer no ar, mesmo se o timer acordar junto */
     fresh(0); boot(ECHOFI_WAKE_MAGNET, 0);
@@ -56,13 +84,14 @@ int main(void)
     boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
-    /* três falhas: 60 s, 60 s e desiste até fechar e abrir (tries passa pela flash) */
+    /* três falhas: 60 s, 60 s e depois só a conferência de 10 min (tries passa pela flash) */
     fresh(1);
     for (int k = 1; k <= 3; k++) {
         boot(ECHOFI_WAKE_TIMER, 0);
         CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF);
         in.air_result = ECHOFI_AIR_FAIL;
-        CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == (k < 3 ? 60u : 0u) && flash.tries == (k < 3 ? k : 0));
+        CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == (k < 3 ? 60u : (uint32_t) ECHOFI_RECHECK_S) &&
+              flash.tries == (k < 3 ? k : 0));
     }
 
     /* sem Wi-Fi: espera 30 s e conta como falha, sem pedido ao ar */
@@ -100,7 +129,7 @@ int main(void)
         boot(ECHOFI_WAKE_TIMER, 0);
         CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF && flash.in_air);
         boot(ECHOFI_WAKE_BOOT, 0);
-        CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == (k < 3 ? 60u : 0u));
+        CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == (k < 3 ? 60u : (uint32_t) ECHOFI_RECHECK_S));
     }
 
     /* ligou com as pilhas, porta aberta: 2 min acordado e dorme só o que falta */
@@ -114,7 +143,8 @@ int main(void)
     in.air_result = ECHOFI_AIR_OK;
     CHECK(sec() == ECHOFI_DO_NOTHING);
     in.air_result = ECHOFI_AIR_NONE;
-    CHECK(run(600) == ECHOFI_WINDOW_S + 1 - 183 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
+    CHECK(run(600) == ECHOFI_WINDOW_S + 1 - 183 && out.what == ECHOFI_DO_SLEEP &&
+          out.sleep_s == ECHOFI_RECHECK_S - (ECHOFI_WINDOW_S + 1 - 183));
 
     /* ligou fechada e abriu dentro da janela */
     fresh(0); boot(ECHOFI_WAKE_BOOT, 1);

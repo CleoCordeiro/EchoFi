@@ -168,6 +168,7 @@ int echofi_air_set_power(echofi_air_t *a, int on)
     if (mbedtls_ctr_drbg_random(&a->drbg, token, sizeof token) != 0) return -1;
     size_t rlen = echofi_coap_build_post_power(req, sizeof req, mid, token, on);
     if (rlen == 0) return -1;
+    a->sent = 1;
     int n = exchange(a, req, rlen, mid, token, 1, body, sizeof body, &code);
     if (n < 0) return -1;
     if (code == 204 || code == 205) return 0; /* 2.04 Changed (ou 2.05) */

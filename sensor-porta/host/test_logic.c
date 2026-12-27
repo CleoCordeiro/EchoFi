@@ -20,9 +20,9 @@ int main(void)
     /* o timer disparou e a porta segue aberta: vai ao ar */
     d = echofi_decide(&c, &st, ECHOFI_WAKE_TIMER, 1);
     CHECK(d.act == ECHOFI_ACT_TURN_OFF_AIR);
-    /* desligou: dorme só pelo ímã, sem repetir */
+    /* desligou e a porta segue aberta: volta a olhar em 10 min */
     d = echofi_after_air(&c, &st, 1, 1);
-    CHECK(d.act == ECHOFI_ACT_SLEEP_MAGNET);
+    CHECK(d.act == ECHOFI_ACT_SLEEP_TIMER && d.sleep_s == 600 && st.recheck == 1);
 
     /* fechou antes dos 3 min */
     d = echofi_decide(&c, &st, ECHOFI_WAKE_MAGNET, 0);
@@ -32,13 +32,17 @@ int main(void)
     CHECK(d.act == ECHOFI_ACT_SLEEP_MAGNET);
 
     /* ar sem resposta: 3 tentativas, 60 s entre elas, depois desiste */
-    st.tries = 0;
+    st.tries = st.recheck = 0;
     d = echofi_after_air(&c, &st, 0, 1);
     CHECK(d.act == ECHOFI_ACT_SLEEP_TIMER && d.sleep_s == 60 && st.tries == 1);
     d = echofi_after_air(&c, &st, 0, 1);
     CHECK(d.act == ECHOFI_ACT_SLEEP_TIMER && d.sleep_s == 60 && st.tries == 2);
     d = echofi_after_air(&c, &st, 0, 1);
-    CHECK(d.act == ECHOFI_ACT_SLEEP_MAGNET && st.tries == 0);
+    CHECK(d.act == ECHOFI_ACT_SLEEP_TIMER && d.sleep_s == 600 && st.tries == 0 && st.recheck == 1);
+    d = echofi_after_air(&c, &st, 0, 1); /* conferência que falha: uma só */
+    CHECK(d.sleep_s == 600 && st.recheck == 2);
+    d = echofi_decide(&c, &st, ECHOFI_WAKE_MAGNET, 0);
+    CHECK(d.act == ECHOFI_ACT_SLEEP_MAGNET && st.recheck == 0);
     /* a porta fechou durante a tentativa */
     st.tries = 1;
     d = echofi_after_air(&c, &st, 0, 0);
