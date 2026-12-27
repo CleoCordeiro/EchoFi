@@ -108,7 +108,7 @@ ${l.last ? `<p class="fine" style="margin-top:14px">Último evento: ${esc(l.last
     const c = S.cfg, list = S.airs.slice(), keys = S.live.cert.pem && S.live.cert.key;
     if (airOk() && !list.some(a => a.di === c.di)) list.unshift({di: c.di, ip: c.ip, port: c.port});
     return `<div class="intro"><h2>Qual ar você quer desligar?</h2><p>O sensor continua achando o aparelho, mesmo se o endereço IP mudar.</p></div>
-${list.map(a => choice(a.di === c.di, "air", a.di, "air", airName(a.di), (a.ip || "sem endereço") + (store.names[a.di] || store.seen[a.di] ? "" : " · final " + a.di.slice(-4)))).join("") || '<p class="center" style="padding:14px 0">Nenhum ar escolhido ainda.</p>'}
+${list.map(a => choice(a.di === c.di, "air", a.di, "air", airName(a.di), (a.ip || "sem endereço") + " · final " + a.di.slice(-4))).join("") || '<p class="center" style="padding:14px 0">Nenhum ar escolhido ainda.</p>'}
 <div class="between">${btn(S.busy === "air" ? spinner(16) + "Procurando…" : ic("refresh", 16) + "Procurar ar-condicionado", "scanAir", "link", "", !!S.busy)}${airOk() ? btn(ic("pen", 15) + "Dar nome", "nameAir", "link") : ""}</div>
 ${keys ? '<div style="height:18px"></div>' : `<div class="card" style="margin:18px 0 20px"><div class="between"><h3>Chave de acesso</h3><span class="fine warn">Falta enviar</span></div><p class="fine" style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : "Escolher arquivos"), "keys", "link", "", !!S.busy)}</div>`}
 ${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conexão com o ar", "test", "secondary", "", !!S.busy || !airOk())}<p class="fine center" role="status" style="margin-top:10px">${esc(S.test || "O teste não liga nem desliga o aparelho.")}</p>
@@ -319,7 +319,7 @@ const ACTIONS = {
   air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); if (!store.names[di] && !store.seen[di]) ACTIONS.nameAir(); },
   scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length && !S.err) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
   async nameAir() {
-    const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: "Por exemplo, o cômodo onde ele fica. O app guarda.", value: store.names[di] || store.seen[di] || "", max: 24});
+    const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: `Aparelho de final ${di.slice(-4)}. Use, por exemplo, o cômodo onde ele fica. O app guarda.`, value: store.names[di] || store.seen[di] || "", max: 24});
     if (n) { store.names[di] = n; persist(); }
     render();
   },
