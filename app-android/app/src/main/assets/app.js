@@ -31,7 +31,7 @@ async function findAirs() {
 // nome que o próprio ar informou; genérico ou repetido não ajuda a distinguir
 function learnNames(airs) {
   for (const a of airs) {
-    if (a.name && a.name !== "Ar-condicionado" && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
+    if (a.name && !/^ar-condicionado$|air.?conditioner/i.test(a.name) && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
   }
   persist();
 }
@@ -293,10 +293,10 @@ const ACTIONS = {
       if (still()) { go(HOME); toast("Ajustes salvos. O sensor está reiniciando."); }
     });
   },
-  air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); },
+  air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); if (!store.names[di] && !store.seen[di]) ACTIONS.nameAir(); },
   scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
   async nameAir() {
-    const di = S.cfg.di, n = await ask({title: "Nome deste ar", value: store.names[di] || store.seen[di] || "", max: 24});
+    const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: "Por exemplo, o cômodo onde ele fica. O app guarda.", value: store.names[di] || store.seen[di] || "", max: 24});
     if (n) { store.names[di] = n; persist(); }
     render();
   },

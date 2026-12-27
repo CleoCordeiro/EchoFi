@@ -96,9 +96,9 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Escolher arquivos"); await see("Escolha os dois arquivos juntos");
   answers.text.push({name: "b", text: "-----BEGIN RSA PRIVATE KEY-----\ny"});
   await tap("Escolher arquivos"); await see("Chave de acesso enviada.");
-  await see("Suíte"); await see("Escritório"); await foto("ares-com-nome");
+  await see("Escritório"); await see("192.168.1.106 · final 9d22"); await foto("ares-com-nome"); // o genérico não vale como nome
   assert.equal(await page.getByText("client.pem").count(), 0, "com a chave no sensor, o cartão some"); // nomes vindos do aparelho
-  await tap(/192\.168\.1\.106/); await tap("Dar nome"); await page.fill("#resp", "Quarto do casal"); await tap("Pronto");
+  await tap(/192\.168\.1\.106/); await see("Dê um nome a este ar"); await foto("dar-nome"); await page.fill("#resp", "Quarto do casal"); await tap("Pronto");
   await see("Quarto do casal"); await tap(/192\.168\.1\.124/);
   await tap("Testar conexão"); await see("O ar respondeu. Está ligado."); await foto("ar");
   await tap("Pronto"); await see("Porta aberta"); await foto("conectado");

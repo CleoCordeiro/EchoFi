@@ -43,7 +43,7 @@ class SensorHttp {
     if (url === "/echofi/api/state") return ok(this.state());
     const nome = n => this.files["client.key"] ? n : "Ar-condicionado"; // sem a chave o sensor não lê o nome
     if (url === "/echofi/api/air/scan") return ok({found: [
-      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154, name: nome("Suíte")},
+      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154, name: nome("Samsung-Room-Air-Conditioner")},
       {di: "00000000-0000-0000-0000-000000009d94", ip: "192.168.1.176", port: 49154, name: "Ar-condicionado"}, // o próprio celular
       {di: "e296de9c-34bf-e69a-6e16-e728c87fef44", ip: "192.168.1.124", port: 49154, name: nome("Escritório")}]});
     if (method === "GET" && u.pathname === "/cfg_wifi_set") {
