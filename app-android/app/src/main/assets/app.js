@@ -71,8 +71,8 @@ ${l ? `<div class="card"><div class="label" style="margin-bottom:14px">Regra aut
 <footer>${l ? `<p>${ic("clock", 16)} Última conexão: ${when(l.at)}</p>${btn("Conectar para ajustar " + ic("arrow"), "go", "primary", WAKE)}` : btn("Configurar o sensor " + ic("arrow"), "pairScreen") + btn("Já está configurado", "go", "link", WAKE)}</footer>`;
   },
   [WAKE]() {
-    return `<div class="art">${batteries()}</div><div class="center" style="margin:6px 8px 24px"><h1>Hora de conectar</h1><p style="margin-top:9px">Para ajustar o sensor pelo celular, primeiro você precisa acordá-lo.</p></div>
-${steps([["Recoloque as pilhas", "Retire as pilhas e coloque de volta. O sensor fica ativo por cerca de 10 minutos."], ["Conecte-se ao Wi-Fi de casa", "O celular e o sensor precisam estar na mesma rede."], ["Procure o sensor", "Toque no botão abaixo para localizar o sensor na rede."]])}
+    return `<div class="art">${pairing()}</div><div class="center" style="margin:6px 8px 24px"><h1>Hora de conectar</h1><p style="margin-top:9px">Para ajustar o sensor pelo celular, primeiro você precisa acordá-lo.</p></div>
+${steps([["Segure o botão do sensor", "Conte 5 segundos e solte. O sensor fica acordado por cerca de 5 minutos."], ["Conecte-se ao Wi-Fi de casa", "O celular e o sensor precisam estar na mesma rede."], ["Procure o sensor", "Toque no botão abaixo para localizar o sensor na rede."]])}
 <footer>${problem()}${btn(S.busy ? spinner() + "Procurando…" : ic("search") + "Procurar o sensor", "find", "primary", "", !!S.busy)}<div class="fine muted">Primeira vez aqui? ${btn("Configurar o sensor", "pairScreen", "link", "", !!S.busy)}</div></footer>`;
   },
   [LIVE]() {
@@ -112,12 +112,12 @@ ${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conex
     const f = S.firm;
     return `<div style="margin:30px auto 20px;background:radial-gradient(#235753,transparent 69%);padding:26px 80px"><div style="padding:22px;background:#1c4949;border:1px solid #367771;border-radius:30px;color:var(--mint)">${ic("upload", 52)}</div></div><div class="center"><h1>Atualização via Wi-Fi</h1><p style="margin:11px 8px 26px">Envie a nova versão para o sensor sem usar cabos nem abrir a caixa.</p></div>
 <div class="card"><div class="row">${icon("file")}<div style="min-width:0"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f ? esc(f.name) : "Nenhum arquivo"}</b><p class="fine">${f ? Math.ceil(f.size / 1024) + " KB" : "O arquivo de atualização termina em .rbl"}</p></div></div>${btn(f ? "Escolher outro arquivo" : "Escolher arquivo", "firm", "link", "", !!S.busy)}</div>
-<div class="row warn" style="margin-top:24px;align-items:flex-start;gap:10px">${ic("warn")}<div><b>Mantenha as pilhas no sensor durante o envio.</b><p style="margin-top:7px">Ele reinicia automaticamente e mantém seus ajustes.</p></div></div>
+<div class="row warn" style="margin-top:24px;align-items:flex-start;gap:10px">${ic("warn")}<div><b>Deixe o sensor quieto durante o envio.</b><p style="margin-top:7px">Ele reinicia automaticamente e mantém seus ajustes.</p></div></div>
 <footer>${problem()}${S.progress >= 0 ? `<div class="track up" style="width:100%"><div style="width:${S.progress}%"></div></div>` : ""}${btn(S.busy ? spinner() + (S.progress < 100 ? "Enviando " + Math.max(0, S.progress) + "%" : "Reiniciando o sensor…") : ic("upload") + "Enviar para o sensor", "send", "primary", "", !f || !!S.busy)}</footer>`;
   },
   [PAIR]() {
     return `<div class="art">${pairing()}</div><div class="center" style="margin:2px 6px 20px"><h1>Parear por Bluetooth</h1><p style="margin-top:9px">Só na primeira vez, para passar o Wi-Fi da casa ao sensor.</p></div>
-${steps([["Segure o botão do sensor", "Conte 5 segundos e solte."], ["Espere uns 10 segundos", "O Bluetooth do sensor liga."], ["Deixe o celular por perto", "O sensor aparece logo abaixo. Se não aparecer, tire e ponha as pilhas."]])}
+${steps([["Segure o botão do sensor", "Conte 5 segundos e solte."], ["Espere uns 10 segundos", "O Bluetooth do sensor liga."], ["Deixe o celular por perto", "O sensor aparece logo abaixo. Se não aparecer, segure o botão de novo."]])}
 <div style="margin-top:14px" role="status">${S.found.map(d => choice(S.pick === d.addr, "pick", d.addr, "bt", d.name, "Sensor encontrado")).join("") || `<div class="row card choice">${icon("bt")}<span>Procurando…<small>Nenhum sensor por perto ainda</small></span></div>`}</div>
 <footer>${problem()}${btn(S.busy ? spinner() + "Pareando…" : ic("bt") + "Parear", "pair", "primary", "", !S.pick || !!S.busy)}</footer>`;
   },
@@ -170,15 +170,15 @@ function ask({title, text = "", value = "", ok = "Pronto", cancel = "Cancelar", 
 }
 const MSG = {
   no_wifi: "Conecte o celular ao Wi-Fi de casa e tente de novo.",
-  not_found: "Não achei o sensor. Recoloque as pilhas e confira se o celular está no mesmo Wi-Fi.",
+  not_found: "Não achei o sensor. Segure o botão dele por 5 segundos, espere uns 10 e confira se o celular está no mesmo Wi-Fi.",
   permission: "O app precisa dessa permissão para continuar. Você pode liberar nas configurações do Android.",
   bt_off: "Ligue o Bluetooth do celular e tente de novo.",
   location_off: "A permissão está certa, mas a localização do celular está desligada. Sem ela, o Android não mostra as redes.",
   wifi_permission: "Sem a permissão de localização, o Android não mostra as redes. Digite o nome da rede ou libere nas configurações do Android.",
   location_exact: "O Android só lista as redes com a localização Exata. Toque em Procurar de novo e escolha Exata, ou digite o nome da rede.",
   closed: "O sensor encerrou o Bluetooth. Segure o botão dele por 5 segundos e pareie de novo.",
-  timeout: "O sensor não respondeu. Chegue mais perto ou recoloque as pilhas.",
-  connect: "Não consegui falar com o sensor. Ele pode ter dormido: recoloque as pilhas."
+  timeout: "O sensor não respondeu. Chegue mais perto e segure o botão dele por 5 segundos.",
+  connect: "Não consegui falar com o sensor. Ele pode ter dormido: segure o botão dele por 5 segundos."
 };
 const explain = e => MSG[e.code] || (e.code === "http" ? "O sensor recusou o pedido (" + e.status + ")." : "Algo deu errado: " + (e.code || e.message));
 // Roda uma ação longa mostrando o estado; se a pessoa saiu da tela, não mexe nela.

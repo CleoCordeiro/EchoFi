@@ -12,7 +12,7 @@ O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado d
 
 ## Limites
 
-- O sensor dorme, então o app só conecta nos cerca de 10 minutos depois de recolocar as pilhas.
+- O sensor dorme, então o app só conecta depois de segurar o botão dele por 5 segundos (fica acordado cerca de 5 minutos, mais enquanto o app é usado).
 - A atualização usa o arquivo **`.rbl`** do build. O app recusa outros
   arquivos e os maiores que 679.936 bytes, porque depois disso começa a área dos ajustes (LittleFS) do BK7238.
 - O programa de partida original da Tuya não parece aceitar o `.rbl`: a gravação pelos fios precisa trocá-lo também.
