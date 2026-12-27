@@ -32,6 +32,11 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     cloudWatch: a => fb.watch(a.sensor),
     cloudHome: () => fb.home(), cloudSave: a => fb.save(a.values),
     cloudSettings: a => fb.settings(a.sensor, a.values),
+    airs: () => ({found: [ // a busca do celular: só di, endereço e porta
+      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154},
+      {di: "00000000-0000-0000-0000-000000009d94", ip: "192.168.1.176", port: 49154}, // o próprio celular
+      {di: "b8436cc3-0000-0000-0000-000000004b4a", ip: "192.168.1.248", port: 49154}, // lavadora
+      {di: "e296de9c-34bf-e69a-6e16-e728c87fef44", ip: "192.168.1.124", port: 49154}]}),
     openLocation: () => null, bars: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
@@ -124,7 +129,8 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   answers.text = [{name: "a", text: "-----BEGIN CERTIFICATE-----\nx"}];
   await tap("Escolher arquivos"); await see("Escolha os dois arquivos juntos");
   answers.text.push({name: "b", text: "-----BEGIN RSA PRIVATE KEY-----\ny"});
-  await tap("Escolher arquivos"); await see("Chave de acesso enviada."); await see("Escritório");
+  await tap("Escolher arquivos"); await see("Chave de acesso enviada.");
+  await tap(/final ef44/); await see("Nome do ar-condicionado"); await page.fill("#resp", "Escritório"); await tap("Pronto"); await see("Escritório");
   await falta("client.pem");
   await tap("Mudar"); await page.fill("#ns", "Porta do escritório");
   await tap("+ Novo"); await page.fill("#resp", "Escritório"); await tap("Adicionar");
@@ -133,6 +139,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap(/^Escritório Encontrado/); await tap("Aumentar tempo"); await foto("quase-pronto");
   await tap("Concluir"); await see("Minha casa"); await see("1 automação ativa"); await see("Porta do escritório"); await see("ainda não está ligado"); await foto("casa");
   assert.deepEqual([sensor.cfg.wait_s, sensor.cfg.di.slice(-4)], [210, "ef44"]);
+  assert.ok(!sensor.log.some(l => l.includes("/air/scan")), "quem procura é o celular");
   assert.equal(JSON.parse(sensor.files["nomes.json"])["225bf7d8-fa3e-d7e1-51a1-00b959ff9d22"], "Ar da suíte");
 
   // tela do sensor: ao vivo; sem bateria no firmware, mostra traço

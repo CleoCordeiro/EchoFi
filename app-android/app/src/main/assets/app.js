@@ -17,7 +17,7 @@ const MAX_RBL = 679936; // no BK7238, depois disso começa o LittleFS com os aju
 const store = JSON.parse(localStorage.getItem("echofi") || "{}");
 store.names = store.names || {}; // dados pela pessoa: valem mais. Cópia do que está no sensor
 store.pending = store.pending || (store.last ? Object.assign({}, store.names) : {}); // dados aqui e ainda não gravados no sensor
-store.seen = store.seen || {};   // informados pelo próprio ar
+store.seen = store.seen || {};   // nomes que a busca antiga (do sensor) trouxe
 store.sensor = Object.assign({name: "Sensor de porta", room: 0}, store.sensor);
 store.rooms = store.rooms && store.rooms.length ? store.rooms : ["Casa"];
 store.airRoom = store.airRoom || {};
@@ -627,22 +627,15 @@ async function waitOnLan(seconds, still, lastIp) {
 /* ---- ar-condicionado ---- */
 async function findAirs() {
   const me = await Native.call("myIp").catch(() => ""); // o celular Samsung também responde à busca
-  const all = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me);
-  // a busca do sensor traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
+  const all = (await Native.call("airs")).found.filter(a => a.ip !== me);
+  // a busca é feita pelo celular e traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
   await Promise.all(all.map(async a => { a.kind = await Native.call("kind", {ip: a.ip}).catch(() => ""); }));
   S.airs = all.filter(a => a.kind === "oic.d.airconditioner");
   const silent = all.filter(a => !a.kind).length, saved = all.find(a => a.di === cfg().di);
   S.wrong = saved && saved.kind && !S.airs.includes(saved) ? saved.di : "";
-  learnNames(S.airs);
+  if (S.cfg) syncNames(); // os nomes estão no sensor; sem ele, valem os guardados no celular
   if (S.wrong) S.err = "O aparelho salvo no sensor não é um ar-condicionado. Escolha o certo na lista.";
   else if (silent) S.err = (silent > 1 ? silent + " aparelhos não confirmaram" : "Um aparelho não confirmou") + " ser ar-condicionado e ficou de fora. Procure de novo se faltar algum.";
-}
-// nome que o próprio ar informou; genérico ou repetido não ajuda a distinguir
-function learnNames(airs) {
-  for (const a of airs) {
-    if (a.name && !/^ar-condicionado$|air.?conditioner/i.test(a.name) && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
-  }
-  persist();
 }
 // O sensor é a fonte dos nomes: lê os dele, junta os que ainda faltam gravar e guarda uma cópia no celular.
 let naming = Promise.resolve();
@@ -799,7 +792,6 @@ const ACTIONS = {
   },
   scanAir() {
     run("air", async () => {
-      await connect();
       await findAirs();
       if (!S.airs.length && !S.err) S.err = "Nenhum ar-condicionado respondeu na rede.";
       if (S.i === FINISH && S.airs.length === 1 && !S.airs.some(a => a.di === S.draft.di)) S.draft.di = S.airs[0].di;
@@ -830,7 +822,6 @@ const ACTIONS = {
       reading(await Sensor.state(S.ip));
       if (!hasKeys()) S.err = "O sensor não guardou os arquivos. Tente de novo.";
       else toast("Chave de acesso enviada.");
-      if (!S.err && S.airs.some(a => !store.names[a.di] && !store.seen[a.di])) await findAirs().catch(() => {}); // com a chave, o sensor consegue ler os nomes
     });
   },
   test() {

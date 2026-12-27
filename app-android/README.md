@@ -6,6 +6,7 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 |---|---|
 | Parear, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
 | Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
+| Procurar os ar-condicionados | Não passa pelo sensor: o celular busca na rede (CoAP `/oic/res` e `/oic/d`, só leitura) |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
 | Dia a dia, com a conta ligada: porta, bateria, último desligamento, ar-condicionado e automação | HTTPS, só o Firebase ([`firebase.md`](../sensor-porta/docs/firebase.md)) |
 
