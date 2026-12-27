@@ -5,9 +5,9 @@ const {spawn} = require("child_process"), fs = require("fs"), os = require("os")
 const SIM = path.join(__dirname, "../../sensor-porta/host/ble_sim");
 
 class BleSim {
-  constructor(onData, onClose, senha) {
+  constructor(onData, onClose, senha, ima) { // ima: pino que o sensor já conhece
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "echofi-"));
-    this.p = spawn(SIM, [this.dir].concat(senha ? [senha] : []));
+    this.p = spawn(SIM, [this.dir, senha || ""].concat(ima === undefined ? [] : [String(ima)]));
     this.log = "";
     this.p.stderr.on("data", d => { this.log += d; });
     let rest = "";

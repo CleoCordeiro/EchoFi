@@ -20,16 +20,17 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
 
   const sensor = new SensorHttp();
-  let sim = null, onLan = false, answers = {}, bleLog = "";
+  let sim = null, semRede, ima, onLan = false, answers = {}, bleLog = "";
   const event = (n, v) => page.evaluate(([n, v]) => Native.event(n, v), [n, v]).catch(() => {});
   const HANDLERS = {
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
-    bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }); return null; },
+    openLocation: () => null,
+    bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
     bleClose() { if (sim) sim.close(); return null; },
-    wifiScan: () => [{ssid: "minhaRede", rssi: -50, freq: 2437, open: false}, {ssid: "minhaRede", rssi: -70, freq: 2412, open: false},
-                     {ssid: "Rede5G", rssi: -40, freq: 5180, open: false}, {ssid: '<img src=x onerror="alert(1)">', rssi: -80, freq: 2412, open: true}],
+    wifiScan: () => { if (semRede) throw semRede; return [{ssid: "minhaRede", rssi: -50, freq: 2437, open: false}, {ssid: "minhaRede", rssi: -70, freq: 2412, open: false},
+                     {ssid: "Rede5G", rssi: -40, freq: 5180, open: false}, {ssid: '<img src=x onerror="alert(1)">', rssi: -80, freq: 2412, open: true}]; },
     find() { if (!onLan) throw "not_found"; return {ip: "192.168.1.52", state: sensor.state()}; },
     http: ({method, path, body}) => { if (!onLan) throw "connect"; return sensor.request(method, path, body); },
     pickText: () => answers.text, pickFirmware: () => answers.firm,
@@ -57,7 +58,23 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
 
   // primeira configuração por Bluetooth
   await see("Vamos começar"); await foto("inicio-novo");
-  await tap("Configurar o sensor"); await see("EchoFi-SIM1"); await foto("parear");
+  // sensor que já sabe os pinos: vai direto ao Wi-Fi
+  ima = 8;
+  await tap("Configurar o sensor"); await see("EchoFi-SIM1"); await tap("Parear"); await tap("Depois");
+  await see("Qual rede o sensor vai usar?"); await see("Sinal bom"); await foto("wifi-direto");
+  for (const [erro, aviso] of [["location_exact", "localização Exata"], ["permission", "Digite o nome da rede"]]) {
+    semRede = erro; await tap("Procurar de novo"); await see(aviso);
+  }
+  semRede = "location_off"; await tap("Procurar de novo"); await see("A permissão está certa"); await foto("wifi-sem-localizacao");
+  semRede = null; await tap("Ligar a localização do celular"); // abre os ajustes; ao voltar, procura sozinho
+  await page.evaluate(() => { Native.visible(false); Native.visible(true); });
+  await page.getByText("Ligar a localização").waitFor({state: "detached"}); await see("Sinal bom");
+  await tap("Reconhecer o ímã de novo"); await see("Aperte o botão do sensor");
+  assert.equal(await page.evaluate(() => Native.back()), true);
+
+  // sensor que ainda não sabe: passa pelo reconhecimento
+  ima = undefined;
+  await see("EchoFi-SIM1"); await foto("parear");
   await tap("Parear"); await see("Crie uma senha para o sensor"); await foto("senha");
   await page.fill("#resp", "segredo1"); await tap("Criar senha");
   await see("Aperte o botão do sensor"); await foto("ima-achado"); // o simulador só mexe um pino: o do ímã

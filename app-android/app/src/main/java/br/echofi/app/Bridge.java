@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -28,6 +29,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -145,6 +147,10 @@ final class Bridge {
                     else r.fail("location_off");
                 });
                 break;
+            case "openLocation":
+                activity.startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                r.ok(null);
+                break;
             case "http": {
                 String ip = a.getString("ip"), verb = a.getString("method"), path = a.getString("path");
                 byte[] body = a.isNull("body") ? null : a.getString("body").getBytes(StandardCharsets.UTF_8);
@@ -223,7 +229,8 @@ final class Bridge {
         Reply r = permissionReply;
         permissionReply = null;
         if (granted(permissionNames)) permissionThen.run();
-        else r.fail("permission");
+        else r.fail(granted(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION})
+                && Arrays.asList(permissionNames).contains(Manifest.permission.ACCESS_FINE_LOCATION) ? "location_exact" : "permission");
     }
 
     private boolean locationOn() {

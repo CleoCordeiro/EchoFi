@@ -27,10 +27,12 @@ test("login, troca de senha, pinos, configuração e Wi-Fi contra o código do f
   await c.setPass("outra-2");
   assert.equal((await c.login("outra-2")).isDefault, false);
   assert.ok((await c.pins(1)).mask > 0);
-  await c.cfg({wait_s: 240, door_inv: 1});
+  assert.equal((await c.get()).pins.door, -1);
+  await c.cfg({wait_s: 240, door_inv: 1, door_pin: 8, door_pull: 2, btn_pin: 255});
   await assert.rejects(c.cfg({wait_s: 5}), {code: "bad_arg"});
   const g = await c.get();
   assert.equal(g.cfg.wait_s, 240);
+  assert.deepEqual([g.pins.door, g.pins.btn, g.pins.pull], [8, -1, 2]);
   await c.wifi("Rede da Avó é longa 2.4", "senha com espaço");
   await c.save();
   await new Promise(r => sim.p.exitCode === null ? sim.p.on("close", r) : r());

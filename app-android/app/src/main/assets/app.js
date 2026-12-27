@@ -46,6 +46,7 @@ function netList() {
   return `${nets.map(n => choice(S.net === n.ssid, "net", n.ssid, "wifi", n.ssid, n.rssi > -65 ? "Sinal bom" : n.rssi > -78 ? "Sinal médio" : "Sinal fraco")).join("")}
 ${S.net && !nets.some(n => n.ssid === S.net) ? choice(true, "net", S.net, "wifi", S.net, "Digitada por você ou em uso agora") : ""}
 <div class="between">${btn((S.busy === "nets" ? spinner(16) + "Procurando…" : ic("refresh", 16) + "Procurar de novo"), "scanNets", "link", "", !!S.busy)}${btn("Digitar o nome", "typeNet", "link")}</div>
+${S.locationOff ? `<div style="margin-top:12px">${btn(ic("next", 18) + "Ligar a localização do celular", "openLocation", "secondary")}</div>` : ""}
 <div style="margin-top:24px"><h3><label for="pw">Senha da rede</label></h3><div class="password"><input id="pw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63" placeholder="Digite a senha"><button aria-label="Mostrar ou ocultar senha" data-a="eye">${ic("eye")}</button></div></div>`;
 }
 
@@ -103,7 +104,7 @@ ${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conex
   },
   [PAIR]() {
     return `<div class="art">${pairing()}</div><div class="center" style="margin:2px 6px 20px"><h1>Parear por Bluetooth</h1><p style="margin-top:9px">Só na primeira vez, para passar o Wi-Fi da casa ao sensor.</p></div>
-${steps([["Tire e ponha as pilhas", "O sensor liga e fica acordado."], ["Espere uns 10 segundos", "O Bluetooth do sensor liga sozinho."], ["Deixe o celular por perto", "O sensor aparece logo abaixo."]])}
+${steps([["Segure o botão do sensor", "Conte 5 segundos e solte."], ["Espere uns 10 segundos", "O Bluetooth do sensor liga."], ["Deixe o celular por perto", "O sensor aparece logo abaixo. Se não aparecer, tire e ponha as pilhas."]])}
 <div style="margin-top:14px" role="status">${S.found.map(d => choice(S.pick === d.addr, "pick", d.addr, "bt", d.name, "Sensor encontrado")).join("") || `<div class="row card choice">${icon("bt")}<span>Procurando…<small>Nenhum sensor por perto ainda</small></span></div>`}</div>
 <footer>${problem()}${btn(S.busy ? spinner() + "Pareando…" : ic("bt") + "Parear", "pair", "primary", "", !S.pick || !!S.busy)}</footer>`;
   },
@@ -112,11 +113,11 @@ ${steps([["Tire e ponha as pilhas", "O sensor liga e fica acordado."], ["Espere 
     const line = (k, t, on, now) => `<div class="line">${icon(k)}<span>${t}</span><small class="${on ? "mint" : ""}">${on ? "Reconhecido" : now ? "Aguardando…" : stage === 2 ? "Pulado" : "Depois"}</small></div>`;
     return `<div class="art">${scene()}</div><div class="center" style="margin:0 6px 22px"><h1>${["Abra e feche a porta", "Aperte o botão do sensor", "Tudo reconhecido"][stage]}</h1><p style="margin-top:9px">${["Comece com a porta fechada. Abra e feche duas vezes, com calma, para o app achar o ímã.", "Aperte e solte duas vezes, com calma.", "Agora falta só o Wi-Fi da casa."][stage]}</p></div>
 <div class="card settings">${line("door", "Ímã da porta", stage > 0, stage === 0)}${line("press", "Botão do sensor", stage === 2 && S.button >= 0, stage === 1)}</div>
-<footer>${problem()}${stage < 2 ? `<div class="between" style="width:100%">${btn("Começar de novo", "redoPins", "link")}${stage === 1 ? btn("Pular o botão", "skipButton", "link") : ""}</div>` : ""}${btn("Continuar " + ic("arrow"), "firstWifi", "primary", "", stage < 2)}</footer>`;
+<footer>${problem()}${stage < 2 ? `<div class="between" style="width:100%">${btn("Começar de novo", "findPins", "link")}${stage === 1 ? btn("Pular o botão", "skipButton", "link") : ""}</div>` : ""}${btn("Continuar " + ic("arrow"), "firstWifi", "primary", "", stage < 2)}</footer>`;
   },
   [FIRST]() {
     return `<div class="intro"><h2>Qual rede o sensor vai usar?</h2><p>O sensor usa apenas redes de 2,4 GHz.</p></div>${netList()}
-<footer>${problem()}<p>${ic("bt", 15)} ${S.busy === "join" ? "Esperando o sensor entrar no Wi-Fi" : "Pareado com EchoFi-" + esc(S.id || "")}</p>${btn(S.busy === "join" ? spinner() + "Conectando…" : "Enviar e escolher o ar " + ic("arrow"), "sendWifi", "primary", "", !!S.busy)}</footer>`;
+<footer>${problem()}<p>${ic("bt", 15)} ${S.busy === "join" ? "Esperando o sensor entrar no Wi-Fi" : "Pareado com EchoFi-" + esc(S.id || "")}</p>${S.pinsKnown && !S.busy ? btn("Reconhecer o ímã de novo", "findPins", "link") : ""}${btn(S.busy === "join" ? spinner() + "Conectando…" : "Enviar e escolher o ar " + ic("arrow"), "sendWifi", "primary", "", !!S.busy)}</footer>`;
   }
 };
 
@@ -159,8 +160,10 @@ const MSG = {
   not_found: "Não achei o sensor. Recoloque as pilhas e confira se o celular está no mesmo Wi-Fi.",
   permission: "O app precisa dessa permissão para continuar. Você pode liberar nas configurações do Android.",
   bt_off: "Ligue o Bluetooth do celular e tente de novo.",
-  location_off: "Ligue a localização do celular: o Android exige isso para listar as redes.",
-  closed: "O sensor encerrou o Bluetooth. Recoloque as pilhas e pareie de novo.",
+  location_off: "A permissão está certa, mas a localização do celular está desligada. Sem ela, o Android não mostra as redes.",
+  wifi_permission: "Sem a permissão de localização, o Android não mostra as redes. Digite o nome da rede ou libere nas configurações do Android.",
+  location_exact: "O Android só lista as redes com a localização Exata. Toque em Procurar de novo e escolha Exata, ou digite o nome da rede.",
+  closed: "O sensor encerrou o Bluetooth. Segure o botão dele por 5 segundos e pareie de novo.",
   timeout: "O sensor não respondeu. Chegue mais perto ou recoloque as pilhas.",
   connect: "Não consegui falar com o sensor. Ele pode ter dormido: recoloque as pilhas."
 };
@@ -198,6 +201,8 @@ async function poll() { // só com a tela aberta: cada consulta mantém o sensor
   render();
 }
 setInterval(poll, 2000);
+// o sensor fecha o Bluetooth após 5 min sem conversa: não deixa cair enquanto a pessoa digita a senha
+setInterval(() => { if (!hidden && S.i === FIRST && S.ble && !S.busy) S.ble.get().catch(() => {}); }, 60000);
 async function waitOnLan(seconds, still, lastIp) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end && still();) {
     try { return await Sensor.find(lastIp); } catch (e) { if (e.code === "no_wifi" || e.code === "permission") throw e; }
@@ -313,7 +318,11 @@ const ACTIONS = {
   net(v) { S.net = v; S.err = ""; render(); },
   scanNets() {
     run("nets", async still => {
-      const list = await Native.call("wifiScan");
+      const list = await Native.call("wifiScan").catch(e => {
+        S.locationOff = e.code === "location_off";
+        throw e.code === "permission" ? {code: "wifi_permission"} : e;
+      });
+      S.locationOff = false;
       if (!still()) return;
       const best = {};
       for (const n of list) if (n.ssid && n.freq < 3000 && (!best[n.ssid] || best[n.ssid].rssi < n.rssi)) best[n.ssid] = n;
@@ -321,6 +330,7 @@ const ACTIONS = {
       if (!S.nets.length) S.err = "Nenhuma rede de 2,4 GHz apareceu. Você pode digitar o nome.";
     });
   },
+  openLocation() { Native.call("openLocation").catch(e => toast(explain(e))); },
   async typeNet() { const n = await ask({title: "Nome da rede Wi-Fi", value: S.net, max: 32}); if (n) S.net = n; render(); },
   wifiDone() {
     const changed = S.net !== S.live.wifi.ssid, pass = $("pw").value;
@@ -372,13 +382,15 @@ const ACTIONS = {
           else if (p) toast("Senha não criada: use de 4 a 31 letras sem acento ou números.");
         }
         if (!still()) return dropBle();
-        Object.assign(S, {door: null, button: null});
-        go(DOOR);
-        watchPins();
+        const pins = (await c.get()).pins;
+        if (!still()) return dropBle();
+        S.pinsKnown = !!pins && pins.door >= 0; // o firmware já sai com os pinos: não precisa mexer na porta
+        if (S.pinsKnown) ACTIONS.firstWifi();
+        else ACTIONS.findPins();
       } catch (e) { dropBle(); Native.call("bleScan").catch(() => {}); throw e; }
     });
   },
-  redoPins() { Object.assign(S, {door: null, button: null, err: ""}); render(); watchPins(); },
+  findPins() { Object.assign(S, {door: null, button: null}); go(DOOR); watchPins(); },
   skipButton() { S.button = -1; render(); },
   firstWifi() { S.net = ""; go(FIRST); ACTIONS.scanNets(); },
   sendWifi() {
@@ -410,12 +422,17 @@ const App = {
     if (S.busy === "send" || S.busy === "join") { toast("Espere terminar."); return true; }
     if (S.i === PAIR) { dropBle(); go(store.last ? WAKE : HOME); }
     else if (S.i === DOOR) ACTIONS.pairScreen();
-    else if (S.i === FIRST) { if (S.ble) go(DOOR); else ACTIONS.pairScreen(); }
+    else if (S.i === FIRST) { if (S.ble && !S.pinsKnown) go(DOOR); else ACTIONS.pairScreen(); }
     else if (S.i === WAKE || S.i === LIVE) go(HOME);
     else go(LIVE);
     return true;
   },
-  visible(on) { hidden = !on; if (on) poll(); }
+  visible(on) {
+    hidden = !on;
+    if (!on) return;
+    poll();
+    if (S.locationOff && !S.busy && (S.i === FIRST || S.i === WIFI)) ACTIONS.scanNets(); // voltou de ligar a localização
+  }
 };
 Native.on("found", d => { if (S.i !== PAIR || S.found.some(x => x.addr === d.addr)) return; S.found.push(d); if (!S.pick) S.pick = d.addr; render(); });
 Native.on("data", h => { if (S.ble) S.ble.feed(Proto.unhex(h)); });
