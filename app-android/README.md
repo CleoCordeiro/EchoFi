@@ -15,9 +15,9 @@ A conta vem primeiro: boas-vindas, criar conta ou entrar (e-mail e senha no Fire
 **E-mail/senha** precisa estar ligado no console), "Esqueci a senha" por e-mail, e então o sensor em três etapas:
 Bluetooth (segue sozinho quando há um só por perto), senha do Wi-Fi (rede do celular já marcada) e ar-condicionado.
 A ligação do sensor à conta acontece sozinha no fim. Na primeira entrada é preciso internet; depois o login fica salvo.
-"Continuar com Google" usa o Credential Manager. Precisa do método **Google** ligado no console, do SHA-1 da chave
-que assina o APK cadastrado num app Android `br.echofi.app`, e do ID do cliente Web em `Cloud.java`
-(`WEB_CLIENT_ID`). Quem já tem conta com senha e entra com Google fica na mesma conta (mesmo `uid`): num e-mail
+"Continuar com Google" usa o Credential Manager. Precisa do método **Google** ligado no console e do SHA-1 da chave
+que assina o APK cadastrado no app Android `br.echofi.app` (os dois feitos em 27/12, com a chave de depuração
+do PC do Cléo; um APK assinado por outra chave é recusado pelo Google). Quem já tem conta com senha e entra com Google fica na mesma conta (mesmo `uid`): num e-mail
 @gmail.com o Firebase troca a senha pelo Google ("Esqueci a senha" cria outra); nos demais o app pede a senha uma
 vez e junta os dois. Ainda não há restauração do sensor em outro celular.
 O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono

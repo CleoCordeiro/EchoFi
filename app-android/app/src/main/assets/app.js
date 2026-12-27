@@ -423,7 +423,6 @@ const MSG = {
   "auth:ERROR_INVALID_EMAIL": "Digite um e-mail válido.",
   "auth:ERROR_WEAK_PASSWORD": "A senha precisa de 6 caracteres ou mais.",
   "auth:ERROR_OPERATION_NOT_ALLOWED": "Este jeito de entrar ainda não está ligado no Firebase.",
-  google_off: "A entrada com Google ainda não está ligada no Firebase.",
   google_none: "Não há conta Google neste celular. Adicione uma nas configurações do Android ou entre com e-mail.",
   google: "Não consegui entrar com o Google. Tente de novo ou entre com e-mail.",
   "auth:TOO_MANY_ATTEMPTS_TRY_LATER": "Muitas tentativas. Espere alguns minutos.",

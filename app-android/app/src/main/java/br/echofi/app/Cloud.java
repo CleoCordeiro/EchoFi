@@ -51,11 +51,8 @@ import java.util.function.BiConsumer;
  * e as regras do banco (firebase/database.rules.json).
  */
 final class Cloud {
-    /**
-     * ID do cliente OAuth do tipo "Web" do projeto (é público). O console cria ao ligar o método Google;
-     * enquanto estiver vazio, o botão avisa que a entrada ainda não está ligada.
-     */
-    private static final String WEB_CLIENT_ID = "";
+    /** ID do cliente OAuth do tipo "Web" do projeto (é público), criado pelo console ao ligar o método Google. */
+    private static final String WEB_CLIENT_ID = "208968689141-i2h20aas9lfquecrkjg5nnsetc64np3a.apps.googleusercontent.com";
     private AuthCredential pendingGoogle; // Google esperando a senha da conta que já existia com o mesmo e-mail
     private String pendingEmail;
     private final Context context;
@@ -121,10 +118,6 @@ final class Cloud {
      * existe uma conta com senha que o Google não pode assumir: aí o app pede a senha uma vez e junta as duas.
      */
     void google(Activity activity, Bridge.Reply r) {
-        if (WEB_CLIENT_ID.isEmpty()) {
-            r.fail("google_off");
-            return;
-        }
         pendingGoogle = null;
         GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(new GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID).build())
