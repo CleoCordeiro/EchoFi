@@ -1,4 +1,4 @@
-/* Envio do estado e busca de ajustes no Firebase. */
+/* Sends the state and fetches settings on Firebase. */
 #include "echofi_app.h"
 
 #if ENABLE_DRIVER_ECHOFI
@@ -9,29 +9,29 @@
 #include <errno.h>
 #include "../../littlefs/our_lfs.h"
 
-/* ---- nuvem (Firebase) ----
- * A tarefa EchoFiCloud só usa a rede; a flash é lida e gravada na thread de um segundo. */
-#define OWNER_FILE "echofi_owner" /* uid de quem pode ler; sem o arquivo nada é enviado */
-#define AUTH_FILE "echofi_auth"   /* echofi_auth_t: a identidade do sensor */
-#define SENT_FILE "echofi_sent"   /* {porta já enviada (255 = nenhuma), desligamento pendente} */
-#define CLOUD_HOLD_S 30           /* no máximo isto acordado, por mudança, esperando enviar */
+/* ---- cloud (Firebase) ----
+ * The EchoFiCloud task only uses the network; flash is read and written in the one-second thread. */
+#define OWNER_FILE "echofi_owner" /* uid of who may read; without the file nothing is sent */
+#define AUTH_FILE "echofi_auth"   /* echofi_auth_t: the sensor identity */
+#define SENT_FILE "echofi_sent"   /* {door already sent (255 = none), pending turn-off} */
+#define CLOUD_HOLD_S 30           /* at most this long awake, per change, waiting to upload */
 #define CONNECT_MS 5000
 
 static char g_owner[ECHOFI_UID_MAX];
 static echofi_auth_t *g_auth;
 static uint8_t g_sent[2] = {255, 0};
-static volatile int g_cloud_abort; /* o ar vai começar: o envio à nuvem desiste */
-static int g_reconfigure; /* os ajustes mudaram: conferir de novo se há ar e chave */
-static volatile int g_cloud_busy, g_cloud_done; /* done: 1 = ok, -1 = falhou */
+static volatile int g_cloud_abort; /* the air conditioner is about to start: the upload to the cloud gives up */
+static int g_reconfigure; /* the settings changed: check again whether there is an air conditioner and a key */
+static volatile int g_cloud_busy, g_cloud_done; /* done: 1 = ok, -1 = failed */
 static echofi_cloud_res_t g_res;
-/* Ajustes do Firebase: versao aplicada e se o banco já sabe. Sem o arquivo, nada aplicado. */
+/* Settings from Firebase: applied version and whether the database already knows. Without the file, nothing applied. */
 #define APPLIED_FILE "echofi_ajustes"
 static struct { uint32_t version, reported; } g_applied = {0, 1};
 static echofi_event_t g_event;
 static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
 static int g_cloud_fd = -1;
-static int g_fetch;   /* busca antes do desligamento: 0 nada, 1 pedida, 2 em curso */
-static int g_fetched; /* terminou: avisar a regra da porta */
+static int g_fetch;   /* fetch before turning off: 0 nothing, 1 requested, 2 in progress */
+static int g_fetched; /* finished: tell the door rule */
 
 static int auth_ready(void);
 static void fetch_step(void);
@@ -39,12 +39,12 @@ static void fetch_step(void);
 static void sent_save(void)
 {
     if (echofi_storage_write(SENT_FILE, g_sent, 2) != 0)
-        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", SENT_FILE);
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not write %s", SENT_FILE);
 }
 static void applied_save(void)
 {
     if (echofi_storage_write(APPLIED_FILE, &g_applied, sizeof g_applied) != 0)
-        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", APPLIED_FILE);
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not write %s", APPLIED_FILE);
 }
 
 void ef_cloud_load(void)
@@ -63,7 +63,7 @@ void ef_cloud_load(void)
     }
 }
 
-/* A identidade é três linhas: uid, refresh token e id token. */
+/* The identity is three lines: uid, refresh token and id token. */
 static int auth_ready(void)
 {
     if (g_auth) return 1;
@@ -103,9 +103,9 @@ int ef_cloud_owner_set(const char *uid)
         return -1;
     }
     snprintf(g_owner, sizeof g_owner, "%s", uid);
-    g_sent[0] = 255; /* dono novo: manda o estado atual */
+    g_sent[0] = 255; /* new owner: send the current state */
     sent_save();
-    g_applied.version = 0; /* e os ajustes dele valem, seja qual for a versao */
+    g_applied.version = 0; /* and their settings apply, whatever the version */
     g_applied.reported = 1;
     applied_save();
     return 0;
@@ -120,7 +120,7 @@ static void cloud_close(void *ctx)
     g_cloud_fd = -1;
 }
 
-/* DNS e TCP na porta 443, sem passar de CONNECT_MS no connect. */
+/* DNS and TCP on port 443, without exceeding CONNECT_MS on connect. */
 static int cloud_open(void *ctx, const char *host)
 {
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *a = NULL;
@@ -168,13 +168,13 @@ static void cloud_task(beken_thread_arg_t arg)
     (void) arg;
     static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, ef_millis, cloud_stop};
     int r = echofi_cloud_send(&net, g_auth, &g_event, &g_res, g_cloud_err, sizeof g_cloud_err);
-    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: nuvem: %s", g_cloud_err);
+    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: cloud: %s", g_cloud_err);
     ef_heap_note();
     g_cloud_done = r == 0 ? 1 : -1;
     rtos_delete_thread(NULL);
 }
 
-/* Roda g_event na tarefa de rede. */
+/* Runs g_event in the network task. */
 static int cloud_spawn(void)
 {
     g_cloud_abort = 0;
@@ -202,7 +202,7 @@ static int cloud_start(int door)
     return cloud_spawn();
 }
 
-/* Aplica os ajustes que vieram na resposta. 0 = nada a aplicar ou ainda não dá. */
+/* Applies the settings that came in the response. 0 = nothing to apply or not possible yet. */
 static int remote_apply(void)
 {
     uint32_t v = echofi_version_from_json(g_res.remote);
@@ -216,11 +216,11 @@ static int remote_apply(void)
     g_applied.reported = 0;
     applied_save();
     ef_led_confirm();
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: ajustes %u aplicados", (unsigned) v);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: settings %u applied", (unsigned) v);
     return 1;
 }
 
-/* Começa a busca pedida, assim que a rede da nuvem estiver livre. */
+/* Starts the requested fetch, as soon as the cloud network is free. */
 static void fetch_step(void)
 {
     if (g_fetch != 1 || g_cloud_busy) return;
@@ -230,14 +230,14 @@ static void fetch_step(void)
     else { g_fetch = 0; g_fetched = 1; }
 }
 
-/* Um passo por segundo. Devolve 1 enquanto vale a pena continuar acordado por causa da nuvem.
- * Falhou: desiste até a porta mudar de novo ou o sensor acordar outra vez (fica pendente). */
+/* One step per second. Returns 1 while it is worth staying awake for the cloud. Failed: gives up
+ * until the door changes again or the sensor wakes up again (stays pending). */
 int ef_cloud_second(int raw, int door_open, int quiet_recheck)
 {
     static int waited, gave_up, fresh, seen = -100;
     if (g_cloud_done) {
         if (g_res.auth_changed) auth_save();
-        if (g_event.fetch_only) { /* não mexe no que está pendente de envio */
+        if (g_event.fetch_only) { /* doesn't touch what is pending upload */
             if (g_cloud_done > 0) fresh = 1;
             if (g_fetch == 2) { g_fetch = 0; g_fetched = 1; }
         } else if (g_cloud_done > 0) {
@@ -249,7 +249,7 @@ int ef_cloud_second(int raw, int door_open, int quiet_recheck)
                 g_applied.reported = 1;
                 applied_save();
             } else if (g_event.applied && !g_sent[1] && g_sent[0] == raw) {
-                gave_up = 1; /* só a confirmação não entrou: tenta no próximo despertar */
+                gave_up = 1; /* only the confirmation didn't get in: try on the next wake-up */
             }
             fresh = 1;
         } else if (!g_cloud_abort) {
@@ -258,7 +258,7 @@ int ef_cloud_second(int raw, int door_open, int quiet_recheck)
         g_cloud_done = 0;
         g_cloud_busy = 0;
     }
-    /* durante uma conversa com o ar os ajustes esperam: ela usa os que valiam ao começar */
+    /* during a conversation with the air conditioner the settings wait: it uses the ones in effect when it started */
     if (fresh && !ef_air_busy()) {
         fresh = 0;
         if (g_owner[0] && !strcmp(g_event_owner, g_owner) && remote_apply()) {
@@ -267,22 +267,22 @@ int ef_cloud_second(int raw, int door_open, int quiet_recheck)
         }
     }
     fetch_step();
-    /* não começa um envio que o desligamento, logo em seguida, iria cortar */
+    /* don't start an upload that the turn-off, right after, would cut */
     if (g_fetch || g_fetched) return 1;
     if (!g_owner[0]) return g_cloud_busy;
-    /* conferência periódica sem novidade: nada vai à nuvem. Pendência antiga só a cada 1 h. */
+    /* periodic check with nothing new: nothing goes to the cloud. An old pending item only every 1 h. */
     if (!g_cloud_busy && quiet_recheck && raw == 1 && g_applied.reported) return 0;
     int what = raw * 4 + g_sent[1];
-    if (what != seen) { /* novidade (porta ou desligamento): tenta outra vez */
+    if (what != seen) { /* something new (door or turn-off): try again */
         seen = what;
         waited = gave_up = 0;
     }
     int pending = g_sent[1] || !g_applied.reported || (raw >= 0 && raw != g_sent[0]);
     if (g_cloud_busy) return 1;
     if (!pending) { waited = gave_up = 0; return 0; }
-    if (ef_air_busy()) return 1; /* conversa com o ar: não conta como espera */
+    if (ef_air_busy()) return 1; /* conversation with the air conditioner: doesn't count as waiting */
     if (gave_up || ++waited > CLOUD_HOLD_S) return 0;
-    /* só com a leitura confirmada, e nunca durante uma conversa com o ar */
+    /* only with a confirmed reading, and never during a conversation with the air conditioner */
     if (Main_HasWiFiConnected() && door_open >= 0 && door_open == raw && cloud_start(raw) != 0)
         gave_up = 1;
     return 1;
@@ -293,7 +293,7 @@ const char *ef_cloud_uid(void) { return g_auth ? g_auth->uid : ""; }
 const char *ef_cloud_owner(void) { return g_owner; }
 const char *ef_cloud_error(void) { return g_cloud_err; }
 
-/* desligamento (1) ou falha (2) que vai junto no próximo envio */
+/* turn-off (1) or failure (2) that goes with the next upload */
 void ef_cloud_report_off(int news)
 {
     g_sent[1] = (uint8_t) news;
@@ -306,7 +306,7 @@ void ef_cloud_fetch_request(void)
         g_fetch = 1;
         fetch_step();
     } else {
-        g_fetched = 1; /* sem conta: vale a automação gravada */
+        g_fetched = 1; /* no account: the stored automation applies */
     }
 }
 

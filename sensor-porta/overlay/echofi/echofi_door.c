@@ -51,16 +51,16 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
     if (in->touched) d->window = ECHOFI_WINDOW_S;
     else if (d->window) d->window--;
 
-    if (in->open < 0) { /* sem pino do ímã: nem conta nem dorme */
+    if (in->open < 0) { /* no magnet pin: neither counts nor sleeps */
         d->raw = d->open = -1;
         return out;
     }
-    /* só vale depois de duas leituras iguais seguidas */
+    /* only counts after two equal readings in a row */
     int same = in->open == d->raw;
     d->raw = in->open;
     d->door_s++;
     if (!same) return out;
-    /* o tempo mudou no meio da contagem (ajuste que chegou com a porta já aberta) */
+    /* the time changed in the middle of the count (a setting that arrived with the door already open) */
     if (d->phase == PH_WAIT && d->left) {
         uint32_t now = d->st.recheck ? ECHOFI_RECHECK_S : d->st.tries ? d->rule.retry_s : d->rule.wait_s;
         if (now != d->counting) {
@@ -74,20 +74,20 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
 
     if (d->phase == PH_START) {
         if (d->crashed) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
-        else decide(d, d->no_fetch ? ECHOFI_WAKE_TIMER : d->wake); /* o tempo já tinha vencido */
+        else decide(d, d->no_fetch ? ECHOFI_WAKE_TIMER : d->wake); /* the time had already expired */
         d->crashed = 0;
     } else if (d->phase == PH_AIR) {
-        /* espera a resposta mesmo se a porta fechar: o pedido já saiu */
+        /* wait for the response even if the door closes: the request has already gone out */
         if (in->air_result != ECHOFI_AIR_NONE || --d->left == 0)
             apply(d, echofi_after_air(&d->rule, &d->st, in->air_result == ECHOFI_AIR_OK, d->open));
     } else if (changed) {
-        decide(d, ECHOFI_WAKE_MAGNET); /* fechou: esquece tudo; abriu: conta do zero */
+        decide(d, ECHOFI_WAKE_MAGNET); /* closed: forget everything; opened: count from zero */
     } else if (d->phase == PH_WAIT && d->left && --d->left == 0) {
         decide(d, ECHOFI_WAKE_TIMER);
     } else if (d->phase == PH_FETCH && (in->fetched || --d->left == 0)) {
         d->fetched = 1;
         if (!d->st.tries && !d->st.recheck && d->door_s < d->rule.wait_s) {
-            /* a automação nova espera mais: falta a diferença */
+            /* the new automation waits longer: the difference is missing */
             d->phase = PH_WAIT;
             d->left = d->rule.wait_s - d->door_s;
             d->counting = d->rule.wait_s;
@@ -114,7 +114,7 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
     }
     if (d->phase == PH_WAIT && !in->keep_awake && !d->window) {
         out.what = ECHOFI_DO_SLEEP;
-        /* sem configurar não há o que fazer aos 3 min: dorme até o ímã ou o botão */
+        /* without configuration there is nothing to do at 3 min: sleep until the magnet or the button */
         out.sleep_s = in->configured ? d->left : 0;
     }
     return out;

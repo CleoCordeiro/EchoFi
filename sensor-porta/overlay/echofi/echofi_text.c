@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* bytes do caractere que começa com c (1 para byte solto ou de continuação) */
+/* bytes of the character that starts with c (1 for a stray or continuation byte) */
 static size_t utf8_len(unsigned char c)
 {
     return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;

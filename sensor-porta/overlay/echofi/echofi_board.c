@@ -1,10 +1,10 @@
-/* Placa: pinos, botão, ímã, pilhas e LED. */
+/* Board: pins, button, magnet, batteries and LED. */
 #include "echofi_app.h"
 
 #if ENABLE_DRIVER_ECHOFI
 
-static echofi_led_t g_led; /* a página e o Bluetooth pedem a piscada de confirmação */
-static int g_pin = -1;     /* pino do ímã */
+static echofi_led_t g_led; /* the page and Bluetooth request the confirmation blink */
+static int g_pin = -1;     /* magnet pin */
 static int g_batt_mv = -1;
 
 int ef_is_button(int role)
@@ -14,7 +14,7 @@ int ef_is_button(int role)
 
 extern bool BTN_ShouldInvert(int index); /* new_pins.c */
 
-/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
+/* Button with a known pin: 1 pressed, 0 released. -1 = no pin has the Button role. */
 int ef_button_pressed(void)
 {
     int found = -1;
@@ -48,8 +48,8 @@ int ef_door_read(void)
     return (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0) ^ ef_door_inv();
 }
 
-/* Pinos de fábrica: só preenche o que falta. Não troca pino escolhido pela página ou pelo
- * Bluetooth, nem toma um pino que já tem outra função. */
+/* Factory pins: only fills in what is missing. Doesn't replace a pin chosen through the page or
+ * Bluetooth, nor take a pin that already has another role. */
 void ef_factory_pins(void)
 {
 #ifdef DOOR_PIN_FACTORY
@@ -72,11 +72,11 @@ void ef_factory_pins(void)
 #endif
 }
 
-/* ---- pilhas ---- */
+/* ---- batteries ---- */
 static int g_batt_raw = -1;
 
-/* Liga o divisor só durante a leitura, para não gastar pilha. Chamada em EchoFi_Init, antes do Wi-Fi:
- * com o rádio ligado a tensão das pilhas cai e a leitura sai baixa. */
+/* Connects the divider only during the reading, to save battery. Called in EchoFi_Init, before
+ * Wi-Fi: with the radio on, the battery voltage drops and the reading comes out low. */
 void ef_battery_read(void)
 {
 #ifdef BATT_EN_PIN
@@ -84,8 +84,8 @@ void ef_battery_read(void)
         g_pin == BATT_EN_PIN || g_pin == BATT_ADC_PIN) return;
     HAL_PIN_Setup_Output(BATT_EN_PIN);
     HAL_PIN_SetOutputValue(BATT_EN_PIN, 1);
-    /* como o firmware original: espera o divisor assentar, até 5 leituras seguidas quase iguais
-     * (11 contagens = 10 mV no pino). Sem assentar em 0,5 s, vale a última. */
+    /* like the original firmware: wait for the divider to settle, up to 5 nearly equal readings in
+     * a row (11 counts = 10 mV on the pin). If it hasn't settled in 0.5 s, the last one applies. */
     int raw = -1, prev = -1, sum = 0, same = 0;
     for (int i = 0; i < 25 && same < 5; i++) {
         rtos_delay_milliseconds(20);
@@ -105,7 +105,7 @@ void ef_battery_read(void)
 #endif
 }
 
-/* Converte a leitura feita antes do Wi-Fi. Só mede de novo (a cada BATT_EVERY_S) se ela falhou. */
+/* Converts the reading taken before Wi-Fi. Only measures again (every BATT_EVERY_S) if it failed. */
 void ef_battery_second(int sleeping)
 {
 #ifdef BATT_EN_PIN
@@ -120,9 +120,9 @@ void ef_battery_second(int sleeping)
 
 #if ECHOFI_BLE
 static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
-                                 IOR_DoorSensorWithDeepSleep_pd}; /* na ordem de echofi_pins_t.pull */
+                                 IOR_DoorSensorWithDeepSleep_pd}; /* in the order of echofi_pins_t.pull */
 
-static int g_pull;            /* puxada atual dos pinos sem função: 0 = como o boot deixou, 1 cima, 2 baixo */
+static int g_pull;            /* current pull of the pins with no role: 0 = as boot left them, 1 up, 2 down */
 
 echofi_pins_t ef_pins_get(void)
 {
@@ -140,7 +140,7 @@ void ef_pins_apply(const echofi_pins_t *p)
 {
     echofi_pins_t old = ef_pins_get();
     if (old.door == p->door && old.btn == p->btn && old.pull == p->pull) return;
-    /* tira os papéis antigos (de todos os pinos) antes de pôr os novos: os dois podem trocar de lugar */
+    /* remove the old roles (from all pins) before setting the new ones: the two may swap places */
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int role = PIN_GetPinRoleForPinIndex(i), door = 0;
         for (int k = 0; k < 3; k++) door |= role == DOOR_ROLES[k];
@@ -155,14 +155,14 @@ void ef_pins_apply(const echofi_pins_t *p)
     ef_door_pin_setup();
 }
 
-/* Pinos sem função (os que o botão ou o ímã ainda não identificados podem usar). */
+/* Pins with no role (the ones a not yet identified button or magnet may be using). */
 uint32_t ef_pins_free(void)
 {
     uint32_t m = 0;
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
         if (((EF_PIN_MASK >> i) & 1) && PIN_GetPinRoleForPinIndex(i) == IOR_None) m |= 1u << i;
 #ifdef LED_PIN
-    m &= ~(1u << LED_PIN); /* o LED não é botão nem ímã */
+    m &= ~(1u << LED_PIN); /* the LED is neither a button nor a magnet */
 #endif
     return m;
 }
@@ -189,9 +189,9 @@ uint32_t ef_pins_level(void)
 }
 #endif
 
-/* LED azul do sensor de porta (acende em nível 0). Quando acende: ver echofi_led.h. No sono o
- * pino fica solto, o que também não acende. Não mexe se o pino for o do botão ou o do ímã.
- * Um timer de 100 ms: o passo de 1 s perderia um toque curto e não faria as piscadas. */
+/* Blue LED of the door sensor (lit at level 0). When it lights up: see echofi_led.h. During sleep
+ * the pin floats, which doesn't light it either. Leaves it alone if the pin is the button's or the
+ * magnet's. A 100 ms timer: the 1 s step would miss a short press and wouldn't do the blinks. */
 static beken_timer_t g_led_timer;
 
 static void led_tick(void *arg)
@@ -212,13 +212,13 @@ static void led_tick(void *arg)
 
 void ef_led_init(void)
 {
-    /* 3 = acordou por um pino (ímã ou botão): a mudança já aconteceu, não há como vê-la nas leituras */
+    /* 3 = woken by a pin (magnet or button): the change already happened, the readings can't show it */
     if (g_rebootReason == 3) echofi_led_blink(&g_led);
     led_tick(NULL);
     if (rtos_init_timer(&g_led_timer, ECHOFI_LED_TICK_MS, led_tick, NULL) == kNoErr) rtos_start_timer(&g_led_timer);
 }
 
-/* Depois de ligar ou de salvar (nunca ao acordar do sono): uma piscada quando o Wi-Fi conectar. */
+/* After power-on or saving (never when waking from sleep): one blink when Wi-Fi connects. */
 void ef_led_wifi_second(void)
 {
     static int done;

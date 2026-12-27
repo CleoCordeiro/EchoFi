@@ -1,5 +1,5 @@
-/* Interface entre os módulos do driver EchoFi (só eles incluem este arquivo). Cada módulo guarda
- * o próprio estado em variáveis static e expõe o que os outros usam. */
+/* Interface between the EchoFi driver modules (only they include this file). Each module keeps its
+ * own state in static variables and exposes what the others use. */
 #ifndef ECHOFI_APP_H
 #define ECHOFI_APP_H
 
@@ -34,9 +34,9 @@
 #define LED_PIN 15
 #define DOOR_PIN_FACTORY 22
 #define BTN_PIN_FACTORY 14
-#define BATT_EN_PIN 23  /* em 1 liga o divisor das pilhas */
-/* P20 (ADC3): metade da tensão das pilhas. O firmware original pede o canal de índice 2, que no
- * adaptador da Tuya é o canal 3 do conversor, ou seja o P20, e não o P24 (ADC2). */
+#define BATT_EN_PIN 23  /* driving it to 1 connects the battery divider */
+/* P20 (ADC3): half the battery voltage. The original firmware asks for channel index 2, which in
+ * Tuya's adapter is converter channel 3, that is P20, not P24 (ADC2). */
 #define BATT_ADC_PIN 20
 #include "../../hal/hal_adc.h"
 #include <include.h>
@@ -53,16 +53,16 @@ int ef_net_recv_timeout(void *ctx, unsigned char *buf, size_t len, uint32_t ms);
 /* ---- echofi_config_store.c ---- */
 #define EF_CONFIG_FILE "echofi_config.json"
 enum { EF_SETTINGS_OK = 0, EF_SETTINGS_EINVAL = -1, EF_SETTINGS_EWRITE = -2 };
-typedef int (*ef_settings_edit_t)(echofi_settings_t *s, const void *ctx); /* 0 = aceitar */
+typedef int (*ef_settings_edit_t)(echofi_settings_t *s, const void *ctx); /* 0 = accept */
 void ef_store_init(void);
 echofi_settings_t ef_settings_get(void);
 int ef_settings_update(ef_settings_edit_t edit, const void *ctx);
 int ef_edit_json(echofi_settings_t *s, const void *json);
 int ef_edit_remote(echofi_settings_t *s, const void *json);
-int ef_door_inv(void); /* sem trava: só para a tarefa de 1 s e o LED */
+int ef_door_inv(void); /* no lock: only for the 1 s task and the LED */
 int ef_file_exists(const char *name);
 void ef_shrink_file(const char *name);
-byte *ef_cert_read(void); /* quem chama libera */
+byte *ef_cert_read(void); /* the caller frees it */
 byte *ef_key_read(void);
 int ef_cert_present(void);
 int ef_key_present(void);
@@ -83,7 +83,7 @@ void ef_air_error_load(void);
 const char *ef_air_last(void);
 const char *ef_air_error(void);
 const char *ef_air_test_text(void);
-const char *ef_air_test_state(void); /* "idle", "running" ou "done" */
+const char *ef_air_test_state(void); /* "idle", "running" or "done" */
 
 /* ---- echofi_board.c ---- */
 int ef_is_button(int role);
@@ -100,7 +100,7 @@ void ef_led_init(void);
 void ef_led_wifi_second(void);
 void ef_led_confirm(void);
 #if ECHOFI_BLE
-/* Pinos que existem no BK7231N e no BK7238, menos P10/P11 (a serial de gravação). */
+/* Pins that exist on both BK7231N and BK7238, except P10/P11 (the flashing serial port). */
 #define EF_PIN_MASK 0x15F3C3C3u /* 0,1,6-9,14-17,20-24,26,28 */
 echofi_pins_t ef_pins_get(void);
 void ef_pins_apply(const echofi_pins_t *p);

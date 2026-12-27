@@ -12,9 +12,9 @@
 
 #define REQ_MAX 2560
 #define RSP_MAX 6144
-#define DEADLINE_MS 15000 /* por pedido */
-#define EXTRA_MS 5000     /* os ajustes não seguram o sensor acordado além disso */
-#define STEP_MS 250       /* de quanto em quanto tempo olha stop() */
+#define DEADLINE_MS 15000 /* per request */
+#define EXTRA_MS 5000     /* settings don't keep the sensor awake beyond this */
+#define STEP_MS 250       /* how often it checks stop() */
 
 static int append(char *out, size_t max, size_t *n, const char *s)
 {
@@ -27,7 +27,7 @@ static int append(char *out, size_t max, size_t *n, const char *s)
 
 int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
 {
-    static const char *const now = "{\".sv\":\"timestamp\"}"; /* hora do servidor */
+    static const char *const now = "{\".sv\":\"timestamp\"}"; /* server time */
     char part[192];
     size_t n = 0;
     int bad = 0;
@@ -61,7 +61,7 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
     return bad ? -1 : (int) n;
 }
 
-/* Começo do valor de "key", depois dos dois-pontos; NULL se não houver. */
+/* Start of the value of "key", after the colon; NULL if absent. */
 static const char *json_value(const char *json, const char *key)
 {
     size_t k = strlen(key);
@@ -94,7 +94,7 @@ int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX])
     if (!json_value(json, "owner")) return 0;
     char tmp[ECHOFI_UID_MAX];
     if (echofi_json_str(json, "owner", tmp, sizeof tmp) != 0) return -1;
-    for (const char *p = tmp; *p; p++) /* uid do Firebase: letras e números */
+    for (const char *p = tmp; *p; p++) /* Firebase uid: letters and digits */
         if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'))) return -1;
     strcpy(out, tmp);
     return 1;
@@ -119,17 +119,17 @@ typedef struct {
     mbedtls_x509_crt ca;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context drbg;
-    const char *host; /* conexão aberta com este host; NULL = fechada */
-    uint32_t limit;   /* prazo de cada pedido, ms */
+    const char *host; /* connection open with this host; NULL = closed */
+    uint32_t limit;   /* deadline for each request, ms */
     char req[REQ_MAX];
     char rsp[RSP_MAX];
 } tls_t;
 
-/* Os servidores de login têm certificado ECDSA; o do banco (firebaseio.com) só RSA. */
+/* The login servers have an ECDSA certificate; the database one (firebaseio.com) only RSA. */
 static const int SUITES[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
                              MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 0};
 
-/* Repete enquanto for só espera. 0 = pode continuar. */
+/* Repeats while it is only waiting. 0 = may continue. */
 static int again(const echofi_net_t *net, const tls_t *t, int r, uint32_t t0)
 {
     if (net->stop && net->stop(net->ctx)) return -1;
@@ -149,7 +149,7 @@ static void hang_up(const echofi_net_t *net, tls_t *t)
     net->close(net->ctx);
 }
 
-/* Abre e faz o handshake. 0 = pronto (t->host preenchido); senão fecha tudo. */
+/* Opens and does the handshake. 0 = ready (t->host filled); otherwise closes everything. */
 static int dial(const echofi_net_t *net, tls_t *t, const char *host, uint32_t t0, const char **step, int *code,
                 unsigned *info)
 {
@@ -194,7 +194,7 @@ fail:
     return -1;
 }
 
-/* Manda t->req e lê uma resposta. Devolve o status HTTP ou < 0. */
+/* Sends t->req and reads one response. Returns the HTTP status or < 0. */
 static int exchange(const echofi_net_t *net, tls_t *t, size_t req_len, uint32_t t0, const char **step, int *code)
 {
     int r, status = -1;
@@ -205,7 +205,7 @@ static int exchange(const echofi_net_t *net, tls_t *t, size_t req_len, uint32_t 
         if (r <= 0 && again(net, t, r, t0)) goto fail;
     }
 
-    *step = "resposta"; /* acaba no tamanho anunciado, no 204 sem corpo ou quando o servidor fecha */
+    *step = "resposta"; /* ends at the announced length, at a 204 with no body or when the server closes */
     for (;;) {
         r = mbedtls_ssl_read(&t->ssl, (unsigned char *) t->rsp + got, RSP_MAX - 1 - got);
         if (r > 0) {
@@ -230,10 +230,10 @@ fail:
     return status;
 }
 
-/* Manda t->req (já montado, req_len bytes) e deixa a resposta inteira em t->rsp. Reaproveita a
- * conexão aberta com o mesmo host; se o servidor a tiver fechado, abre outra. keep = 0 fecha no fim.
- * Devolve o status HTTP ou < 0; *step = passo que falhou, *code = erro do mbedTLS,
- * *info = número do alerta do servidor ou o motivo da recusa do certificado (0 = nenhum). */
+/* Sends t->req (already built, req_len bytes) and leaves the whole response in t->rsp. Reuses the
+ * open connection to the same host; if the server closed it, opens another. keep = 0 closes at the
+ * end. Returns the HTTP status or < 0; *step = step that failed, *code = mbedTLS error, *info =
+ * server alert number or the reason the certificate was refused (0 = none). */
 static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req_len, int keep, const char **step,
                  int *code, unsigned *info)
 {
@@ -253,7 +253,7 @@ static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req
     return status;
 }
 
-/* keep = 1: HTTP/1.1, a conexão continua para o próximo pedido. body NULL = sem corpo (GET). */
+/* keep = 1: HTTP/1.1, the connection stays for the next request. body NULL = no body (GET). */
 static size_t request(tls_t *t, const char *method, const char *host, const char *path_fmt,
                       const char *a, const char *b, const char *type, const char *body, int keep)
 {
@@ -269,7 +269,7 @@ static size_t request(tls_t *t, const char *method, const char *host, const char
     return n < REQ_MAX ? (size_t) n : 0;
 }
 
-/* Conta nova (refresh vazio) ou token novo. 0 = ok. */
+/* New account (empty refresh) or new token. 0 = ok. */
 static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *changed, const char **step, int *code,
                 unsigned *info)
 {
@@ -291,7 +291,7 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
     int status = https(net, t, host, n, 0, step, code, info);
     if (status < 0) return -1;
     if (status != 200) {
-        /* conta apagada ou token revogado: da próxima vez cria outra */
+        /* account deleted or token revoked: next time create another one */
         if (!fresh && (strstr(t->rsp, "USER_NOT_FOUND") || strstr(t->rsp, "USER_DISABLED") ||
                        strstr(t->rsp, "INVALID_REFRESH_TOKEN") || strstr(t->rsp, "TOKEN_EXPIRED"))) {
             memset(a, 0, sizeof *a);
@@ -311,7 +311,7 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
     return 0;
 }
 
-/* Guarda em res o corpo de uma resposta de settings/<id> ("null" = não há). */
+/* Stores in res the body of a settings/<id> response ("null" = none). */
 static void take_remote(const tls_t *t, echofi_cloud_res_t *res)
 {
     const char *body = strstr(t->rsp, "\r\n\r\n");
@@ -319,7 +319,7 @@ static void take_remote(const tls_t *t, echofi_cloud_res_t *res)
         strcpy(res->remote, body + 4);
 }
 
-/* Depois do evento, sem estragar o resultado dele: confirma os ajustes aplicados e lê os atuais. */
+/* After the event, without spoiling its result: confirms the applied settings and reads the current ones. */
 static void extras(const echofi_net_t *net, tls_t *t, const echofi_auth_t *a, const echofi_event_t *e,
                    echofi_cloud_res_t *res)
 {
@@ -371,7 +371,7 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
             else extras(net, t, a, e, res);
             break;
         }
-        if (status == 401 && !renewed) { /* token vencido */
+        if (status == 401 && !renewed) { /* expired token */
             if (auth(net, t, a, &res->auth_changed, &step, &code, &info) != 0) goto out;
             renewed = 1;
             continue;

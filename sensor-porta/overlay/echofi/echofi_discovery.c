@@ -1,4 +1,4 @@
-/* Busca dos ar-condicionados na rede. */
+/* Search for air conditioners on the network. */
 #include "echofi_app.h"
 
 #if ENABLE_DRIVER_ECHOFI
@@ -9,13 +9,13 @@
 
 extern int bk_rand(void);
 
-/* ---- descoberta OCF (multicast + varredura unicast da /24), só leitura ---- */
-#define FOUND_MAX 16       /* aparelhos Samsung na rede, antes de separar os ar-condicionados */
-#define LATE_MS 3000       /* depois da varredura: há ar que leva 2 a 3 s para responder */
+/* ---- OCF discovery (multicast + unicast sweep of the /24), read only ---- */
+#define FOUND_MAX 16       /* Samsung devices on the network, before picking out the air conditioners */
+#define LATE_MS 3000       /* after the sweep: some units take 2 to 3 s to answer */
 #define KIND_TRIES 3
-#define KIND_WAIT_MS 1500  /* por tentativa de GET /oic/d */
+#define KIND_WAIT_MS 1500  /* per GET /oic/d attempt */
 
-/* 1 = chegou um datagrama em até 20 ms. */
+/* 1 = a datagram arrived within 20 ms. */
 static int udp_poll(int sock, uint8_t *buf, size_t max, size_t *n, struct sockaddr_in *src)
 {
     struct timeval tv = {0, 20000};
@@ -30,7 +30,7 @@ static int udp_poll(int sock, uint8_t *buf, size_t max, size_t *n, struct sockad
     return 1;
 }
 
-/* Junta as respostas que chegarem em `ms`. Com want_di, só guarda esse e para quando achar. */
+/* Collects the responses that arrive within `ms`. With want_di, keeps only that one and stops when found. */
 static int collect(int sock, uint32_t ms, echofi_found_t *out, int found, int max, const char *want_di)
 {
     uint8_t rsp[400];
@@ -70,7 +70,7 @@ int ef_discover(echofi_found_t *out, int max, const char *want_di)
     uint32_t me = ntohl(inet_addr(HAL_GetMyIPString()));
     uint32_t base = me & 0xFFFFFF00u;
     for (uint32_t first = 1; first < 255 && !(want_di && found) && found < max; first += 8) {
-        for (int round = 0; round < 2 && me; round++) { /* 1ª rodada resolve o ARP, 2ª entrega */
+        for (int round = 0; round < 2 && me; round++) { /* 1st round resolves ARP, 2nd delivers */
             for (uint32_t h = first; h < first + 8 && h < 255; h++) {
                 if ((base | h) == me) continue;
                 dst.sin_addr.s_addr = htonl(base | h);
@@ -79,24 +79,24 @@ int ef_discover(echofi_found_t *out, int max, const char *want_di)
             found = collect(sock, round ? 250 : 150, out, found, max, want_di);
         }
     }
-    found = collect(sock, LATE_MS, out, found, max, want_di); /* os lentos do fim da varredura */
+    found = collect(sock, LATE_MS, out, found, max, want_di); /* the slow ones from the end of the sweep */
     close(sock);
     return found;
 }
 
-/* Deixa em `f` só quem se declara ar-condicionado em GET /oic/d (sem segurança, porta 5683, só
- * leitura). Pergunta a todos de uma vez; quem não responde fica de fora. */
+/* Keeps in `f` only those that declare themselves air conditioners in GET /oic/d (no security, port
+ * 5683, read only). Asks all at once; whoever doesn't answer is left out. */
 static int only_ac(echofi_found_t *f, int n)
 {
     static const char *const path[] = {"oic", "d"};
     uint8_t *rsp = malloc(768);
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
-    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32], kind[FOUND_MAX] = {0}; /* 0 sem resposta, 1 ar, 2 outro */
+    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32], kind[FOUND_MAX] = {0}; /* 0 no response, 1 air conditioner, 2 other */
     uint16_t mid = (uint16_t) bk_rand();
     int answered = 0, kept = 0;
     for (int i = 0; i < ECHOFI_COAP_TOKEN_LEN; i++) token[i] = (uint8_t) (bk_rand() >> 4);
     size_t len = echofi_coap_build_get(req, sizeof req, mid, token, path, 2);
-    if (len) req[0] = (uint8_t) ((req[0] & 0xCF) | 0x10); /* NON, como o app */
+    if (len) req[0] = (uint8_t) ((req[0] & 0xCF) | 0x10); /* NON, like the app */
     for (int t = 0; rsp && sock >= 0 && len && t < KIND_TRIES && answered < n; t++) {
         for (int i = 0; i < n; i++) {
             struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(5683)};
@@ -110,7 +110,7 @@ static int only_ac(echofi_found_t *f, int n)
             echofi_rsp_t o;
             if (!udp_poll(sock, rsp, 768, &r, &src)) continue;
             if (echofi_coap_parse(rsp, r, mid, token, &o) != ECHOFI_RSP_DATA || o.code != 205) continue;
-            for (int i = 0; i < n; i++) { /* a resposta pode sair de outra porta do mesmo aparelho */
+            for (int i = 0; i < n; i++) { /* the response may come from another port of the same device */
                 if (kind[i] || inet_addr(f[i].ip) != src.sin_addr.s_addr) continue;
                 kind[i] = echofi_oic_is_ac(o.payload, o.payload_len) ? 1 : 2;
                 answered++;
@@ -123,7 +123,7 @@ static int only_ac(echofi_found_t *f, int n)
     return kept;
 }
 
-/* Busca para a página e o Bluetooth: só ar-condicionado, com o nome guardado no sensor. */
+/* Search for the page and Bluetooth: air conditioners only, with the name stored in the sensor. */
 int ef_scan_json(const char *head, char *out, size_t max)
 {
     echofi_found_t *f = malloc(FOUND_MAX * sizeof *f);

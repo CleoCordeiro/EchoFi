@@ -1,4 +1,4 @@
-/* Entropia, relógio em ms e E/S do mbedTLS sobre sockets do lwip. */
+/* Entropy, clock in ms and mbedTLS I/O over lwip sockets. */
 #include "echofi_app.h"
 
 #if ENABLE_DRIVER_ECHOFI
@@ -6,7 +6,7 @@
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 
-/* ---- entropia: o gerador aleatório do chip (bk_rand), não srand(tempo) ---- */
+/* ---- entropy: the chip's random generator (bk_rand), not srand(time) ---- */
 extern int bk_rand(void);
 int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen)
 {
@@ -18,7 +18,7 @@ int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t 
 
 uint32_t ef_millis(void) { return (uint32_t) (xTaskGetTickCount() * portTICK_PERIOD_MS); }
 
-/* ---- E/S do mbedTLS sobre um socket UDP conectado do lwip ---- */
+/* ---- mbedTLS I/O over a connected lwip UDP socket ---- */
 int ef_net_send(void *ctx, const unsigned char *buf, size_t len)
 {
     int r = send(*(int *) ctx, buf, len, 0);
