@@ -127,11 +127,36 @@ static void settings_load(void)
     }
 }
 
+/* Grava sem remover antes: o LittleFS só troca o conteúdo ao fechar, então falta de espaço ou queda
+ * de energia deixam o arquivo antigo. Até 512 B o arquivo fica junto do diretório, sem ocupar bloco. */
+static int save_small(const char *name, const void *data, int len)
+{
+    lfs_file_t f;
+    init_lfs(1);
+    if (!lfs_present()) return -1;
+    memset(&f, 0, sizeof f);
+    if (lfs_file_open(&lfs, &f, name, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) < 0) return -1;
+    int w = lfs_file_write(&lfs, &f, data, len);
+    int c = lfs_file_close(&lfs, &f);
+    return w == len && c >= 0 ? 0 : -1;
+}
+
+/* Firmware anterior (cache de 16 B) deixava cada um destes num bloco de 4 KB. Regravar libera o bloco. */
+static void shrink_file(const char *name)
+{
+    struct lfs_info info;
+    if (!lfs_present() || lfs_stat(&lfs, name, &info) < 0 || info.size <= 16 || info.size > 512) return;
+    byte *b = LFS_ReadFile(name);
+    if (!b) return;
+    if (save_small(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: não regravou %s", name);
+    free(b);
+}
+
 static int settings_save(void)
 {
     char j[200];
     int n = echofi_settings_to_json(&g_set, j, sizeof j);
-    return n > 0 && LFS_WriteFile(CONFIG_FILE, (const byte *) j, n, false) >= 0;
+    return n > 0 && save_small(CONFIG_FILE, j, n) == 0;
 }
 
 static int file_exists(const char *name)
@@ -695,16 +720,18 @@ static void auth_save(void)
     char *b = malloc(max);
     if (!b) return;
     int n = snprintf(b, max, "%s\n%s\n%s", g_auth->uid, g_auth->refresh, g_auth->id_token);
-    LFS_WriteFile(AUTH_FILE, (const byte *) b, n, false);
+    if (LFS_WriteFile(AUTH_FILE, (const byte *) b, n, false) != n)
+        snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
     free(b);
 }
 
 static int owner_set(const char *uid)
 {
     if (!strcmp(uid, g_owner)) return 0;
-    init_lfs(1);
-    int len = (int) strlen(uid); /* sem espaço o LittleFS devolve erro negativo */
-    if (LFS_WriteFile(OWNER_FILE, (const byte *) uid, len, false) != len) return -1;
+    if (save_small(OWNER_FILE, uid, (int) strlen(uid)) != 0) {
+        snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
+        return -1;
+    }
     snprintf(g_owner, sizeof g_owner, "%s", uid);
     g_sent[0] = 255; /* dono novo: manda o estado atual */
     sent_save();
@@ -1366,6 +1393,10 @@ static void led_wifi_second(void)
 void EchoFi_Init(void)
 {
     settings_load();
+    if (g_rebootReason != 3 && g_rebootReason != 4) { /* não a cada despertar, para poupar a flash */
+        shrink_file(CONFIG_FILE);
+        shrink_file("echofi/nomes.json");
+    }
     door_init();
     led_init();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
