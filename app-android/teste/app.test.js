@@ -223,6 +223,26 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await page.waitForTimeout(4500);
   assert.equal(sensor.log.length, asked, "no dia a dia o app não consulta o sensor");
   // ajuste com o sensor dormindo: vai para o Firebase e fica pendente até o sensor confirmar
+  // firmware que não lê a nuvem (não manda despertares): nada de prometer, e o ar que vale fica à vista
+  onLan = false;
+  await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await tap("Ajustes do sensor");
+  await tap(/^ar-condicionado|Desligado quando/i); await page.locator('[data-a="air"]:not([data-v$="ef44"])').first().click(); await see("Pedido salvo, mas ainda não vale no sensor.");
+  await see("Troca pendente para"); await see("não aplica ajustes pela nuvem"); await see("Desligado agora"); await foto("troca-firmware-antigo");
+  assert.equal((await corpo()).includes("Será aplicado"), false);
+  await tap("Pronto"); await see(/Agora: .* Pendente:/); await back(); await back(); await tap(/^Casa$/);
+  await see("Ajuste pendente no sensor"); await see("Troca pendente: ainda não é desligado"); await tap(/^Todos$/); await see("Vinculado ao sensor"); await foto("casa-troca-pendente");
+  assert.equal((await corpo()).includes("Tudo pronto"), false);
+  assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem("echofi")))).last.di.slice(-4), "ef44", "o que vale não muda sem confirmação");
+  // escrita recusada: nada muda, e o app diz
+  fb.denySettings = true;
+  await tap("Automações"); await tap("Porta aberta, desliga o ar"); await tap("Aumentar tentativas"); await tap("Salvar automação");
+  await see("A conta recusou o ajuste."); fb.denySettings = false;
+  // escolher de novo o ar atual cancela a troca
+  await back(); await tap(/^Casa$/); await tap(/^Porta do escritório|^Porta <b>/); await tap("Ajustes do sensor");
+  await tap(/Desligado quando/); await page.locator('[data-a="air"][data-v$="ef44"]').click(); await see("Ajuste salvo."); await tap("Pronto");
+  assert.equal(fb.db.ajustes.SENSOR1.di.slice(-4), "ef44");
+  await back(); await back(); await tap(/^Casa$/); assert.equal((await corpo()).includes("pendente"), false);
+  fb.set({despertares: 1});
   await back(); await tap(/^Casa$/); await tap("Automações"); await tap("Porta aberta, desliga o ar");
   await tap("Aumentar tentativas"); await tap("Salvar automação"); await see("Será aplicado na próxima vez que a porta abrir ou fechar.");
   await see("Aguardando o sensor"); await foto("ajuste-pendente");

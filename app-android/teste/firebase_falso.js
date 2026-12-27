@@ -35,7 +35,7 @@ class Firebase {
   }
   settings(sensor, values) {
     const s = this.db.sensores[sensor];
-    if (!s || !this.account || s.dono !== this.account.uid) throw "denied";
+    if (this.denySettings || !s || !this.account || s.dono !== this.account.uid) throw "denied";
     this.db.ajustes[sensor] = values;
     setTimeout(() => this.sendSettings(), 20);
     return null;
