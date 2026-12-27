@@ -133,3 +133,28 @@ int echofi_settings_from_json(echofi_settings_t *s, const char *json)
     *s = t;
     return 0;
 }
+
+static int get_pin(const char *json, const char *key, uint32_t mask, int *pin)
+{
+    unsigned u;
+    int f;
+    if (get_uint(json, key, &u, &f) < 0) return -1;
+    if (!f) return 0;
+    if (u == ECHOFI_PIN_NONE) { *pin = -1; return 0; }
+    if (u > 31 || !((mask >> u) & 1)) return -1;
+    *pin = (int) u;
+    return 0;
+}
+
+int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask)
+{
+    echofi_pins_t t = *p;
+    unsigned u;
+    int f;
+    if (get_pin(json, "door_pin", mask, &t.door) < 0 || get_pin(json, "btn_pin", mask, &t.btn) < 0) return -1;
+    if (get_uint(json, "door_pull", &u, &f) < 0) return -1;
+    if (f) { if (u > 2) return -1; t.pull = (int) u; }
+    if (t.door >= 0 && t.door == t.btn) return -1;
+    *p = t;
+    return 0;
+}

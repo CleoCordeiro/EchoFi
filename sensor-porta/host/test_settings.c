@@ -54,6 +54,20 @@ int main(void)
     CHECK(memcmp(&r, &before, sizeof r) == 0);
     CHECK(echofi_settings_from_json(&r, "{\"di\": \"\", \"ip\": \"\"}") == 0 && r.di[0] == 0);
 
+    /* pinos do ímã e do botão */
+    uint32_t mask = 0x15F3C3C3u; /* sem P10/P11 */
+    echofi_pins_t q = {-1, -1, 1};
+    CHECK(echofi_pins_from_json(&q, "{\"wait_s\":60}", mask) == 0 && q.door == -1 && q.btn == -1 && q.pull == 1);
+    CHECK(echofi_pins_from_json(&q, "{\"door_pin\":8,\"btn_pin\":20}", mask) == 0 && q.door == 8 && q.btn == 20);
+    CHECK(echofi_pins_from_json(&q, "{\"door_pull\":2}", mask) == 0 && q.door == 8 && q.pull == 2);
+    CHECK(echofi_pins_from_json(&q, "{\"door_pin\":20,\"btn_pin\":8}", mask) == 0 && q.door == 20 && q.btn == 8); /* troca */
+    CHECK(echofi_pins_from_json(&q, "{\"door_pin\":8}", mask) == -1);   /* já é o botão */
+    CHECK(echofi_pins_from_json(&q, "{\"door_pin\":10}", mask) == -1);  /* serial */
+    CHECK(echofi_pins_from_json(&q, "{\"door_pin\":32}", mask) == -1);
+    CHECK(echofi_pins_from_json(&q, "{\"door_pull\":3}", mask) == -1);
+    CHECK(q.door == 20 && q.btn == 8 && q.pull == 2);
+    CHECK(echofi_pins_from_json(&q, "{\"btn_pin\":255}", mask) == 0 && q.btn == -1);
+
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;
 }

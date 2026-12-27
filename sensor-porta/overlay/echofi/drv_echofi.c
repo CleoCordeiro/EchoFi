@@ -534,17 +534,82 @@ static int echofi_http(http_request_t *r)
 static char g_wifi_ssid[33], g_wifi_pass[64]; /* guardado até o SAVE */
 static int g_wifi_staged;
 
+/* Pinos que existem no BK7231N e no BK7238, menos P10/P11 (a serial de gravação). */
+#define PIN_MASK 0x15F3C3C3u /* 0,1,6-9,14-17,20-24,26,28 */
+static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
+                                 IOR_DoorSensorWithDeepSleep_pd}; /* na ordem de echofi_pins_t.pull */
+
+static int is_button(int role)
+{
+    return role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n;
+}
+
+static echofi_pins_t pins_get(void)
+{
+    echofi_pins_t p = {-1, -1, 1};
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int role = PIN_GetPinRoleForPinIndex(i);
+        if (p.btn < 0 && is_button(role)) p.btn = i;
+        for (int k = 0; k < 3; k++)
+            if (p.door < 0 && role == DOOR_ROLES[k]) { p.door = i; p.pull = k; }
+    }
+    return p;
+}
+
+static void pins_apply(const echofi_pins_t *p)
+{
+    echofi_pins_t old = pins_get();
+    if (old.door == p->door && old.btn == p->btn && old.pull == p->pull) return;
+    /* tira os papéis antigos (de todos os pinos) antes de pôr os novos: os dois podem trocar de lugar */
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int role = PIN_GetPinRoleForPinIndex(i), door = 0;
+        for (int k = 0; k < 3; k++) door |= role == DOOR_ROLES[k];
+        if ((door && (i != p->door || role != DOOR_ROLES[p->pull])) || (is_button(role) && i != p->btn))
+            PIN_SetPinRoleForPinIndex(i, IOR_None);
+    }
+    if (p->door >= 0) PIN_SetPinRoleForPinIndex(p->door, DOOR_ROLES[p->pull]);
+    if (p->btn >= 0 && p->btn != old.btn) PIN_SetPinRoleForPinIndex(p->btn, IOR_Button);
+    CFG_Save_SetupTimer();
+    g_pin = -1;
+    door_pin_setup();
+}
+
+/* Níveis de todos os pinos: o app compara leituras enquanto a pessoa mexe no ímã ou no botão.
+ * Os pinos sem função viram entrada com a puxada pedida (o reinício desfaz). */
+static int ble_pins(void *ctx, int pull, char *out, size_t max)
+{
+    (void) ctx;
+    static int cur;
+    uint32_t level = 0;
+    if (cur != pull) {
+        for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+            if (!((PIN_MASK >> i) & 1) || PIN_GetPinRoleForPinIndex(i) != IOR_None) continue;
+            if (pull == 2) HAL_PIN_Setup_Input_Pulldown(i);
+            else HAL_PIN_Setup_Input_Pullup(i);
+        }
+        cur = pull;
+        rtos_delay_milliseconds(10);
+    }
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
+        if (((PIN_MASK >> i) & 1) && HAL_PIN_ReadDigitalInput(i)) level |= 1u << i;
+    int n = snprintf(out, max, "{\"ok\":true,\"mask\":%u,\"level\":%u,\"pull\":%d}", (unsigned) PIN_MASK, (unsigned) level, pull);
+    return (n < 0 || (size_t) n >= max) ? -1 : n;
+}
+
 static int ble_get_state(void *ctx, char *out, size_t max)
 {
     (void) ctx;
     char cfgj[200], ssid[72];
+    echofi_pins_t pins = pins_get();
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
     int n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
+                     "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
                      "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
-                     g_wifi_staged ? "true" : "false", cfgj, file_exists("echofi/client.pem") ? "true" : "false",
+                     g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
+                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), file_exists("echofi/client.pem") ? "true" : "false",
                      file_exists("echofi/client.key") ? "true" : "false",
                      g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
                      file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
@@ -588,7 +653,11 @@ static int ble_set_wifi(void *ctx, const char *ssid, const char *pass)
 static int ble_set_cfg(void *ctx, const char *json)
 {
     (void) ctx;
-    return (echofi_settings_from_json(&g_set, json) == 0 && settings_save()) ? 0 : -1;
+    echofi_pins_t pins = pins_get();
+    if (echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
+    if (echofi_settings_from_json(&g_set, json) != 0 || !settings_save()) return -1;
+    pins_apply(&pins);
+    return 0;
 }
 
 static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
@@ -644,7 +713,7 @@ static void ble_exit(void *ctx)
 /* send, id, seconds_left e exit_ ficam por conta de echofi_ble.c (exit_ chama este antes) */
 static const efb_host_t g_ble_host = {NULL, NULL, NULL, ble_get_state, ble_set_wifi, ble_set_cfg, ble_put_file,
                                       ble_scan, ble_test, ble_save, ble_exit, NULL,
-                                      ble_get_pass, ble_set_pass, ble_random};
+                                      ble_get_pass, ble_set_pass, ble_random, ble_pins};
 
 static void ble_start(void)
 {
@@ -660,12 +729,26 @@ static int button_pressed(void)
 {
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int role = PIN_GetPinRoleForPinIndex(i);
-        if (role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n) {
+        if (is_button(role)) {
             int v = HAL_PIN_ReadDigitalInput(i);
             if (BTN_ShouldInvert(i) ? v : !v) return 1;
         }
     }
     return 0;
+}
+
+/* Abre o Bluetooth sozinho, uma vez por boot: sempre que a pilha é posta (é o jeito de voltar a
+ * configurar sem depender do botão) e, depois de um reinício pedido, só se ainda falta configurar.
+ * Travamento e deep sleep (ímã, relógio) nunca abrem. Aos 8 s e não depois dos 30 s: se o Bluetooth
+ * derrubar a placa, o OpenBeken conta boots curtos e, após alguns, sobe no modo de segurança. */
+#define BLE_AUTO_S 8
+static void ble_auto(void)
+{
+    static int s;
+    if (s >= BLE_AUTO_S || ++s < BLE_AUTO_S) return;
+    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !file_exists("echofi/client.pem") ||
+                  !file_exists("echofi/client.key");
+    if (g_rebootReason == 0 || (g_rebootReason == 1 && missing)) ble_start();
 }
 
 static commandResult_t CMD_Ble(const void *context, const char *cmd, const char *args, int flags)
@@ -716,6 +799,7 @@ void EchoFi_OnEverySecond(void)
     door_second();
 #if ECHOFI_BLE
     static int held;
+    ble_auto();
     if (EchoFiBle_Active()) {
         held = 0;
     } else if (button_pressed()) {

@@ -63,24 +63,26 @@ Do ganho sobre o lean anterior: páginas e REST (−25 KB), comandos e log (−2
 
 ## Configuração por Bluetooth LE
 
-> Por enquanto **só no BK7231N**. No BK7238 (T1-U-HL) o build sai sem Bluetooth e a configuração é pela página Wi-Fi; `ECHOFI_BLE=1` com `bk7238` dá erro de propósito, porque a cola com a pilha BLE do SDK dele ainda não foi feita.
+> Vale para o BK7238 (T1-U-HL) e o BK7231N. **Ainda não testado no aparelho.**
 
-O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para um app Android futuro: **desligado no dia a dia, liga ao segurar o botão por 5 s**, fica ativo ~5 min e desliga. Protocolo GATT, senha (de fábrica `echofi`, trocável pelo app) e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
+O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para um app Android futuro: **abre sozinho ~8 s depois de pôr as pilhas** (é a primeira configuração), ou ao segurar o botão por 5 s; fica ativo ~5 min e desliga. No dia a dia fica desligado. O app também descobre os pinos do ímã e do botão. Protocolo GATT, senha (de fábrica `echofi`, trocável pelo app) e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
 
 | | Flash | RAM estática |
 |---|---|---|
 | lean BK7231N sem BLE (`ECHOFI_BLE=0`) | 607.332 B | 107.431 B |
-| **lean BK7231N com BLE (padrão)** | 798.028 B | 131.271 B |
+| **lean BK7231N com BLE (padrão)** | 801.540 B | 131.383 B |
+| lean BK7238 sem BLE (`ECHOFI_BLE=0`) | 583.264 B | 74.696 B |
+| **lean BK7238 com BLE (padrão)** | 789.646 B | 83.390 B |
 
 A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap real que sobra para o DTLS só se mede no aparelho. Plano B se faltar memória: `ECHOFI_BLE=0` e a página Wi-Fi.
 
 ## Página de configuração
 
-`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver inicia sozinho quando há um pino de ímã; sem ele, `startDriver EchoFi`). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã; as pilhas continuam "sem leitura".
+`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver sempre inicia sozinho). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã; as pilhas continuam "sem leitura".
 
 ## Porta, sono e ar
 
-1. Em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi nesse caso. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
+1. Em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O mais simples é escolher pelo Bluetooth (`PINS` e `CFG`). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi, que inicia sempre. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
 2. Porta fechada: dorme até o ímã mudar. Porta aberta: dorme `wait_s` (180 s) e acorda; se ainda estiver aberta, conecta no Wi-Fi e desliga o ar. Se falhar, tenta de novo depois de `retry_s`, até `max_tries`.
 3. O comando só vai para o aparelho cujo `di` é o configurado. Se o endereço mudou, procura pelo `di` e guarda o novo.
 4. Só dorme depois de configurado (ar, certificado e chave). **Sem configurar fica acordado e gasta as pilhas.** Ao ligar ou reiniciar fica 10 minutos acordado para configurar; página ou Bluetooth em uso e atualização por Wi-Fi também seguram o sono.
@@ -106,7 +108,8 @@ Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
 ## BK7238 (T1-U-HL) — medidas do build (lean 27/12, full 26/12)
 | | app .bin | flash completo (QIO) | RAM estática |
 |---|---|---|---|
-| lean (sem Bluetooth, com os cortes de flash) | 582.712 B | 1.253.376 B | 74.704 B |
+| lean (padrão, com Bluetooth) | 789.646 B | 1.253.376 B | 83.390 B |
+| lean sem Bluetooth (`ECHOFI_BLE=0`) | 583.264 B | 1.253.376 B | 74.696 B |
 | full | 754.496 B | 1.253.376 B | 92.840 B |
 
 Toolchain 64-bit (gcc 15.2 do próprio SDK, sem libs i386). O SDK injeta `-DMBEDTLS_CONFIG_FILE=tls_config.h`; o `echofi.mk` troca por `echofi_mbedtls_config.h` só nos objetos do mbedTLS 2.28.5 e do EchoFi. Gravação: `docs/gravar-t1-u-hl.md`. Ainda sem teste no aparelho.

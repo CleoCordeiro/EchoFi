@@ -404,6 +404,11 @@ int efb_poll(efb_t *p)
             if (p->h->scan(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
             else reply_str(p, op, p->tx);
             break;
+        case EFB_OP_PINS: /* [puxada], opcional */
+            if (n > 1 || (n == 1 && d[0] != 1 && d[0] != 2)) reply_err(p, op, "bad_arg");
+            else if (p->h->pins(p->h->ctx, n ? d[0] : 1, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
+            else reply_str(p, op, p->tx);
+            break;
         case EFB_OP_TEST: {
             int r = p->h->test(p->h->ctx);
             if (r == 0) reply_ok(p, op);

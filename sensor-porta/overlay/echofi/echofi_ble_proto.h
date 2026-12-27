@@ -39,6 +39,7 @@ enum {
     EFB_OP_EXIT = 0x0B,       /* encerra a sessão sem aplicar o Wi-Fi */
     EFB_OP_AUTH = 0x0C,       /* carga: HMAC-SHA256(senha, nonce do HELLO), 32 bytes */
     EFB_OP_SETPASS = 0x0D,    /* carga: len(1) + nova senha (len bytes) XOR keystream; só depois do AUTH */
+    EFB_OP_PINS = 0x0E, /* níveis dos pinos, para descobrir o do ímã e o do botão */
     EFB_OP_UNKNOWN = 0xFF
 };
 enum { EFB_SLOT_PEM = 1, EFB_SLOT_KEY = 2 };
@@ -59,6 +60,7 @@ typedef struct {
     int (*get_pass)(void *ctx, char *out, size_t max);   /* senha guardada (texto); 0 = nenhuma (vale a de fábrica) */
     int (*set_pass)(void *ctx, const char *pass);        /* guarda a nova senha; 0 = ok */
     void (*random)(void *ctx, uint8_t *out, size_t n);   /* bytes aleatórios (nonces) */
+    int (*pins)(void *ctx, int pull, char *out, size_t max); /* níveis dos pinos em JSON; pull: 1 = para cima, 2 = para baixo */
 } efb_host_t;
 
 typedef struct {

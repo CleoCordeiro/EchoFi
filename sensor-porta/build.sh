@@ -48,12 +48,16 @@ if [ "$CHIP" = bk7231n ]; then
   # o SDK é um submódulo: volta ao original antes de qualquer remendo nosso
   SYSCFG="$SRC/sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sys_config.h"
   git -C "$SRC/sdk/OpenBK7231N" checkout -q -- "${SYSCFG#$SRC/sdk/OpenBK7231N/}"
+else
+  SDK38="$SRC/sdk/beken_freertos_sdk"
+  [ -e "$SDK38/.git" ] || git -C "$SRC" submodule update --init --depth=1 sdk/beken_freertos_sdk
+  SYSCFG="$SDK38/beken378/app/config/sys_config_bk7238.h"
+  git -C "$SDK38" checkout -q -- beken378/app/config/sys_config_bk7238.h beken378/app/app.c
 fi
 
 if [ "$MODE" = lean ]; then
-  # 0) Bluetooth LE de configuração (docs/ble-gatt.md): ligado por padrão no bk7231n. ECHOFI_BLE=0 tira o BLE
+  # 0) Bluetooth LE de configuração (docs/ble-gatt.md): ligado por padrão. ECHOFI_BLE=0 tira o BLE
   # do SDK (libera ~20 KB de RAM estática) e fica só a página Wi-Fi. Nenhum dos dois foi testado no aparelho.
-  # No bk7238 a cola BLE (echofi_ble.c) ainda não foi portada para o SDK desse chip: só a página Wi-Fi.
   if [ "$CHIP" = bk7231n ]; then
     BLE="${ECHOFI_BLE:-1}"
     if [ "$BLE" = 0 ]; then
@@ -63,8 +67,17 @@ if [ "$MODE" = lean ]; then
       grep -q '^#define CFG_SUPPORT_BLE[[:space:]]*1' "$SYSCFG"
     fi
   else
-    BLE="${ECHOFI_BLE:-0}"
-    if [ "$BLE" != 0 ]; then echo "ECHOFI_BLE=1 ainda não existe no bk7238" >&2; exit 2; fi
+    BLE="${ECHOFI_BLE:-1}"
+    if [ "$BLE" != 0 ]; then
+      # o SDK já traz um bloco pronto (CFG_SUPPORT_BLE 1, 1 conexão), desligado por "#if 0//BTPROXY"
+      sed -i 's|^#if 0//BTPROXY|#if 1//BTPROXY|' "$SYSCFG"
+      grep -q '^#if 1//BTPROXY' "$SYSCFG"
+      # e sobe a pilha em todo boot; aqui quem chama ble_entry() é o EchoFiBle_Start (botão)
+      APPC="$SDK38/beken378/app/app.c"
+      sed -i -E 's|^([[:space:]]*)ble_entry\(\);|\1/* EchoFi: ble_entry() só em EchoFiBle_Start */|' "$APPC"
+      grep -q 'EchoFi: ble_entry() só em EchoFiBle_Start' "$APPC"
+      if grep -qE '^[[:space:]]*ble_entry\(\);' "$APPC"; then echo "ble_entry() ainda no boot" >&2; exit 1; fi
+    fi
   fi
   # 1) nossos arquivos entram em src/ (o SDK compila tudo que está em src/)
   cp "$HERE/overlay/obk_echofi.h" "$SRC/src/obk_echofi.h"
@@ -215,11 +228,13 @@ def wifi_fast(s):
 patch(root + "/src/user_main.c", wifi_fast)
 
 def door_driver(s):
-    # com pino do ímã, o OpenBeken inicia o driver DoorSensor, que dorme e publica por conta
-    # própria. Aqui quem cuida da porta é o driver EchoFi: inicia ele no lugar.
-    a = 'DRV_StartDriver("DoorSensor");'
-    assert s.count(a) == 1, "user_main.c mudou: início do DoorSensor"
-    return s.replace(a, 'DRV_StartDriver("EchoFi");')
+    # O OpenBeken inicia o driver DoorSensor quando há um pino do ímã. Aqui o EchoFi entra no
+    # lugar dele e sobe sempre: sem pino ainda, é ele que abre o Bluetooth para configurar.
+    a = re.compile(r'if \(\(PIN_FindPinIndexForRole\(IOR_DoorSensorWithDeepSleep, -1\) != -1\)[^{;]*\{\s*'
+                   r'DRV_StartDriver\("DoorSensor"\);\s*\}')
+    s, n = a.subn('DRV_StartDriver("EchoFi");', s)
+    assert n == 1, "user_main.c mudou: início do DoorSensor"
+    return s
 patch(root + "/src/user_main.c", door_driver)
 
 def default_flags(s):

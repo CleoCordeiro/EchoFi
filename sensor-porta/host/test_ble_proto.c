@@ -36,8 +36,9 @@ static char g_stored[40];
 static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o, g_stored); return (int) strlen(g_stored); }
 static int h_setpass(void *c, const char *pw) { (void) c; strcpy(g_stored, pw); return 0; }
 static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; static uint8_t ctr = 1; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) (ctr++ * 37 + 11); }
+static int h_pins(void *c, int pull, char *o, size_t m) { (void) c; return snprintf(o, m, "{\"ok\":true,\"pull\":%d}", pull); }
 static const efb_host_t H = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send,
-                             h_getpass, h_setpass, h_rand};
+                             h_getpass, h_setpass, h_rand, h_pins};
 
 /* manda um quadro [op][carga] em pedaços de 19 bytes de dados */
 static void send_frame(efb_t *p, uint8_t op, const void *pl, size_t n)
@@ -306,6 +307,18 @@ int main(void)
     read_reply(j, sizeof j);
     assert(efb_poll(&p) == 1);
     assert(read_reply(j, sizeof j) == 0xFF && strstr(j, "busy"));
+
+    /* pinos: a puxada é opcional e só pode ser 1 ou 2; sem senha, nada */
+    call(&p, EFB_OP_PINS, NULL, 0, j, sizeof j);
+    assert(!strcmp(j, "{\"ok\":true,\"pull\":1}"));
+    call(&p, EFB_OP_PINS, "\2", 1, j, sizeof j);
+    assert(!strcmp(j, "{\"ok\":true,\"pull\":2}"));
+    call(&p, EFB_OP_PINS, "\3", 1, j, sizeof j);
+    assert(strstr(j, "bad_arg"));
+    p.authed = 0;
+    call(&p, EFB_OP_PINS, NULL, 0, j, sizeof j);
+    assert(strstr(j, "\"ok\":false"));
+    p.authed = 1;
 
     /* salvar e sair */
     call(&p, EFB_OP_SAVE, NULL, 0, j, sizeof j);

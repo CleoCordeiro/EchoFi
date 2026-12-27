@@ -1,13 +1,14 @@
 # Configuração por Bluetooth LE (protocolo GATT)
 
-O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE, pensando num app Android futuro. Este documento é o contrato: o app só precisa seguir o que está aqui. **Nada disto foi testado no aparelho** (o TYWI-04 ainda não chegou); o protocolo foi testado no PC contra o mesmo código do firmware (veja "Testar no PC").
+O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE, pensando num app Android futuro. Este documento é o contrato: o app só precisa seguir o que está aqui. **Nada disto foi testado no aparelho** (nem a abertura automática, nem a descoberta de pinos); o protocolo foi testado no PC contra o mesmo código do firmware (veja "Testar no PC").
 
-> Vale só para o BK7231N por enquanto. O build do BK7238 (T1-U-HL) sai sem Bluetooth.
+> Vale para o BK7238 (T1-U-HL, o sensor) e o BK7231N: o protocolo é o mesmo.
 
 ## Quando o Bluetooth fica ligado
 
-- **Desligado no dia a dia.** Não sobe no boot: o rádio e a tarefa do BLE só começam quando alguém pede.
-- **Acionado pelo botão:** com o sensor acordado, segurar o botão (pino com função `Button` na configuração de pinos do OpenBeken) por **5 s seguidos**. Também liga com o comando `EchoFiBle` (console/UART).
+- **Sozinho ao pôr as pilhas:** ~8 s depois de ligar a energia, sempre. Também depois de um reinício comum, enquanto faltar Wi-Fi, ar, pino do ímã ou certificado. É assim que se faz a primeira configuração: não depende do botão.
+- **Desligado no dia a dia.** Quando o sensor acorda do deep sleep (ímã ou timer), o Bluetooth não sobe.
+- **Pelo botão, depois de descoberto o pino dele:** com o sensor acordado, segurar o botão (pino com função `Button` na configuração de pinos do OpenBeken) por **5 s seguidos**. Também liga com o comando `EchoFiBle` (console/UART).
 - **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
 - Enquanto está ativo, o driver mantém o sensor acordado, para o deep sleep não cortar a sessão.
 - **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Para configurar de novo, reinicie (o deep sleep já reinicia o aparelho).
@@ -15,7 +16,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 
 ## Segurança: senha do Bluetooth
 
-Não há pareamento do BLE; a proteção é uma **senha própria** do sensor, em cima da janela aberta pelo botão.
+Não há pareamento do BLE; a proteção é uma **senha própria** do sensor, em cima da janela curta em que o Bluetooth fica ligado.
 
 - **Senha de fábrica: `echofi`.** Enquanto for essa, `GET` mostra `pass_default: true` e o app deve mandar o usuário trocá-la (`SETPASS`). A nova senha (4 a 31 caracteres ASCII imprimíveis) fica em `echofi_ble_pass` no LittleFS. Para voltar à de fábrica: comando `EchoFiBle resetpass` na UART (ou apagar a configuração do sensor).
 - **Sem autenticar só funcionam `HELLO`, `AUTH` e `EXIT`**; o resto responde `{"ok":false,"err":"auth"}`.
@@ -54,9 +55,9 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | op | Nome | Carga do pedido | Resposta (além de `ok`) |
 |---|---|---|---|
 | 0x01 | `HELLO` | 1 byte: versão do app (1) | `proto` (1), `id` ("AB12"), `nonce` (hex, para o `AUTH`), `authed`, `file_max` (3072), `data_max` (400), `left` (segundos até desligar) |
-| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries,door_inv}`, `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
+| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries,door_inv}`, `pins{door,btn,pull,level}` (`-1` = sem pino; `level` é o nível atual do ímã), `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
 | 0x03 | `WIFI` | `ssid` `0x00` `senha` (ssid 1-32 bytes; senha vazia = rede aberta, ou 8-63 bytes) | só guarda; vale no `SAVE` |
-| 0x04 | `CFG` | JSON de até 255 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10), `door_inv` (0/1; 1 = pino em nível alto com a porta fechada) | grava na hora (`echofi_config.json`) |
+| 0x04 | `CFG` | JSON de até 259 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10), `door_inv` (0/1; 1 = pino em nível alto com a porta fechada), `door_pin` e `btn_pin` (número do GPIO; 255 = nenhum), `door_pull` (0 nenhuma, 1 para cima, 2 para baixo) | grava na hora (`echofi_config.json`) |
 | 0x05 | `FILE_BEGIN` | `slot`(1 byte: 1 = `client.pem`, 2 = `client.key`) `total`(u16 LE, ≤ 3072) `crc32`(u32 LE, o mesmo do zlib) | prepara |
 | 0x06 | `FILE_DATA` | `offset`(u16 LE, tem que ser sequencial) + até 400 bytes | |
 | 0x07 | `FILE_END` | — | confere tamanho e CRC e grava em `echofi/client.pem` ou `.key` |
@@ -66,10 +67,21 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | 0x0B | `EXIT` | — | encerra a sessão; descarta o Wi-Fi guardado |
 | 0x0C | `AUTH` | 32 bytes: HMAC-SHA256(senha, nonce do `HELLO`) | `n2` (hex), `default` (ainda é a senha de fábrica?); erro: `auth` + `left` (tentativas) |
 | 0x0D | `SETPASS` | `len`(1 byte, 4-31) + nova senha XOR keystream (veja Segurança) | novo `n2` |
+| 0x0E | `PINS` | opcional, 1 byte: puxada durante a leitura (1 para cima, 2 para baixo) | `mask` (GPIOs que podem ser lidos, um bit por pino), `level` (nível de cada um), `pull` |
 
 Códigos de erro: `auth` (não autenticado ou senha errada), `bad_arg`, `bad_len`, `frame`, `busy`, `state` (sem arquivo aberto), `offset`, `short`, `crc`, `too_big`, `no_mem`, `fs`, `fail`, `bad_state` (`TEST` sem ar escolhido), `op`.
 
-Ordem típica de um app: `HELLO` → `AUTH` → (`SETPASS`) → `GET` → `WIFI` → `SCAN` → `CFG` com o `di` escolhido → `FILE_*` (pem e key) → `TEST` → `GET` até `test.state` = `done` → `SAVE`.
+Ordem típica de um app: `HELLO` → `AUTH` → (`SETPASS`) → `GET` → `PINS` (se `pins.door` for -1) → `WIFI` → `SCAN` → `CFG` com o `di` escolhido → `FILE_*` (pem e key) → `TEST` → `GET` até `test.state` = `done` → `SAVE`.
+
+## Descobrir os pinos do ímã e do botão
+
+O pino do ímã e o do botão deste sensor não são conhecidos, então o app os descobre com a pessoa:
+
+1. Mandar `PINS` com puxada 1 várias vezes por segundo e pedir para aproximar e afastar o ímã. O bit de `level` que muda junto é o `door_pin`. Se nenhum mudar, repetir com puxada 2.
+2. Fazer o mesmo apertando o botão: o bit que muda é o `btn_pin`.
+3. Mandar `CFG` com `door_pin`, `btn_pin`, `door_pull` e `door_inv` (1 se o nível ficou alto com a porta fechada).
+
+`PINS` só lê, nunca aciona saída. Ficam de fora os GPIOs da serial de gravação (P10 e P11). Um pino que oscila sozinho não serve: confirme repetindo o movimento. Na ferramenta: `python3 tools/echofi_ble.py pins 10 1` lê por 10 s e lista em `changed` os que mudaram.
 
 ## Testar no PC
 
@@ -77,11 +89,11 @@ Sem aparelho e sem Bluetooth no PC, contra o **mesmo código do protocolo do fir
 
 ```bash
 make -C host test_ble_proto ble_sim && host/test_ble_proto        # testes do protocolo (também em `make -C host check`)
-python3 tools/echofi_ble.py --sim run "hello" "get" "wifi Casa senha12345" \
+python3 tools/echofi_ble.py --sim run "get" "pins 1" "wifi Casa senha12345" \
     'cfg {"di":"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22","wait_s":180}' "cert client.pem client.key" "air-scan" "test" "get" "save"
 ```
 
-Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): segure o botão por 5 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta entra sozinha com a senha (`--password`, de fábrica `echofi`; `passwd NOVA` troca; no simulador, `--sim-password` define a inicial). Ela é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.login`/`set_password` a senha e `Client.send_file` o envio de arquivo.
+Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): tire e ponha as pilhas, espere ~10 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta entra sozinha com a senha (`--password`, de fábrica `echofi`; `passwd NOVA` troca; no simulador, `--sim-password` define a inicial). Ela é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.login`/`set_password` a senha e `Client.send_file` o envio de arquivo.
 
 ## Custo (build de 23/12/2026, gcc 4.9.3 do SDK)
 
@@ -90,4 +102,6 @@ Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): segure o botão
 | lean sem BLE (`ECHOFI_BLE=0`) | 607.332 B | 107.431 B |
 | lean com BLE de configuração (padrão) | **798.028 B** (+190.696) | **131.271 B** (+23.840) |
 
-A pilha BLE do SDK (`libble.a`, `rwip`) responde por quase tudo: ~175 KB de flash e ~20 KB de RAM; o nosso código (protocolo + cola) são ~3,5 KB de flash. A partição de aplicação do BK7231N tem 1156 KB, então cabe. **O heap livre real (e se o handshake DTLS cabe junto com o BLE) só se mede no aparelho**: durante uma sessão BLE há ainda a tarefa do BLE (4 KB de pilha), a nossa (6 KB) e ~1,3 KB do protocolo; fora da sessão o custo é só a RAM estática. Se faltar heap, `ECHOFI_BLE=0 ./build.sh lean` tira o BLE e fica a página Wi-Fi.
+A pilha BLE do SDK (`libble.a`, `rwip`) responde por quase tudo: ~175 KB de flash e ~20 KB de RAM; o nosso código (protocolo + cola) são ~3,5 KB de flash. A partição de aplicação do BK7231N tem 1156 KB, então cabe. **O heap livre real (e se o handshake DTLS cabe junto com o BLE) só se mede no aparelho**: durante uma sessão BLE há ainda a tarefa do BLE (4 KB de pilha), a nossa (6 KB) e ~1,3 KB do protocolo; fora da sessão o custo é só a RAM estática. No BK7238 (T1-U-HL): ~206 KB de flash e ~8,7 KB de RAM estática (app de 789.646 B).
+
+Se faltar heap, `ECHOFI_BLE=0 ./build.sh lean` tira o BLE e fica a página Wi-Fi.

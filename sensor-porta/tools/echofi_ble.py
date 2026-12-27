@@ -29,6 +29,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 import zlib
 
 SERVICE = "e5c0f100-7b0e-4f6c-9a3d-0e6b3e8d1f00"
@@ -39,7 +40,7 @@ CHUNK = 20
 FILE_DATA_MAX = 400
 
 OPS = {"hello": 1, "get": 2, "wifi": 3, "cfg": 4, "file_begin": 5, "file_data": 6,
-       "file_end": 7, "scan": 8, "test": 9, "save": 10, "exit": 11, "auth": 12, "setpass": 13}
+       "file_end": 7, "scan": 8, "test": 9, "save": 10, "exit": 11, "auth": 12, "setpass": 13, "pins": 14}
 DEFAULT_PASS = "echofi"
 
 
@@ -202,6 +203,15 @@ async def run_command(c: Client, argv):
         return await c.call(OPS["wifi"], ssid.encode() + b"\0" + pw.encode())
     if cmd == "cfg":
         return await c.call(OPS["cfg"], args[0].encode())
+    if cmd == "pins":  # pins [segundos] [1|2]: mostra os pinos que mudam enquanto você mexe no ímã ou no botão
+        secs, pull = float(args[0]) if args else 10.0, bytes([int(args[1])]) if len(args) > 1 else b""
+        r = first = await c.call(OPS["pins"], pull)
+        moved, end = 0, time.monotonic() + secs
+        while r.get("ok") and time.monotonic() < end:
+            moved |= r["level"] ^ first["level"]
+            await asyncio.sleep(0.2)
+            r = await c.call(OPS["pins"], pull)
+        return {**r, "changed": [i for i in range(32) if moved >> i & 1]}
     if cmd == "cert":
         r = await c.send_file(1, open(args[0], "rb").read())
         return r if not r.get("ok") else await c.send_file(2, open(args[1], "rb").read())

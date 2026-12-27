@@ -1,5 +1,5 @@
-/* Bluetooth LE de configuração (liga só quando o botão é segurado). Cola entre o
- * protocolo (echofi_ble_proto.c, portátil) e o BLE do SDK do BK7231N.
+/* Bluetooth LE de configuração (liga sozinho ao pôr as pilhas e com o botão segurado). Cola entre o
+ * protocolo (echofi_ble_proto.c, portátil) e o BLE do SDK (BK7238 e BK7231N).
  * Só compila com ECHOFI_BLE=1 (padrão do build.sh); sem ele, o driver não chama nada daqui. */
 #ifndef ECHOFI_BLE_H
 #define ECHOFI_BLE_H

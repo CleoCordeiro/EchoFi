@@ -78,6 +78,16 @@ static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o,
 static int h_setpass(void *c, const char *pw) { (void) c; snprintf(g_pw, sizeof g_pw, "%s", pw); fprintf(stderr, "SENHA trocada\n"); return 0; }
 static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) rand(); }
 
+/* a cada leitura o "ímã" (P8) muda de nível, para exercitar a descoberta do pino */
+static int h_pins(void *c, int pull, char *o, size_t m)
+{
+    (void) c;
+    static int k;
+    unsigned mask = 0x15F3C3C3u, lv = pull == 2 ? 0 : mask;
+    if (k++ & 1) lv ^= 1u << 8;
+    return snprintf(o, m, "{\"ok\":true,\"mask\":%u,\"level\":%u,\"pull\":%d}", mask, lv, pull);
+}
+
 static int h_send(void *c, const uint8_t *d, size_t n)
 {
     (void) c;
@@ -93,7 +103,7 @@ int main(int argc, char **argv)
     if (argc > 2) snprintf(g_pw, sizeof g_pw, "%s", argv[2]);
     echofi_settings_defaults(&g_set);
     srand((unsigned) time(NULL) ^ (unsigned) getpid());
-    static const efb_host_t h = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand};
+    static const efb_host_t h = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand, h_pins};
     efb_t *p = malloc(sizeof *p);
     efb_init(p, &h);
     char line[128];

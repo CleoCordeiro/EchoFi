@@ -34,4 +34,16 @@ int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max);
  * resultado for válido; senão s não muda. 0 = ok, -1 = erro. */
 int echofi_settings_from_json(echofi_settings_t *s, const char *json);
 
+/* Pinos do ímã e do botão. Não ficam no arquivo do EchoFi: são funções de pino do OpenBeken. */
+typedef struct {
+    int door; /* -1 = nenhum */
+    int btn;  /* -1 = nenhum */
+    int pull; /* puxada interna do ímã: 0 = nenhuma, 1 = para cima, 2 = para baixo */
+} echofi_pins_t;
+#define ECHOFI_PIN_NONE 255 /* no JSON: "nenhum" */
+
+/* Lê "door_pin", "btn_pin" e "door_pull" (todos opcionais) sobre p. `mask` diz quais pinos
+ * existem e podem ser usados. 0 = ok, -1 = erro (p não muda). */
+int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask);
+
 #endif
