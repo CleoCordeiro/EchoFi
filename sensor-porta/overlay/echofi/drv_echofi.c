@@ -120,13 +120,52 @@ static int file_exists(const char *name)
 }
 
 /* ---- descoberta OCF (multicast + varredura unicast da /24), só leitura ---- */
-typedef struct { char di[37]; char ip[16]; uint16_t port; } found_t;
+#define FOUND_MAX 16       /* aparelhos Samsung na rede, antes de separar os ar-condicionados */
+#define LATE_MS 3000       /* depois da varredura: há ar que leva 2 a 3 s para responder */
+#define KIND_TRIES 3
+#define KIND_WAIT_MS 1500  /* por tentativa de GET /oic/d */
 
-static int discover(found_t *out, int max, const char *want_di)
+/* 1 = chegou um datagrama em até 20 ms. */
+static int udp_poll(int sock, uint8_t *buf, size_t max, size_t *n, struct sockaddr_in *src)
+{
+    struct timeval tv = {0, 20000};
+    fd_set rs;
+    FD_ZERO(&rs);
+    FD_SET(sock, &rs);
+    if (select(sock + 1, &rs, NULL, NULL, &tv) <= 0) return 0;
+    socklen_t sl = sizeof *src;
+    int r = recvfrom(sock, buf, max, 0, (struct sockaddr *) src, &sl);
+    if (r <= 0) return 0;
+    *n = (size_t) r;
+    return 1;
+}
+
+/* Junta as respostas que chegarem em `ms`. Com want_di, só guarda esse e para quando achar. */
+static int collect(int sock, uint32_t ms, echofi_found_t *out, int found, int max, const char *want_di)
+{
+    uint8_t rsp[400];
+    uint32_t end = millis_() + ms;
+    while ((int32_t) (end - millis_()) > 0 && !(want_di && found)) {
+        struct sockaddr_in src;
+        size_t r;
+        echofi_found_t f;
+        if (!udp_poll(sock, rsp, sizeof rsp, &r, &src)) continue;
+        if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, r, f.di, &f.port) != 0 || !f.port) continue;
+        if (want_di && strcmp(f.di, want_di)) continue;
+        int dup = 0;
+        for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
+        if (dup) continue;
+        inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
+        out[found++] = f;
+    }
+    return found;
+}
+
+static int discover(echofi_found_t *out, int max, const char *want_di)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
     if (sock < 0) return 0;
-    uint8_t pkt[64], rsp[400], token[8];
+    uint8_t pkt[64], token[8];
     int found = 0;
     for (int i = 0; i < 8; i++) token[i] = (uint8_t) (bk_rand() >> 4);
     size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token,
@@ -140,40 +179,71 @@ static int discover(found_t *out, int max, const char *want_di)
 
     uint32_t me = ntohl(inet_addr(HAL_GetMyIPString()));
     uint32_t base = me & 0xFFFFFF00u;
-    for (uint32_t first = 1; first < 255; first += 8) {
+    for (uint32_t first = 1; first < 255 && !(want_di && found) && found < max; first += 8) {
         for (int round = 0; round < 2 && me; round++) { /* 1ª rodada resolve o ARP, 2ª entrega */
             for (uint32_t h = first; h < first + 8 && h < 255; h++) {
                 if ((base | h) == me) continue;
                 dst.sin_addr.s_addr = htonl(base | h);
                 sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
             }
-            uint32_t end = millis_() + (round ? 250 : 150);
-            while ((int32_t) (end - millis_()) > 0) {
-                struct timeval tv = {0, 20000};
-                fd_set rs;
-                FD_ZERO(&rs);
-                FD_SET(sock, &rs);
-                if (select(sock + 1, &rs, NULL, NULL, &tv) <= 0) continue;
-                struct sockaddr_in src;
-                socklen_t sl = sizeof src;
-                int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
-                found_t f;
-                if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, (size_t) r, f.di, &f.port) != 0 || !f.port) continue;
-                int dup = 0;
-                for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
-                if (dup) continue;
-                inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
-                out[found++] = f;
-            }
+            found = collect(sock, round ? 250 : 150, out, found, max, want_di);
         }
-        if (want_di && found) {
-            for (int k = 0; k < found; k++) if (!strcmp(out[k].di, want_di)) goto done;
-        }
-        if (found >= max) break;
     }
-done:
+    found = collect(sock, LATE_MS, out, found, max, want_di); /* os lentos do fim da varredura */
     close(sock);
     return found;
+}
+
+/* Deixa em `f` só quem se declara ar-condicionado em GET /oic/d (sem segurança, porta 5683, só
+ * leitura). Pergunta a todos de uma vez; quem não responde fica de fora. */
+static int only_ac(echofi_found_t *f, int n)
+{
+    static const char *const path[] = {"oic", "d"};
+    uint8_t *rsp = malloc(768);
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32], kind[FOUND_MAX] = {0}; /* 0 sem resposta, 1 ar, 2 outro */
+    uint16_t mid = (uint16_t) bk_rand();
+    int answered = 0, kept = 0;
+    for (int i = 0; i < ECHOFI_COAP_TOKEN_LEN; i++) token[i] = (uint8_t) (bk_rand() >> 4);
+    size_t len = echofi_coap_build_get(req, sizeof req, mid, token, path, 2);
+    if (len) req[0] = (uint8_t) ((req[0] & 0xCF) | 0x10); /* NON, como o app */
+    for (int t = 0; rsp && sock >= 0 && len && t < KIND_TRIES && answered < n; t++) {
+        for (int i = 0; i < n; i++) {
+            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(5683)};
+            a.sin_addr.s_addr = inet_addr(f[i].ip);
+            if (!kind[i]) sendto(sock, req, len, 0, (struct sockaddr *) &a, sizeof a);
+        }
+        uint32_t end = millis_() + KIND_WAIT_MS;
+        while ((int32_t) (end - millis_()) > 0 && answered < n) {
+            struct sockaddr_in src;
+            size_t r;
+            echofi_rsp_t o;
+            if (!udp_poll(sock, rsp, 768, &r, &src)) continue;
+            if (echofi_coap_parse(rsp, r, mid, token, &o) != ECHOFI_RSP_DATA || o.code != 205) continue;
+            for (int i = 0; i < n; i++) { /* a resposta pode sair de outra porta do mesmo aparelho */
+                if (kind[i] || inet_addr(f[i].ip) != src.sin_addr.s_addr) continue;
+                kind[i] = echofi_oic_is_ac(o.payload, o.payload_len) ? 1 : 2;
+                answered++;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) if (kind[i] == 1) f[kept++] = f[i];
+    if (sock >= 0) close(sock);
+    free(rsp);
+    return kept;
+}
+
+/* Busca para a página e o Bluetooth: só ar-condicionado, com o nome guardado no sensor. */
+static int scan_json(const char *head, char *out, size_t max)
+{
+    echofi_found_t *f = malloc(FOUND_MAX * sizeof *f);
+    if (!f) return -1;
+    int n = only_ac(f, discover(f, FOUND_MAX, NULL));
+    byte *names = LFS_ReadFile("echofi/nomes.json");
+    int len = echofi_found_to_json(f, n, (const char *) names, head, out, max);
+    free(names);
+    free(f);
+    return len;
 }
 
 /* ---- leitura do ar (tarefa própria: pilha grande) ---- */
@@ -232,9 +302,8 @@ static void air_read_task(beken_thread_arg_t arg)
         goto out;
     }
     if (!t_ip[0]) { /* sem IP guardado: acha pelo di */
-        found_t f[4];
-        int n = discover(f, 4, t_di);
-        for (int k = 0; k < n; k++) if (!strcmp(f[k].di, t_di)) { strcpy(t_ip, f[k].ip); t_port = f[k].port; }
+        echofi_found_t f;
+        if (discover(&f, 1, t_di)) { strcpy(t_ip, f.ip); t_port = f.port; }
         if (!t_ip[0]) { test_set("ar com esse di não apareceu na rede"); goto out; }
     }
     uint32_t t0 = millis_();
@@ -341,12 +410,10 @@ static void air_off_task(beken_thread_arg_t arg)
     byte *key = LFS_ReadFile("echofi/client.key");
     for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2; k++) {
         if (k == 1) {
-            found_t f[4];
-            int n = discover(f, 4, t_di), hit = -1;
-            for (int i = 0; i < n; i++) if (!strcmp(f[i].di, t_di)) hit = i;
-            if (hit < 0) break;
-            strcpy(t_ip, f[hit].ip);
-            t_port = f[hit].port;
+            echofi_found_t f;
+            if (!discover(&f, 1, t_di)) break;
+            strcpy(t_ip, f.ip);
+            t_port = f.port;
         }
         if (air_connect((const char *) cert, (const char *) key) != 0) continue;
         heap_note();
@@ -488,16 +555,9 @@ static int api_state(http_request_t *r)
 
 static int api_scan(http_request_t *r)
 {
-    found_t *f = malloc(6 * sizeof(found_t));
-    char *j = malloc(768);
-    if (!f || !j) { free(f); free(j); return json_reply(r, 500, "{}"); }
-    int n = discover(f, 6, NULL), len = snprintf(j, 768, "{\"found\":[");
-    for (int i = 0; i < n && len < 640; i++)
-        len += snprintf(j + len, 768 - len, "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"Ar-condicionado\"}",
-                        i ? "," : "", f[i].di, f[i].ip, (unsigned) f[i].port);
-    snprintf(j + len, 768 - len, "]}");
+    char *j = malloc(1536);
+    if (!j || scan_json("{", j, 1536) < 0) { free(j); return json_reply(r, 500, "{}"); }
     json_reply(r, 200, j);
-    free(f);
     free(j);
     return 0;
 }
@@ -706,15 +766,7 @@ static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
 static int ble_scan(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    found_t *f = malloc(5 * sizeof(found_t));
-    if (!f) return -1;
-    int n = discover(f, 5, NULL), len = snprintf(out, max, "{\"ok\":true,\"found\":[");
-    for (int i = 0; i < n && len + 120 < (int) max; i++)
-        len += snprintf(out + len, max - len, "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u}", i ? "," : "", f[i].di, f[i].ip,
-                        (unsigned) f[i].port);
-    len += snprintf(out + len, max - len, "]}");
-    free(f);
-    return len < (int) max ? len : -1;
+    return scan_json("{\"ok\":true,", out, max);
 }
 
 static int ble_test(void *ctx)

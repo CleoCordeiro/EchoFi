@@ -248,7 +248,8 @@ def button_wake(s):
     a = "\t\tif (g_cfg.pins.roles[i] == IOR_DoorSensorWithDeepSleep\n\t\t\t|| g_cfg.pins.roles[i] == IOR_DoorSensorWithDeepSleep_NoPup\n"
     f = s.index("void PINS_BeginDeepSleepWithPinWakeUp(")
     assert s.count(a, f) == 1, "new_pins.c mudou: pinos que acordam do deep sleep"
-    b = "\t\t\t|| g_cfg.pins.roles[i] == IOR_Button\n"
+    # sem relógio legível no sono, acordar pelo botão recomeçaria os 3 min: com o timer armado, só ímã e timer
+    b = "\t\t\t|| (g_cfg.pins.roles[i] == IOR_Button && !wakeUpTime)\n"
     return s[:f] + s[f:].replace(a, a + b, 1)
 patch(root + "/src/new_pins.c", button_wake)
 

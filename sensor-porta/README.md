@@ -94,7 +94,7 @@ A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap r
 1. Em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O mais simples é escolher pelo Bluetooth (`PINS` e `CFG`). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi, que inicia sempre. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
 2. Porta fechada: dorme até o ímã mudar. Porta aberta: dorme `wait_s` (180 s) e acorda; se ainda estiver aberta, conecta no Wi-Fi e desliga o ar. Se falhar, tenta de novo depois de `retry_s`, até `max_tries`.
 3. O comando só vai para o aparelho cujo `di` é o configurado. Se o endereço mudou, procura pelo `di` e guarda o novo.
-4. Dorme mesmo sem estar configurado, e aí só o ímã ou o botão acordam. Ao ligar ou reiniciar fica 2 minutos acordado para configurar; página em uso segura por 5 minutos, e Bluetooth em uso e atualização por Wi-Fi também seguram o sono. O botão segurado por 5 s acorda o sensor e abre o Bluetooth. O LED azul (P15, BK7238) fica apagado.
+4. Dorme mesmo sem estar configurado, e aí só o ímã ou o botão acordam. Ao ligar ou reiniciar fica 2 minutos acordado para configurar; página em uso segura por 5 minutos, e Bluetooth em uso e atualização por Wi-Fi também seguram o sono. O botão segurado por 5 s acorda o sensor e abre o Bluetooth, menos enquanto ele dorme contando o tempo de porta aberta (aí feche a porta antes). O LED azul (P15, BK7238) fica apagado.
 5. Não existe aviso antes de desligar: aos 3 minutos o ar é desligado, sem mensagem.
 
 Tentativas e "pedido em andamento" ficam em `echofi_state` (2 bytes na flash, gravados só quando mudam).

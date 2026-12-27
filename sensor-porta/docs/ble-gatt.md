@@ -12,7 +12,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
   - Pino do botão já conhecido (função `Button` no OpenBeken): o aperto também acorda o sensor do deep sleep; continue segurando até completar 5 s acordado.
   - Pino ainda desconhecido: com o sensor acordado, vale qualquer pino sem função que saia do repouso por 5 s. Se o pino do ímã já estiver configurado, o firmware grava o pino achado como `Button`. Enquanto o ímã não estiver configurado, abrir ou fechar a porta por 5 s também abre o Bluetooth.
   - Não há LED de retorno. Um botão já apertado na primeira leitura depois do boot conta como repouso: solte e aperte de novo (só com o pino desconhecido).
-  - Acordar pelo botão com a porta aberta recomeça a contagem dos 3 min.
+  - Enquanto o sensor dorme contando o tempo de porta aberta, o botão não o acorda (o chip não tem como ler quanto falta, e acordar recomeçaria a contagem). Feche a porta, ou espere a contagem acabar, e segure de novo.
 - Também liga com o comando `EchoFiBle` (console/UART).
 - **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
 - Enquanto está ativo, o driver mantém o sensor acordado, para o deep sleep não cortar a sessão.
@@ -66,7 +66,7 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | 0x05 | `FILE_BEGIN` | `slot`(1 byte: 1 = `client.pem`, 2 = `client.key`) `total`(u16 LE, ≤ 3072) `crc32`(u32 LE, o mesmo do zlib) | prepara |
 | 0x06 | `FILE_DATA` | `offset`(u16 LE, tem que ser sequencial) + até 400 bytes | |
 | 0x07 | `FILE_END` | — | confere tamanho e CRC e grava em `echofi/client.pem` ou `.key` |
-| 0x08 | `SCAN` | — | `found[{di,ip,port}]` (varredura da rede, ~10 s: use timeout de 30 s; o sensor precisa estar no Wi-Fi) |
+| 0x08 | `SCAN` | — | `found[{di,ip,port,name}]`, só ar-condicionado; `name` é o de `echofi/nomes.json` ou `Ar-condicionado` (varredura da rede, ~20 s: use timeout de 30 s; o sensor precisa estar no Wi-Fi) |
 | 0x09 | `TEST` | — | começa a leitura do ar (só lê, nunca manda comando); o resultado aparece em `GET` → `test` |
 | 0x0A | `SAVE` | — | aplica o Wi-Fi guardado e **reinicia** em ~2 s |
 | 0x0B | `EXIT` | — | encerra a sessão; descarta o Wi-Fi guardado |

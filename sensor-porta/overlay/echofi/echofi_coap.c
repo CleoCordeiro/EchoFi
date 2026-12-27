@@ -118,6 +118,14 @@ int echofi_parse_power(const uint8_t *p, size_t n)
     return -1;
 }
 
+int echofi_oic_is_ac(const uint8_t *p, size_t n)
+{
+    static const char t[] = "\x74" ECHOFI_RT_AC; /* texto CBOR de 20 bytes */
+    for (size_t i = 0; i + sizeof t - 1 <= n; i++)
+        if (memcmp(p + i, t, sizeof t - 1) == 0) return 1;
+    return 0;
+}
+
 size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
                                     const uint8_t token[ECHOFI_COAP_TOKEN_LEN], int on)
 {

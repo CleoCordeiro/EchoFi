@@ -86,6 +86,13 @@ int main(void)
     for (size_t k = 0; k < dl; k++) (void) echofi_ocf_parse_discovery(dr, k, di, &port);
     CHECK(echofi_ocf_parse_discovery(r, rn, di, &port) == -1); /* resposta de potência não é descoberta */
 
+    /* tipo do aparelho em /oic/d */
+    const char ac[] = "\xbf" "bn" "\x61x" "\x74oic.d.airconditioner" "\xff";
+    const char tv[] = "\xbf" "bn" "\x61x" "\x68oic.d.tv" "\xff";
+    CHECK(echofi_oic_is_ac((const uint8_t *) ac, sizeof ac - 1) == 1);
+    CHECK(echofi_oic_is_ac((const uint8_t *) tv, sizeof tv - 1) == 0);
+    CHECK(echofi_oic_is_ac((const uint8_t *) ac, 10) == 0);
+
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;
 }

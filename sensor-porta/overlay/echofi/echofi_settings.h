@@ -50,6 +50,17 @@ int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask);
  * 0 se não houver. Nunca corta um caractere UTF-8 ao meio. */
 size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t max);
 
+#define ECHOFI_NAME_CHARS 24
+#define ECHOFI_GENERIC_NAME "Ar-condicionado"
+
+typedef struct { char di[37]; char ip[16]; uint16_t port; } echofi_found_t;
+
+/* Resposta da busca: <head>"found":[{di,ip,port,name}]}. O nome vem de names_json (nomes.json; pode
+ * ser NULL), com até ECHOFI_NAME_CHARS caracteres; sem nome, o genérico. Se o espaço não der, o nome
+ * guardado vira o genérico antes de algum aparelho ficar de fora. Devolve o tamanho ou -1. */
+int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head,
+                         char *out, size_t max);
+
 /* Pilhas: mesma curva do firmware original (2400 mV = 0 %, 3000 mV = 100 %). -1 sem leitura. */
 int echofi_battery_pct(int mv);
 

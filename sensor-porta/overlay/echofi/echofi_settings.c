@@ -220,6 +220,48 @@ size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t
     return 0;
 }
 
+/* Nome guardado para o di, cortado em ECHOFI_NAME_CHARS e já escapado para JSON. */
+static void json_name(const char *names, const char *di, char *out, size_t max)
+{
+    char raw[ECHOFI_NAME_CHARS * 4 + 1];
+    size_t n = echofi_name_from_json(names, di, raw, sizeof raw), o = 0;
+    for (size_t i = 0, chars = 0; i < n && o + 6 < max; i++) {
+        if (((unsigned char) raw[i] & 0xC0) != 0x80 && ++chars > ECHOFI_NAME_CHARS) break;
+        if (raw[i] == '"' || raw[i] == '\\') out[o++] = '\\';
+        out[o++] = raw[i];
+    }
+    out[o] = 0;
+}
+
+int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head,
+                         char *out, size_t max)
+{
+    static const char fmt[] = "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"%s\"}";
+    int len = snprintf(out, max, "%s\"found\":[", head);
+    if (len < 0 || (size_t) len + 3 > max) return -1;
+    size_t later = 0; /* o que os próximos ocupam com o nome genérico */
+    for (int i = 1; i < n; i++)
+        later += (size_t) snprintf(NULL, 0, fmt, ",", f[i].di, f[i].ip, (unsigned) f[i].port, ECHOFI_GENERIC_NAME);
+    for (int i = 0; i < n; i++) {
+        char name[ECHOFI_NAME_CHARS * 6 + 1];
+        const char *sep = i ? "," : "";
+        json_name(names_json, f[i].di, name, sizeof name);
+        const char *use = name[0] ? name : ECHOFI_GENERIC_NAME;
+        size_t need = (size_t) snprintf(NULL, 0, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+        if ((size_t) len + need + later + 3 > max) {
+            use = ECHOFI_GENERIC_NAME;
+            need = (size_t) snprintf(NULL, 0, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+            if ((size_t) len + need + 3 > max) break;
+        }
+        len += snprintf(out + len, max - (size_t) len, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+        if (i + 1 < n)
+            later -= (size_t) snprintf(NULL, 0, fmt, ",", f[i + 1].di, f[i + 1].ip, (unsigned) f[i + 1].port,
+                                       ECHOFI_GENERIC_NAME);
+    }
+    len += snprintf(out + len, max - (size_t) len, "]}");
+    return len;
+}
+
 int echofi_battery_pct(int mv)
 {
     if (mv < 0) return -1;

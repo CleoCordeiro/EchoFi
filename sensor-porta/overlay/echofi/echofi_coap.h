@@ -63,4 +63,7 @@ size_t echofi_ocf_build_discovery(uint8_t *buf, size_t max, uint16_t mid, const 
  * 0 = ok, -1 = não é uma resposta de aparelho. */
 int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t *port);
 
+/* 1 se a resposta CBOR de GET /oic/d declara o tipo "oic.d.airconditioner". */
+int echofi_oic_is_ac(const uint8_t *payload, size_t n);
+
 #endif
