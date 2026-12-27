@@ -20,7 +20,7 @@ static const char *g_dir = ".";
 static char g_pw[40]; /* senha guardada ("" = de fábrica) */
 
 static const char *h_id(void *c) { (void) c; return "SIM1"; }
-static unsigned h_left(void *c) { (void) c; return 120; }
+static unsigned h_left(void *c) { (void) c; return 300; }
 
 static int h_get(void *c, char *out, size_t max)
 {
@@ -29,7 +29,7 @@ static int h_get(void *c, char *out, size_t max)
     echofi_settings_to_json(&g_set, cfg, sizeof cfg);
     int n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"staged\":%s,\"ip\":\"\",\"ok\":false},\"cfg\":%s,"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"left\":120}",
+                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"left\":300}",
                      g_ssid[0] ? "true" : "false", cfg, g_pem ? "true" : "false", g_key ? "true" : "false",
                      g_test_done ? "done" : "idle", g_test_done ? "simulado: ar desligado" : "");
     return (n < 0 || (size_t) n >= max) ? -1 : n;

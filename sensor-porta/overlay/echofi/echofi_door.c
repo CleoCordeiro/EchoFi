@@ -37,9 +37,8 @@ static void decide(echofi_door_t *d, echofi_wake_t wake)
 echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *in)
 {
     echofi_door_out_t out = {ECHOFI_DO_NOTHING, 0};
-    if (d->window) d->window--;
-    /* usar a página não encurta o que ainda falta dos ECHOFI_BOOT_S depois de ligar */
-    if (in->touched && d->window < ECHOFI_WINDOW_S) d->window = ECHOFI_WINDOW_S;
+    if (in->touched) d->window = ECHOFI_WINDOW_S;
+    else if (d->window) d->window--;
 
     if (in->open < 0) { /* sem pino do ímã: nem conta nem dorme */
         d->raw = d->open = -1;

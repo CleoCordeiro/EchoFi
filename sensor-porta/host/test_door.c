@@ -107,23 +107,14 @@ int main(void)
     fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
     CHECK(run(400) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - (ECHOFI_BOOT_S - 2));
 
-    /* com a página em uso (um pedido a cada 30 s) fica acordado, e a regra vale assim mesmo */
+    /* com a página em uso fica acordado, e a regra vale assim mesmo */
     fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
-    for (int i = 0; i < 181; i++) {
-        in.touched = i % 30 == 0;
-        CHECK(sec() == ECHOFI_DO_NOTHING);
-    }
     in.touched = 1;
-    CHECK(sec() == ECHOFI_DO_AIR_OFF);
+    CHECK(run(400) == 182 && out.what == ECHOFI_DO_AIR_OFF);
     in.air_result = ECHOFI_AIR_OK;
     CHECK(sec() == ECHOFI_DO_NOTHING);
     in.air_result = ECHOFI_AIR_NONE;
-    CHECK(run(600) == ECHOFI_WINDOW_S - 1 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
-
-    /* um pedido logo depois de ligar não encurta os 2 min */
-    fresh(0); boot(ECHOFI_WAKE_BOOT, 1);
-    in.touched = 1;
-    CHECK(run(400) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP);
+    CHECK(run(600) == ECHOFI_WINDOW_S + 1 - 183 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
     /* ligou fechada e abriu dentro da janela */
     fresh(0); boot(ECHOFI_WAKE_BOOT, 1);

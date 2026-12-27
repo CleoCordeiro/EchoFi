@@ -6,7 +6,7 @@
 
 #include "echofi_ble_proto.h"
 
-#define ECHOFI_BLE_IDLE_S 120  /* desliga depois de tanto tempo sem receber nada */
+#define ECHOFI_BLE_IDLE_S 300  /* desliga depois de tanto tempo sem receber nada */
 #define ECHOFI_BLE_MAX_S 900   /* e, de qualquer jeito, depois de tanto tempo */
 
 /* Inicia a sessão: `app` traz as funções do sensor; send/seconds_left/exit_ ficam por conta daqui.
