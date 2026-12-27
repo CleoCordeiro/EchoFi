@@ -257,7 +257,9 @@ async function watchPins() {
       }
       if (!alive() || !hit) return;
       if (forDoor) {
-        await c.cfg({door_pin: hit.pin, door_pull: pull, door_inv: hit.rest});
+        // O ímã perto fecha o contato, que leva o pino para o lado contrário da puxada. Não depende de como a
+        // porta estava no começo: quem começa com o ímã longe deixaria aberta e fechada trocadas.
+        await c.cfg({door_pin: hit.pin, door_pull: pull, door_inv: pull === 2 ? 1 : 0});
         S.door = {pin: hit.pin};
       } else {
         await c.cfg({btn_pin: hit.pin});

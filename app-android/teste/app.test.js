@@ -78,6 +78,8 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Parear"); await see("Crie uma senha para o sensor"); await foto("senha");
   await page.fill("#resp", "segredo1"); await tap("Criar senha");
   await see("Aperte o botão do sensor"); await foto("ima-achado"); // o simulador só mexe um pino: o do ímã
+  // o simulador começa com o ímã longe (nível alto): mesmo assim, ímã perto = porta fechada
+  assert.equal(await page.evaluate(async () => (await S.ble.get()).cfg.door_inv), 0);
   await tap("Pular o botão"); await see("Tudo reconhecido"); await tap("Continuar");
   await see("Sinal bom"); await foto("wifi-da-casa");
   assert.equal(await page.getByText("Rede5G").count(), 0, "não mostra redes de 5 GHz");
