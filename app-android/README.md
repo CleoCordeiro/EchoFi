@@ -13,8 +13,8 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 
 Entrar ou criar conta usa e-mail e senha no Firebase Auth (o método **E-mail/senha** precisa estar ligado no console).
 O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono
-(`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso a tela do sensor lê o Firebase ao abrir
-e no botão Atualizar, sem falar com o sensor. Os ajustes continuam pela conexão direta, com o sensor acordado.
+(`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso, com o app na tela, ele busca o estado no
+Firebase a cada 3 s, sem falar com o sensor (em segundo plano não busca; sem rede, espaça até 30 s). Os ajustes continuam pela conexão direta, com o sensor acordado.
 
 As telas seguem o desenho aprovado em 27/12/2026. O que o firmware ainda não faz (histórico, registro de ações,
 modo férias, outros gatilhos e ações, horário) aparece como "Ainda não disponível": o app não simula dado.

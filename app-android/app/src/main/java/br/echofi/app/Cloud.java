@@ -49,9 +49,8 @@ final class Cloud {
             }
             return new JSONObject().put("status", status).put("body", new String(all.toByteArray(), StandardCharsets.UTF_8));
         } catch (IOException e) {
+            c.disconnect(); // com resposta lida, a conexão fica aberta para a próxima busca
             throw new Net.Problem("offline");
-        } finally {
-            c.disconnect();
         }
     }
 }
