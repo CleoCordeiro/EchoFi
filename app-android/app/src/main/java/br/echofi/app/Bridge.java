@@ -210,6 +210,9 @@ final class Bridge {
                 work(r, () -> net.kind(ip));
                 break;
             }
+            case "airs":
+                work(r, net::airs);
+                break;
             case "myIp":
                 work(r, net::myIp);
                 break;

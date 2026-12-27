@@ -72,6 +72,32 @@ public final class NetTest {
         System.out.println("ok " + what);
     }
 
+    /** A busca pelos ar-condicionados contra um aparelho falso que só responde à segunda pergunta. */
+    private static void search() throws Exception {
+        String di = "e296de9c-34bf-e69a-6e16-e728c87fef44";
+        try (DatagramSocket air = new DatagramSocket(0, InetAddress.getByName("127.0.0.1")); DatagramSocket app = new DatagramSocket()) {
+            Thread t = new Thread(() -> {
+                try {
+                    DatagramPacket p = new DatagramPacket(new byte[100], 100);
+                    air.receive(p);
+                    air.receive(p);
+                    String reply = new String(p.getData(), 0, 12, "ISO-8859-1") + "\u00ff\u00bfbdix$" + di + "ap\u00bfcsec\u00f5dport\u0019\u00c0\u0002\u00ff\u00ff";
+                    byte[] b = reply.getBytes("ISO-8859-1");
+                    b[0] = 0x58;
+                    b[1] = 0x45;
+                    air.send(new DatagramPacket(b, b.length, p.getSocketAddress()));
+                } catch (Exception e) {
+                    // o teste acabou antes
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+            org.json.JSONArray found = Net.discover(app, java.util.Collections.singletonList((InetSocketAddress) air.getLocalSocketAddress()), 300);
+            JSONObject f = found.length() == 1 ? found.getJSONObject(0) : new JSONObject();
+            check(di.equals(f.optString("di")) && f.optInt("port") == 49154 && "127.0.0.1".equals(f.optString("ip")), "busca acha o ar-condicionado, com di e porta");
+        }
+    }
+
     public static void main(String[] a) throws Exception {
         String json = "{\"a\":\"São\"}";
         JSONObject r = talk("GET", "/echofi/api/state", null, "HTTP/1.1 200 OK\r\nContent-type: application/json\r\n\r\n" + json, true, null);
@@ -96,6 +122,8 @@ public final class NetTest {
         check(kind("bf62727482686f69632e776b2e64746f69632e642e616972636f6e646974696f6e6572626966826f").equals("oic.d.airconditioner"), "reconhece ar-condicionado");
         check(kind("bf62727482686f69632e776b2e646c6f69632e642e776173686572626966826f").equals("oic.d.washer"), "reconhece lavadora");
         check(kind(null).isEmpty(), "aparelho calado não vira ar-condicionado");
+
+        search();
 
         try {
             talk("GET", "/", null, "", true, null);
