@@ -31,6 +31,7 @@
 #include "echofi_coap.h"
 #include "echofi_door.h"
 #include "echofi_hold.h"
+#include "echofi_led.h"
 #include "echofi_settings.h"
 #if PLATFORM_BK7238
 #define LED_PIN 15
@@ -47,8 +48,8 @@
 #endif
 #if ECHOFI_BLE
 #include "echofi_ble.h"
-#include "../../littlefs/our_lfs.h"
 #endif
+#include "../../littlefs/our_lfs.h"
 #include "echofi_web.h" /* gerado pelo build.sh a partir de web/index.html */
 #include "echofi_cred.h" /* gerado pelo build.sh; vazio sem ECHOFI_CERT_DIR */
 
@@ -95,6 +96,7 @@ static void air_log(const char *m, int code)
 /* ---- configuração e estado ---- */
 #define CONFIG_FILE "echofi_config.json"
 static echofi_settings_t g_set;
+static echofi_led_t g_led; /* a página e o Bluetooth pedem a piscada de confirmação */
 static char g_test_text[112];
 static volatile int g_test_state; /* 0 parado, 1 rodando, 2 pronto */
 static volatile int g_busy;
@@ -293,17 +295,39 @@ static void test_set(const char *fmt, ...)
 static echofi_air_t g_air;
 static int g_air_fd = -1;
 
-/* Handshake com t_ip:t_port. 0 = ok, -1 = socket, -2 = DTLS. */
+static void sleep_ms_(uint32_t ms) { rtos_delay_milliseconds(ms); }
+
+/* Passo que falhou na última conversa, para o estado e o texto do teste (sobrevive ao sono). */
+#define ERR_FILE "echofi_err"
+static char g_err[48];
+
+static void err_set(const char *step, int code)
+{
+    if (!step) g_err[0] = 0;
+    else if (code < 0) snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
+    else snprintf(g_err, sizeof g_err, "%s %d, heap %u", step, code, (unsigned) xPortGetFreeHeapSize());
+}
+
+static void err_save(void)
+{
+    if (g_err[0]) LFS_WriteFile(ERR_FILE, (const byte *) g_err, (int) strlen(g_err), false);
+    else if (file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
+}
+
+/* Handshake com t_ip:t_port. 0 = ok, -1 = socket, -2 = DTLS (ver g_air.step e g_air.code). */
 static int air_connect(const char *cert, const char *key)
 {
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(t_port)};
     a.sin_addr.s_addr = inet_addr(t_ip);
+    g_air.step = "socket UDP";
+    g_air.code = 0;
     g_air_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (g_air_fd < 0) return -1;
     if (connect(g_air_fd, (struct sockaddr *) &a, sizeof a) == 0) {
-        echofi_air_cfg_t cfg = {.io_ctx = &g_air_fd, .io_send = net_send, .io_recv = net_recv,
-                                .io_recv_timeout = net_recv_timeout, .millis = millis_,
-                                .cert_pem = cert, .key_pem = key, .log = air_log};
+        static echofi_air_cfg_t cfg; /* g_air guarda o ponteiro depois que esta função volta */
+        cfg = (echofi_air_cfg_t) {.io_ctx = &g_air_fd, .io_send = net_send, .io_recv = net_recv,
+                                  .io_recv_timeout = net_recv_timeout, .millis = millis_,
+                                  .cert_pem = cert, .key_pem = key, .log = air_log, .sleep_ms = sleep_ms_};
         if (echofi_air_open(&g_air, &cfg) == 0) return 0;
         close(g_air_fd);
         g_air_fd = -1;
@@ -338,24 +362,30 @@ static void air_read_task(beken_thread_arg_t arg)
     }
     uint32_t t0 = millis_();
     int e = air_connect((const char *) cert, (const char *) key);
-    if (e == -2) test_set("handshake DTLS falhou (porta ou certificado)");
-    else if (e != 0) test_set("socket UDP para %s:%d falhou", t_ip, t_port);
-    if (e != 0) goto out;
+    if (e != 0) {
+        err_set(g_air.step, g_air.code);
+        if (e == -2) test_set("handshake DTLS falhou: %s", g_err);
+        else test_set("socket UDP para %s:%d falhou", t_ip, t_port);
+        goto out;
+    }
     heap_note();
     size_t h1 = xPortGetFreeHeapSize();
     char di[37] = "", nome[48] = "";
     int info = echofi_air_read_info(&g_air, di, nome, sizeof nome);
     int p = echofi_air_read_power(&g_air);
+    if (info != 0 || p < 0) err_set(g_air.step, g_air.code);
+    else err_set(NULL, 0);
     air_disconnect();
     int match = info == 0 && (t_di[0] == 0 || !strcmp(di, t_di));
     test_set("handshake %u ms · %s · %s", (unsigned) (millis_() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
-             p < 0 ? "estado: falhou" : (p ? "ar ligado" : "ar desligado"));
+             p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
     ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: %s; heap livre %u -> %u (DTLS usa %u)", g_test_text,
                 (unsigned) h0, (unsigned) h1, (unsigned) (h0 - h1));
 out:
     free(cert);
     free(key);
+    err_save();
     heap_note();
     g_test_state = 2;
     g_busy = 0;
@@ -381,6 +411,28 @@ static int start_air_read(const char *ip, int port, const char *di)
         return -1;
     }
     return 0;
+}
+
+static int is_button(int role)
+{
+    return role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n;
+}
+
+extern bool BTN_ShouldInvert(int index); /* new_pins.c */
+
+/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
+static int button_pressed(void)
+{
+    int found = -1;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int role = PIN_GetPinRoleForPinIndex(i);
+        if (is_button(role)) {
+            int v = HAL_PIN_ReadDigitalInput(i);
+            if (BTN_ShouldInvert(i) ? v : !v) return 1;
+            found = 0;
+        }
+    }
+    return found;
 }
 
 /* ---- porta: ímã, sono e desligar o ar ---- */
@@ -430,34 +482,79 @@ static void last_set(const char *t)
 }
 
 /* Desliga o ar configurado. Tenta conectar no endereço guardado e, se não der, procura pelo di.
- * Só manda o comando ao aparelho cujo di é exatamente o configurado, e uma vez por chamada:
- * repetir é decisão da regra (retry_s, max_tries). */
+ * Só manda o comando ao aparelho cujo di é exatamente o configurado, e um POST só por chamada:
+ * repetir é decisão da regra (retry_s, max_tries). Sem confirmação, reconecta e só LÊ o estado.
+ * Nenhuma tentativa nova começa depois de AIR_DEADLINE_MS (a regra espera ECHOFI_AIR_MAX_S). */
+#define AIR_TRIES 2 /* handshakes por endereço, e reconexões para conferir */
+#define AIR_DEADLINE_MS 90000
+
+/* Conecta e confere o di. 1 = é o ar configurado (fica conectado), 0 = é outro, -1 = falhou. */
+static int air_open_ours(const char *cert, const char *key)
+{
+    if (air_connect(cert, key) != 0) {
+        err_set(g_air.step, g_air.code);
+        return -1;
+    }
+    heap_note();
+    char di[37] = "", nome[48] = "";
+    if (echofi_air_read_info(&g_air, di, nome, sizeof nome) != 0) {
+        err_set(g_air.step, g_air.code);
+        air_disconnect();
+        return -1;
+    }
+    if (strcmp(di, t_di)) {
+        err_set("di de outro ar", 0);
+        air_disconnect();
+        return 0;
+    }
+    return 1;
+}
+
 static void air_off_task(beken_thread_arg_t arg)
 {
     (void) arg;
-    int result = ECHOFI_AIR_FAIL;
+    int result = ECHOFI_AIR_FAIL, ours = 0;
+    uint32_t t0 = millis_();
     byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
     byte *key = cred_read("echofi/client.key", echofi_cred_key);
-    for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2; k++) {
+    if (!cert || !key) err_set("sem certificado", 0);
+    else err_set("ar nao achado na rede", 0);
+    for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2 && !ours; k++) {
         if (k == 1) {
             echofi_found_t f;
             if (!discover(&f, 1, t_di)) break;
             strcpy(t_ip, f.ip);
             t_port = f.port;
         }
-        if (air_connect((const char *) cert, (const char *) key) != 0) continue;
-        heap_note();
-        char di[37] = "", nome[48] = "";
-        int same = echofi_air_read_info(&g_air, di, nome, sizeof nome) == 0 && !strcmp(di, t_di);
-        if (same && echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
-        air_disconnect();
-        if (same) {
-            if (k == 1) g_new_ip = 1;
+        for (int t = 0; t < AIR_TRIES && millis_() - t0 < AIR_DEADLINE_MS; t++) {
+            if (t) rtos_delay_milliseconds(2000);
+            int o = air_open_ours((const char *) cert, (const char *) key);
+            if (o < 0) continue;
+            if (o == 1) {
+                ours = 1;
+                if (k == 1) g_new_ip = 1;
+                if (echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
+                else err_set(g_air.step, g_air.code);
+                air_disconnect();
+            }
             break;
         }
     }
+    /* achou o ar mas não confirmou: conversa nova, só leitura */
+    for (int t = 0; ours && result != ECHOFI_AIR_OK && t < AIR_TRIES && millis_() - t0 < AIR_DEADLINE_MS; t++) {
+        rtos_delay_milliseconds(2000);
+        if (air_open_ours((const char *) cert, (const char *) key) != 1) continue;
+        int p = echofi_air_read_power(&g_air);
+        if (p == 0) result = ECHOFI_AIR_OK;
+        else if (p < 0) err_set(g_air.step, g_air.code);
+        else err_set("ar continua ligado", 0);
+        air_disconnect();
+    }
     free(cert);
     free(key);
+    if (result == ECHOFI_AIR_OK) err_set(NULL, 0);
+    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: desligar o ar: %s", g_err);
+    err_save();
     heap_note();
     last_set(result == ECHOFI_AIR_OK ? "porta aberta: ar desligado" : "não consegui desligar o ar");
     g_air_result = result;
@@ -508,7 +605,12 @@ static void door_init(void)
 {
     factory_pins();
     door_pin_setup();
-    byte *b = LFS_ReadFile(DOOR_FILE);
+    byte *b = LFS_ReadFile(ERR_FILE);
+    if (b) {
+        snprintf(g_err, sizeof g_err, "%s", (const char *) b);
+        free(b);
+    }
+    b = LFS_ReadFile(DOOR_FILE);
     if (b) { /* sempre gravado com 2 bytes */
         g_saved.tries = b[0];
         g_saved.in_air = b[1] == 1;
@@ -631,17 +733,17 @@ static int send_page(http_request_t *r)
 
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(768);
+    char *j = malloc(896);
     if (!j) return json_reply(r, 500, "{}");
     char cfgj[200];
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     heap_note();
-    snprintf(j, 768,
-             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
+    snprintf(j, 896,
+             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
              "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"}}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
-             g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
+             g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
              Main_HasWiFiConnected() ? "true" : "false", cfgj,
              cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
@@ -675,6 +777,7 @@ static int echofi_http(http_request_t *r)
             memcpy(body, r->bodystart, n);
             body[n] = 0;
             if (echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
+            echofi_led_confirm(&g_led);
             return json_reply(r, 200, "{}");
         }
         if (!strncmp(u, "echofi/api/air/test", 19)) {
@@ -706,11 +809,6 @@ static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSens
 
 static int g_pull;            /* puxada atual dos pinos sem função: 0 = como o boot deixou, 1 cima, 2 baixo */
 static int g_held_pin = -1;   /* pino sem função que a pessoa segurou para abrir o Bluetooth */
-
-static int is_button(int role)
-{
-    return role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n;
-}
 
 static echofi_pins_t pins_get(void)
 {
@@ -886,6 +984,7 @@ static int ble_save(void *ctx)
         HAL_DisableEnhancedFastConnect(); /* rede nova: sem atalho de canal/chave */
     }
     memset(g_wifi_pass, 0, sizeof g_wifi_pass);
+    echofi_led_confirm(&g_led);
     RESET_ScheduleModuleReset(2); /* salva e reinicia daqui a 2 s (a resposta sai antes) */
     return 0;
 }
@@ -918,23 +1017,6 @@ static void ble_from_button(void)
     if (LFS_WriteFile(BLE_NEXT_FILE, &one, 1, false) < 0) return;
     g_btn_busy = 2;
     RESET_ScheduleModuleReset(1);
-}
-
-extern bool BTN_ShouldInvert(int index); /* new_pins.c */
-
-/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
-static int button_pressed(void)
-{
-    int found = -1;
-    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
-        int role = PIN_GetPinRoleForPinIndex(i);
-        if (is_button(role)) {
-            int v = HAL_PIN_ReadDigitalInput(i);
-            if (BTN_ShouldInvert(i) ? v : !v) return 1;
-            found = 0;
-        }
-    }
-    return found;
 }
 
 /* Segurar o botão ECHOFI_HOLD_S segundos liga o Bluetooth. Sem pino conhecido, vale qualquer pino
@@ -1019,23 +1101,49 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
     return CMD_RES_OK;
 }
 
-/* LED azul do sensor de porta (acende em nível 0): fica sempre apagado. No sono o pino
- * fica solto, o que também não acende. Não mexe se o pino for o do botão ou o do ímã. */
-static void led_off(void)
+/* LED azul do sensor de porta (acende em nível 0). Quando acende: ver echofi_led.h. No sono o
+ * pino fica solto, o que também não acende. Não mexe se o pino for o do botão ou o do ímã.
+ * Um timer de 100 ms: o passo de 1 s perderia um toque curto e não faria as piscadas. */
+static beken_timer_t g_led_timer;
+
+static void led_tick(void *arg)
 {
+    (void) arg;
 #ifdef LED_PIN
     if (g_pin == LED_PIN || PIN_GetPinRoleForPinIndex(LED_PIN) == IOR_Button) return;
     if (PIN_GetPinRoleForPinIndex(LED_PIN) != IOR_None) PIN_SetPinRoleForPinIndex(LED_PIN, IOR_None);
-    HAL_PIN_Setup_Output(LED_PIN);
-    HAL_PIN_SetOutputValue(LED_PIN, 1);
+    int config = 0;
+#if ECHOFI_BLE
+    config = EchoFiBle_Active();
 #endif
+    int on = echofi_led_step(&g_led, config, button_pressed() == 1, door_read());
+    HAL_PIN_Setup_Output(LED_PIN);
+    HAL_PIN_SetOutputValue(LED_PIN, !on);
+#endif
+}
+
+static void led_init(void)
+{
+    /* 3 = acordou por um pino (ímã ou botão): a mudança já aconteceu, não há como vê-la nas leituras */
+    if (g_rebootReason == 3) echofi_led_blink(&g_led);
+    led_tick(NULL);
+    if (rtos_init_timer(&g_led_timer, ECHOFI_LED_TICK_MS, led_tick, NULL) == kNoErr) rtos_start_timer(&g_led_timer);
+}
+
+/* Depois de ligar ou de salvar (nunca ao acordar do sono): uma piscada quando o Wi-Fi conectar. */
+static void led_wifi_second(void)
+{
+    static int done;
+    if (done || !Main_HasWiFiConnected()) return;
+    done = 1;
+    if (g_rebootReason == 0 || g_rebootReason == 1) echofi_led_confirm(&g_led);
 }
 
 void EchoFi_Init(void)
 {
     settings_load();
     door_init();
-    led_off();
+    led_init();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
     CMD_RegisterCommand("EchoFiAirRead", CMD_AirRead, NULL);
 #if ECHOFI_BLE
@@ -1053,7 +1161,7 @@ void EchoFi_OnEverySecond(void)
         button_second(); /* antes da porta: botão apertado segura o sono */
     }
 #endif
-    led_off(); /* a configuração de pinos do aparelho pode religar */
+    led_wifi_second();
     battery_second();
     door_second();
 }
