@@ -30,6 +30,9 @@
 #include "echofi_door.h"
 #include "echofi_hold.h"
 #include "echofi_settings.h"
+#if PLATFORM_BK7238
+#define LED_PIN 15
+#endif
 #if ECHOFI_BLE
 #include "echofi_ble.h"
 #include "../../littlefs/our_lfs.h"
@@ -539,9 +542,6 @@ static int g_wifi_staged;
 
 /* Pinos que existem no BK7231N e no BK7238, menos P10/P11 (a serial de gravação). */
 #define PIN_MASK 0x15F3C3C3u /* 0,1,6-9,14-17,20-24,26,28 */
-#if PLATFORM_BK7238
-#define LED_PIN 15
-#endif
 static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
                                  IOR_DoorSensorWithDeepSleep_pd}; /* na ordem de echofi_pins_t.pull */
 
@@ -871,8 +871,7 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
 static void led_off(void)
 {
 #ifdef LED_PIN
-    echofi_pins_t p = pins_get();
-    if (p.door == LED_PIN || p.btn == LED_PIN) return;
+    if (g_pin == LED_PIN || PIN_GetPinRoleForPinIndex(LED_PIN) == IOR_Button) return;
     if (PIN_GetPinRoleForPinIndex(LED_PIN) != IOR_None) PIN_SetPinRoleForPinIndex(LED_PIN, IOR_None);
     HAL_PIN_Setup_Output(LED_PIN);
     HAL_PIN_SetOutputValue(LED_PIN, 1);
