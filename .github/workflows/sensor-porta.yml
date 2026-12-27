@@ -31,6 +31,7 @@ jobs:
           name: firmware-${{ matrix.chip }}-${{ matrix.mode }}
           path: |
             sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.bin
+            sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.rbl
             sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/*.map
             sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt
 

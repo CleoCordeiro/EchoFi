@@ -10,7 +10,16 @@ sudo apt install libc6:i386 libstdc++6:i386 zlib1g:i386   # o compilador do SDK 
 ./build.sh full [bk7238|bk7231n]   # OpenBeken padrão (comparação) -> out/<chip>-full/
 ```
 
-A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` como artefatos. Para gravar no CB3S use `out/bk7231n-lean/OpenBK7231N_QIO_lean.bin` (imagem completa); para OTA do OpenBeken, `OpenBK7231N_UA_lean.bin`. Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
+A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` e o `.rbl` como artefatos:
+
+| Placa | Primeira gravação, pelos fios (imagem completa) | Atualização por Wi-Fi (`/ota` ou `POST /api/ota`) |
+|---|---|---|
+| T1-U-HL (BK7238) | `out/bk7238-lean/OpenBK7238_QIO_lean.bin` | `out/bk7238-lean/OpenBK7238_lean.rbl` |
+| CB3S (BK7231N) | `out/bk7231n-lean/OpenBK7231N_QIO_lean.bin` | `out/bk7231n-lean/OpenBK7231N_lean.rbl` |
+
+A atualização por Wi-Fi só aceita o `.rbl` (o arquivo começa com `RBL` e um byte zero). Os `_UA_` e `_QIO_` são para gravar pelos fios, nunca pela página `/ota`. No BK7238 a primeira gravação precisa trocar também o bootloader: o original da Tuya usa outro formato e não abre o `.rbl`. O BK7231GUIFlashTool faz isso sozinho com o arquivo QIO (grava desde o endereço 0); use "Backup and flash new firmware", que também copia a calibração do rádio para o lugar certo.
+
+Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
 
 ## O que tem no overlay
 
