@@ -11,6 +11,8 @@
 
 #define ENABLE_DRIVER_ECHOFI					1
 #define ECHOFI_DTLS								1
+/* Bluetooth LE de configuração (o build.sh ajusta; 0 = sem BLE, só a página Wi-Fi) */
+#define ECHOFI_BLE								1
 
 #undef ENABLE_MQTT
 #undef ENABLE_HA_DISCOVERY
@@ -58,6 +60,17 @@
 #undef ENABLE_OBK_BERRY
 #undef ENABLE_TASMOTA_JSON
 #undef ENABLE_EXPAND_CONSTANT
+/* páginas do OpenBeken que o sensor não usa (a configuração é a /echofi) */
+#undef ENABLE_HTTP_IP
+#undef ENABLE_HTTP_WEBAPP
+#undef ENABLE_HTTP_NAMES
+#undef ENABLE_HTTP_MAC
+#undef ENABLE_HTTP_FLAGS
+#undef ENABLE_HTTP_PING
+#undef ENABLE_PING_WATCHDOG
+/* o build.sh usa isto para tirar rotas HTTP/REST do OpenBeken */
+#define ECHOFI_LEAN_WEB							1
+#define ECHOFI_LOG_LEVEL 2
 
 #endif
 #endif
