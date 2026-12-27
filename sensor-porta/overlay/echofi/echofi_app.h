@@ -25,6 +25,7 @@
 #include "echofi_led.h"
 #include "echofi_settings.h"
 #include "echofi_storage.h"
+#include "echofi_sync.h"
 #include "echofi_text.h"
 #if ECHOFI_BLE
 #include "echofi_ble.h"

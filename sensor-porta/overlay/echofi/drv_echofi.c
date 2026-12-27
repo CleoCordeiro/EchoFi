@@ -100,37 +100,84 @@ static void door_init(void)
                                                        g_rebootReason == ECHOFI_REASON_RESTART);
 }
 
-static void door_second(void)
+/* What the last conversation with the air conditioner ended with. */
+static int take_air_result(void)
+{
+    int result = ef_air_take_result();
+    if (result == ECHOFI_AIR_NONE) return result;
+    /* goes with the next upload: only when it actually turned off, or failed outside the periodic
+     * checks (otherwise it would repeat every 10 min) */
+    int news = result == ECHOFI_AIR_OK ? (ef_air_sent() ? EF_OFF_DONE : EF_OFF_NONE)
+                                       : (ef_air_periodic() ? EF_OFF_NONE : EF_OFF_FAILED);
+    if (news == EF_OFF_DONE) g_turned_off = 1;
+    if (g_recheck_wake || g_rebootReason == ECHOFI_REASON_TIMER) {
+        g_checks.off += news == EF_OFF_DONE;
+        g_checks.fail += result != ECHOFI_AIR_OK;
+    }
+    if (news != EF_OFF_NONE) ef_cloud_report_off(news);
+    return result;
+}
+
+/* An air conditioner is chosen and there is a certificate. Reads flash, so only every
+ * CONFIG_CHECK_S or when something may have changed. */
+static int is_configured(int touched, int reconfigure)
 {
     static int configured, check;
-    if (g_sleeping) return;
-    ef_air_save_new_address();
-    int touched = g_touched;
-    g_touched = 0;
-    int result = ef_air_take_result();
-    if (result != ECHOFI_AIR_NONE) {
-        /* goes with the next upload: only when it actually turned off, or failed outside the
-         * periodic checks (otherwise it would repeat every 10 min) */
-        int news = result == ECHOFI_AIR_OK ? (ef_air_sent() ? EF_OFF_DONE : EF_OFF_NONE)
-                                           : (ef_air_periodic() ? EF_OFF_NONE : EF_OFF_FAILED);
-        if (result == ECHOFI_AIR_OK && ef_air_sent()) g_turned_off = 1;
-        if (g_recheck_wake || g_rebootReason == ECHOFI_REASON_TIMER) {
-            g_checks.off += news == EF_OFF_DONE;
-            g_checks.fail += result != ECHOFI_AIR_OK;
-        }
-        if (news != EF_OFF_NONE) ef_cloud_report_off(news);
-    }
-    int raw = ef_door_read();
-    int cloud_hold = ef_cloud_second(raw, g_door.open, g_recheck_wake > 1 && !g_turned_off);
-    int fetched = ef_cloud_take_fetched();
-    if (ef_cloud_take_reconfigure()) {
-        configured = 0;
-        check = 0;
-    }
+    if (reconfigure) configured = check = 0;
     if (touched || (!configured && --check <= 0)) {
         check = CONFIG_CHECK_S;
         configured = ef_settings_get().di[0] && ef_cert_present() && ef_key_present();
     }
+    return configured;
+}
+
+/* Saves what measures battery use and asks OpenBeken to sleep (sleep_s 0 = magnet only). */
+static void go_to_sleep(uint32_t sleep_s)
+{
+    g_sleeping = 1;
+    g_sleep_level = ef_door_level();
+    if ((g_sleep_level ^ ef_settings_get().door_inv) != g_door.open) g_sleep_level ^= 1; /* already changed */
+    /* sleeping on purpose is a successful boot; without this, 5 short door openings (less than
+     * 30 s awake) would put OpenBeken in safe mode, with no driver at all */
+    HAL_FlashVars_SaveBootComplete();
+    g_diag.awake_s = ef_millis() / 1000;
+    echofi_storage_write(DIAG_FILE, &g_diag, sizeof g_diag);
+    if (g_rebootReason == ECHOFI_REASON_TIMER) {
+        uint32_t ms = ef_millis();
+        g_checks.n++;
+        g_checks.total_ms += ms;
+        g_checks.last_ms = ms;
+        if (ms > g_checks.max_ms) g_checks.max_ms = ms;
+        echofi_storage_write(CHECKS_FILE, &g_checks, sizeof g_checks);
+    }
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: sleeping (%u s; 0 = magnet only)", (unsigned) sleep_s);
+    g_pinDeepSleepWakeUp = sleep_s;
+    g_bWantPinDeepSleep = true;
+}
+
+static void door_execute(echofi_door_out_t out)
+{
+    if (out.what == ECHOFI_DO_FETCH) {
+        ef_cloud_fetch_request();
+    } else if (out.what == ECHOFI_DO_AIR_OFF) {
+        ef_cloud_fetch_cancel();
+        ef_air_start_off(g_door.st.recheck != 0);
+    } else if (out.what == ECHOFI_DO_SLEEP) {
+        go_to_sleep(out.sleep_s);
+    }
+}
+
+static void door_second(void)
+{
+    if (g_sleeping) return;
+    ef_air_save_new_address();
+    int touched = g_touched;
+    g_touched = 0;
+    int result = take_air_result();
+    int raw = ef_door_read();
+    int cloud_hold = ef_cloud_second(raw, g_door.open, g_recheck_wake > 1 && !g_turned_off);
+    int fetched = ef_cloud_take_fetched();
+    int configured = is_configured(touched, ef_cloud_take_reconfigure());
     echofi_door_in_t in = {.open = raw, .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !ef_air_busy(),
                            .keep_awake = ef_air_busy() || cloud_hold || OTA_GetProgress() != -1 || echofi_ota_active(),
@@ -142,32 +189,7 @@ static void door_second(void)
     echofi_door_out_t out = echofi_door_second(&g_door, &in);
     if (g_door.open == 0) ef_cloud_fetch_cancel();
     door_save(); /* before talking to the air conditioner or sleeping */
-    if (out.what == ECHOFI_DO_FETCH) {
-        ef_cloud_fetch_request();
-    } else if (out.what == ECHOFI_DO_AIR_OFF) {
-        ef_cloud_fetch_cancel();
-        ef_air_start_off(g_door.st.recheck != 0);
-    } else if (out.what == ECHOFI_DO_SLEEP) {
-        g_sleeping = 1;
-        g_sleep_level = ef_door_level();
-        if ((g_sleep_level ^ ef_settings_get().door_inv) != g_door.open) g_sleep_level ^= 1; /* already changed */
-        /* sleeping on purpose is a successful boot; without this, 5 short door openings (less than
-         * 30 s awake) would put OpenBeken in safe mode, with no driver at all */
-        HAL_FlashVars_SaveBootComplete();
-        g_diag.awake_s = ef_millis() / 1000;
-        echofi_storage_write(DIAG_FILE, &g_diag, sizeof g_diag);
-        if (g_rebootReason == ECHOFI_REASON_TIMER) {
-            uint32_t ms = ef_millis();
-            g_checks.n++;
-            g_checks.total_ms += ms;
-            g_checks.last_ms = ms;
-            if (ms > g_checks.max_ms) g_checks.max_ms = ms;
-            echofi_storage_write(CHECKS_FILE, &g_checks, sizeof g_checks);
-        }
-        ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: sleeping (%u s; 0 = magnet only)", (unsigned) out.sleep_s);
-        g_pinDeepSleepWakeUp = out.sleep_s;
-        g_bWantPinDeepSleep = true;
-    }
+    door_execute(out);
 }
 
 /* Called by the patch in new_pins.c (same task as the driver), right before sleeping, with the
