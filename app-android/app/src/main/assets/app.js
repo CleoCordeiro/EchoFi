@@ -13,7 +13,8 @@ const MAX_RBL = 679936; // no BK7238, depois disso começa o LittleFS com os aju
 
 // guardado no celular: último sensor, nomes dados aos ares, senha do Bluetooth
 const store = JSON.parse(localStorage.getItem("echofi") || "{}");
-store.names = store.names || {};
+store.names = store.names || {}; // dados pela pessoa: valem mais
+store.seen = store.seen || {};   // informados pelo próprio ar
 const persist = () => localStorage.setItem("echofi", JSON.stringify(store));
 
 const S = {i: HOME, busy: "", err: "", ip: "", live: null, cfg: null, wifi: null, airs: [], nets: null, net: "",
@@ -22,12 +23,19 @@ let misses = 0;
 
 const btn = (html, act, cls = "primary", v = "", off = false) =>
   `<button class="${cls}" data-a="${act}" data-v="${esc(v)}" ${off ? "disabled" : ""}>${html}</button>`;
-// nome que o próprio ar informou; o genérico não ajuda a distinguir, e o que a pessoa deu vale mais
+async function findAirs() {
+  const me = await Native.call("myIp").catch(() => ""); // o celular Samsung também responde à busca
+  S.airs = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me);
+  learnNames(S.airs);
+}
+// nome que o próprio ar informou; genérico ou repetido não ajuda a distinguir
 function learnNames(airs) {
-  for (const a of airs) if (a.name && a.name !== "Ar-condicionado" && !store.names[a.di]) store.names[a.di] = a.name;
+  for (const a of airs) {
+    if (a.name && a.name !== "Ar-condicionado" && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
+  }
   persist();
 }
-const airName = di => store.names[di] || "Ar-condicionado sem nome";
+const airName = di => store.names[di] || store.seen[di] || "Ar-condicionado sem nome";
 const spinner = (w = 18) => ic("refresh", w, "spin");
 const problem = () => S.err ? `<p class="fine bad center" role="alert">${esc(S.err)}</p>` : "";
 const steps = list => `<div class="steps" style="gap:20px">${list.map(([a, b], j) => `<div class="row"><div class="icon">${j + 1}</div><div><h3>${a}</h3><p>${b}</p></div></div>`).join("")}</div>`;
@@ -91,9 +99,9 @@ ${l.last ? `<p class="fine" style="margin-top:14px">Último evento: ${esc(l.last
     const c = S.cfg, list = S.airs.slice(), keys = S.live.cert.pem && S.live.cert.key;
     if (c.di && !list.some(a => a.di === c.di)) list.unshift({di: c.di, ip: c.ip, port: c.port});
     return `<div class="intro"><h2>Qual ar você quer desligar?</h2><p>O sensor continua achando o aparelho, mesmo se o endereço IP mudar.</p></div>
-${list.map(a => choice(a.di === c.di, "air", a.di, "air", airName(a.di), (a.ip || "sem endereço") + (store.names[a.di] ? "" : " · final " + a.di.slice(-4)))).join("") || '<p class="center" style="padding:14px 0">Nenhum ar escolhido ainda.</p>'}
+${list.map(a => choice(a.di === c.di, "air", a.di, "air", airName(a.di), (a.ip || "sem endereço") + (store.names[a.di] || store.seen[a.di] ? "" : " · final " + a.di.slice(-4)))).join("") || '<p class="center" style="padding:14px 0">Nenhum ar escolhido ainda.</p>'}
 <div class="between">${btn(S.busy === "air" ? spinner(16) + "Procurando…" : ic("refresh", 16) + "Procurar ar-condicionado", "scanAir", "link", "", !!S.busy)}${c.di ? btn(ic("pen", 15) + "Dar nome", "nameAir", "link") : ""}</div>
-<div class="card" style="margin:18px 0 20px"><div class="between"><h3>Chave de acesso</h3><span class="fine ${keys ? "mint" : "warn"}">${keys ? "✓ Enviada" : "Falta enviar"}</span></div><p class="fine" style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : keys ? "Trocar arquivos" : "Escolher arquivos"), "keys", "link", "", !!S.busy)}</div>
+${keys ? '<div style="height:18px"></div>' : `<div class="card" style="margin:18px 0 20px"><div class="between"><h3>Chave de acesso</h3><span class="fine warn">Falta enviar</span></div><p class="fine" style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : "Escolher arquivos"), "keys", "link", "", !!S.busy)}</div>`}
 ${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conexão com o ar", "test", "secondary", "", !!S.busy || !c.di)}<p class="fine center" role="status" style="margin-top:10px">${esc(S.test || "O teste não liga nem desliga o aparelho.")}</p>
 <footer>${problem()}${btn(c.di && keys ? "Pronto" : "Terminar depois", "go", c.di && keys ? "primary" : "secondary", LIVE)}</footer>`;
   },
@@ -285,10 +293,10 @@ const ACTIONS = {
       if (still()) { go(HOME); toast("Ajustes salvos. O sensor está reiniciando."); }
     });
   },
-  air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); if (!store.names[di]) ACTIONS.nameAir(); },
-  scanAir() { run("air", async () => { const me = await Native.call("myIp").catch(() => ""); S.airs = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me); learnNames(S.airs); if (!S.airs.length) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
+  air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); },
+  scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
   async nameAir() {
-    const di = S.cfg.di, n = await ask({title: "Nome deste ar", value: store.names[di] || "", max: 24});
+    const di = S.cfg.di, n = await ask({title: "Nome deste ar", value: store.names[di] || store.seen[di] || "", max: 24});
     if (n) { store.names[di] = n; persist(); }
     render();
   },
@@ -302,6 +310,8 @@ const ACTIONS = {
       await Sensor.file(S.ip, "client.key", key.text);
       S.live = await Sensor.state(S.ip);
       if (!(S.live.cert.pem && S.live.cert.key)) S.err = "O sensor não guardou os arquivos. Tente de novo.";
+      else toast("Chave de acesso enviada.");
+      if (!S.err && S.airs.some(a => !store.names[a.di] && !store.seen[a.di])) await findAirs().catch(() => {}); // com a chave, o sensor consegue ler os nomes
     });
   },
   test() {

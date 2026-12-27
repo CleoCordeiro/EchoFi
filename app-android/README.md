@@ -5,7 +5,7 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 | Etapa | Como fala com o sensor |
 |---|---|
 | Parear, criar senha, reconhecer ímã e botão (só se o sensor não informar os pinos), enviar rede e senha do Wi-Fi | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
-| Tempo de espera, tentativas, ar-condicionado, chave de acesso, trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
+| Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
 
 O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado dele.

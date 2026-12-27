@@ -88,16 +88,18 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Enviar");
 
   // escolher o ar pelo Wi-Fi
-  await see("Qual ar você quer desligar?"); await see("192.168.1.124");
-  assert.match(bleLog, /SENHA trocada[\s\S]*SAVE ssid=minhaRede/);
-  await see("Sala"); await see("Ar-condicionado sem nome"); await foto("ares");
+  await see("Qual ar você quer desligar?"); await see("192.168.1.124 · final ef44"); await foto("ares");
   assert.equal(await page.getByText("192.168.1.176").count(), 0, "o celular não aparece como ar");
+  assert.match(bleLog, /SENHA trocada[\s\S]*SAVE ssid=minhaRede/);
   await see("Terminar depois");
-  await tap(/192\.168\.1\.124/); await foto("nome-do-ar"); await page.fill("#resp", "Escritório"); await tap("Pronto"); await foto("ar-com-nome");
   answers.text = [{name: "a", text: "-----BEGIN CERTIFICATE-----\nx"}];
   await tap("Escolher arquivos"); await see("Escolha os dois arquivos juntos");
   answers.text.push({name: "b", text: "-----BEGIN RSA PRIVATE KEY-----\ny"});
-  await tap("Escolher arquivos"); await see("✓ Enviada");
+  await tap("Escolher arquivos"); await see("Chave de acesso enviada.");
+  await see("Suíte"); await see("Escritório"); await foto("ares-com-nome");
+  assert.equal(await page.getByText("client.pem").count(), 0, "com a chave no sensor, o cartão some"); // nomes vindos do aparelho
+  await tap(/192\.168\.1\.106/); await tap("Dar nome"); await page.fill("#resp", "Quarto do casal"); await tap("Pronto");
+  await see("Quarto do casal"); await tap(/192\.168\.1\.124/);
   await tap("Testar conexão"); await see("O ar respondeu. Está ligado."); await foto("ar");
   await tap("Pronto"); await see("Porta aberta"); await foto("conectado");
 
