@@ -1,4 +1,4 @@
-// Cópia da casa na conta (usuarios/<uid>/casa), para outro celular ver o sensor só entrando.
+// Cópia da casa na conta (users/<uid>/home), para outro celular ver o sensor só entrando.
 // Vai só o que não é segredo: id do sensor, nomes, cômodos e o ar-condicionado escolhido.
 // Junção de três lados: o que este celular mudou desde a última sincronização sobe; o que falta na conta
 // também sobe; o resto vem da conta. Usa store, S, now() e linked() de app.js.
@@ -11,40 +11,40 @@ const Home = (() => {
   function local() {
     const f = {}, rooms = store.rooms.map(r => String(r).slice(0, 24)), name = store.sensor.name;
     f.sensor = store.cloud.id;
-    if (name !== "Sensor de porta" || store.sensor.room) { f.nome = name.slice(0, 38); f.comodo = store.sensor.room; }
-    if (rooms.length > 1 || rooms[0] !== "Casa") f.comodos = JSON.stringify(rooms);
+    if (name !== "Sensor de porta" || store.sensor.room) { f.name = name.slice(0, 38); f.room = store.sensor.room; }
+    if (rooms.length > 1 || rooms[0] !== "Casa") f.rooms = JSON.stringify(rooms);
     const air = (map, key, clip) => {
-      for (const di in map) if (UUID.test(di)) f["ares/" + di + "/" + key] = clip ? String(map[di]).slice(0, clip) : map[di];
+      for (const di in map) if (UUID.test(di)) f["airs/" + di + "/" + key] = clip ? String(map[di]).slice(0, clip) : map[di];
     };
-    air(store.names, "nome", 64);
-    air(store.seen, "visto", 64);
-    air(store.airRoom, "comodo");
-    const c = now(); // só o que o sensor usa; o pedido pendente já está em ajustes/<id>
-    if (UUID.test(c.di)) for (const k of ALVO) f["alvo/" + k] = c[k];
+    air(store.names, "name", 64);
+    air(store.seen, "seen", 64);
+    air(store.airRoom, "room");
+    const c = now(); // só o que o sensor usa; o pedido pendente já está em settings/<id>
+    if (UUID.test(c.di)) for (const k of ALVO) f["target/" + k] = c[k];
     return f;
   }
 
   function flat(casa) {
     const f = {}, c = casa || {};
-    for (const k of ["sensor", "nome", "comodo"]) if (c[k] !== undefined) f[k] = c[k];
-    if (c.comodos) f.comodos = JSON.stringify(Object.values(c.comodos));
-    for (const di in c.ares || {}) for (const k in c.ares[di]) f["ares/" + di + "/" + k] = c.ares[di][k];
-    for (const k in c.alvo || {}) f["alvo/" + k] = c.alvo[k];
+    for (const k of ["sensor", "name", "room"]) if (c[k] !== undefined) f[k] = c[k];
+    if (c.rooms) f.rooms = JSON.stringify(Object.values(c.rooms));
+    for (const di in c.airs || {}) for (const k in c.airs[di]) f["airs/" + di + "/" + k] = c.airs[di][k];
+    for (const k in c.target || {}) f["target/" + k] = c.target[k];
     return f;
   }
 
   function apply(f) {
     for (const key in f) {
       const [a, b, c] = key.split("/"), v = f[key];
-      if (a === "nome") store.sensor.name = String(v);
-      else if (a === "comodo") store.sensor.room = +v || 0;
-      else if (a === "comodos") store.rooms = JSON.parse(v);
-      else if (a === "alvo" && store.last && ALVO.includes(b)) store.last[b] = v;
-      else if (a === "ares" && UUID.test(b)) (c === "nome" ? store.names : c === "visto" ? store.seen : store.airRoom)[b] = v;
+      if (a === "name") store.sensor.name = String(v);
+      else if (a === "room") store.sensor.room = +v || 0;
+      else if (a === "rooms") store.rooms = JSON.parse(v);
+      else if (a === "target" && store.last && ALVO.includes(b)) store.last[b] = v;
+      else if (a === "airs" && UUID.test(b)) (c === "name" ? store.names : c === "seen" ? store.seen : store.airRoom)[b] = v;
     }
   }
 
-  const patch = fields => Object.fromEntries(Object.entries(fields).map(([k, v]) => ["casa/" + k, k === "comodos" ? JSON.parse(v) : v]));
+  const patch = fields => Object.fromEntries(Object.entries(fields).map(([k, v]) => ["home/" + k, k === "rooms" ? JSON.parse(v) : v]));
 
   // manda à conta o que mudou aqui. A base só avança quando a gravação é aceita: se falhar, vai na próxima.
   let sending = false, again = false;
@@ -66,7 +66,7 @@ const Home = (() => {
   async function flushRemoved(uid) {
     const r = store.removed;
     if (!r || r.uid !== uid) return;
-    await Cloud.save({["sensores/" + r.id]: null, "casa/sensor": ""});
+    await Cloud.save({["sensors/" + r.id]: null, "home/sensor": ""});
     delete store.removed;
     write();
   }
@@ -75,13 +75,13 @@ const Home = (() => {
   function restore(uid, casa, sensors) {
     let id = casa && casa.sensor;
     if (id === undefined || id === null) // conta de antes desta versão: o que avisou por último
-      id = Object.keys(sensors).filter(k => sensors[k]).sort((a, b) => (sensors[b].visto_em || 0) - (sensors[a].visto_em || 0))[0];
+      id = Object.keys(sensors).filter(k => sensors[k]).sort((a, b) => (sensors[b].seen_at || 0) - (sensors[a].seen_at || 0))[0];
     const data = id && !(store.removed && store.removed.id === id) && sensors[id];
     if (!data) return false;
     Object.assign(store, {names: {}, seen: {}, pending: {}, airRoom: {}, rooms: ["Casa"], sensor: {name: "Sensor de porta", room: 0}});
     store.cloud = {id, owner: uid, registered: uid, data};
-    store.last = {ip: data.ip || "", at: data.visto_em || 0, door: data.porta === "aberta" ? "open" : data.porta === "fechada" ? "closed" : "unknown",
-                  door_s: 0, ssid: "", rssi: null, battery_pct: typeof data.bateria_pct === "number" ? data.bateria_pct : -1, event: "", port: 49154};
+    store.last = {ip: data.ip || "", at: data.seen_at || 0, door: data.door === "open" || data.door === "closed" ? data.door : "unknown",
+                  door_s: 0, ssid: "", rssi: null, battery_pct: typeof data.battery_pct === "number" ? data.battery_pct : -1, event: "", port: 49154};
     Object.assign(S, {ip: "", cfg: null, live: null, airs: [], wrong: "", filter: 0});
     const f = flat(casa);
     f.sensor = id;
@@ -96,11 +96,11 @@ const Home = (() => {
     if (!me) return "failed";
     try {
       await flushRemoved(me.uid).catch(() => {}); // segue: restore() ignora o removido
-      const {casa, sensores} = await Cloud.home();
+      const {home: casa, sensors} = await Cloud.home();
       if (!Cloud.account() || Cloud.account().uid !== me.uid) return "failed";
       const foreign = store.cloud && store.cloud.owner && store.cloud.owner !== me.uid;
       if (!paired() || foreign) {
-        const found = restore(me.uid, casa, sensores);
+        const found = restore(me.uid, casa, sensors);
         write();
         return found ? "ok" : paired() ? "ok" : "none";
       }
@@ -112,6 +112,8 @@ const Home = (() => {
         write();
         return "none";
       }
+      // conta sem a anotação deste sensor (ex.: troca dos nomes do banco): anota de novo, sem precisar dele acordado
+      if (!(store.cloud.id in sensors)) Cloud.register(store.cloud.id).catch(() => {});
       const merged = Object.assign({}, there), changed = {};
       for (const k in here) {
         if (there[k] === undefined || base[k] !== undefined && here[k] !== base[k]) {

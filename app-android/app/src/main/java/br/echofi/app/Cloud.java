@@ -224,14 +224,14 @@ final class Cloud {
             return;
         }
         db.goOnline();
-        db.getReference("usuarios").child(u.getUid()).child("sensores").child(sensor).setValue(true, (e, ref) -> {
+        db.getReference("users").child(u.getUid()).child("sensors").child(sensor).setValue(true, (e, ref) -> {
             if (e == null) r.ok(null);
             else r.fail("cloud");
         });
         main.postDelayed(() -> r.fail("offline"), 10000); // só vale se a resposta não veio antes
     }
 
-    /** Grava ajustes/<id>, que o sensor lê quando a porta mudar. Sem rede a biblioteca guarda e envia depois. */
+    /** Grava settings/<id>, que o sensor lê quando a porta mudar. Sem rede a biblioteca guarda e envia depois. */
     void settings(String sensor, JSONObject values, Bridge.Reply r) throws JSONException {
         if (auth.getCurrentUser() == null) {
             r.fail("signed_out");
@@ -243,7 +243,7 @@ final class Cloud {
             map.put(k, values.get(k));
         }
         db.goOnline();
-        db.getReference("ajustes").child(sensor).setValue(map, (e, ref) -> {
+        db.getReference("settings").child(sensor).setValue(map, (e, ref) -> {
             if (e == null) r.ok(null);
             else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
         });
@@ -263,7 +263,7 @@ final class Cloud {
         };
     }
 
-    /** {casa, sensores: {id: estado, ou null se esta conta já não pode ler}} de quem está na conta. */
+    /** {home, sensors: {id: estado, ou null se esta conta já não pode ler}} de quem está na conta. */
     void home(Bridge.Reply r) {
         FirebaseUser u = auth.getCurrentUser();
         if (u == null) {
@@ -290,21 +290,21 @@ final class Cloud {
             done.run();
             r.fail("cloud");
         };
-        read(db.getReference("usuarios").child(u.getUid()), (user, error) -> {
+        read(db.getReference("users").child(u.getUid()), (user, error) -> {
             if (error != null) {
                 failed.run();
                 return;
             }
             try {
-                Object casa = user.child("casa").getValue();
-                out.put("casa", casa == null ? JSONObject.NULL : JSONObject.wrap(casa)).put("sensores", sensors);
+                Object casa = user.child("home").getValue();
+                out.put("home", casa == null ? JSONObject.NULL : JSONObject.wrap(casa)).put("sensors", sensors);
             } catch (JSONException e) {
                 // não acontece: só texto, número e sim/não
             }
-            for (DataSnapshot child : user.child("sensores").getChildren()) {
+            for (DataSnapshot child : user.child("sensors").getChildren()) {
                 String id = child.getKey();
                 left[0]++;
-                read(db.getReference("sensores").child(id), (state, refused) -> {
+                read(db.getReference("sensors").child(id), (state, refused) -> {
                     // só a recusa das regras diz que o sensor já não é desta conta; outra falha não diz nada
                     if (refused != null && refused.getCode() != DatabaseError.PERMISSION_DENIED) {
                         failed.run();
@@ -337,7 +337,7 @@ final class Cloud {
         });
     }
 
-    /** Grava campos dentro de usuarios/<uid>; a chave é o caminho ("casa/nome") e null apaga. */
+    /** Grava campos dentro de users/<uid>; a chave é o caminho ("home/name") e null apaga. */
     void save(JSONObject values, Bridge.Reply r) throws JSONException {
         FirebaseUser u = auth.getCurrentUser();
         if (u == null) {
@@ -356,7 +356,7 @@ final class Cloud {
             map.put(k, v == JSONObject.NULL ? null : v);
         }
         Runnable done = online();
-        db.getReference("usuarios").child(u.getUid()).updateChildren(map, (e, ref) -> {
+        db.getReference("users").child(u.getUid()).updateChildren(map, (e, ref) -> {
             done.run();
             if (e == null) r.ok(null);
             else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
@@ -372,7 +372,7 @@ final class Cloud {
         if (sensor != null && watched != null && sensor.equals(watched.getKey())) return;
         if (watched != null) {
             watched.removeEventListener(sensorListener);
-            db.getReference("ajustes").child(watched.getKey()).removeEventListener(settingsListener);
+            db.getReference("settings").child(watched.getKey()).removeEventListener(settingsListener);
             db.getReference(".info/connected").removeEventListener(linkListener);
             watched = null;
         }
@@ -381,7 +381,7 @@ final class Cloud {
             return;
         }
         db.goOnline();
-        watched = db.getReference("sensores").child(sensor);
+        watched = db.getReference("sensors").child(sensor);
         linkListener = new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot s) {
@@ -405,7 +405,7 @@ final class Cloud {
                 // a escuta acabou; as telas pedem de novo depois de um tempo
                 if (watched != null && sensor.equals(watched.getKey())) watched = null;
                 db.getReference(".info/connected").removeEventListener(linkListener);
-                db.getReference("ajustes").child(sensor).removeEventListener(settingsListener);
+                db.getReference("settings").child(sensor).removeEventListener(settingsListener);
                 send(sensor, JSONObject.NULL, e.getCode() == DatabaseError.PERMISSION_DENIED);
             }
         };
@@ -428,7 +428,7 @@ final class Cloud {
         };
         db.getReference(".info/connected").addValueEventListener(linkListener);
         watched.addValueEventListener(sensorListener);
-        db.getReference("ajustes").child(sensor).addValueEventListener(settingsListener);
+        db.getReference("settings").child(sensor).addValueEventListener(settingsListener);
     }
 
     private void send(String sensor, Object data, boolean denied) {

@@ -217,7 +217,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Ligar o sensor à conta"); await see("O sensor recusou o pedido (500: sem espaço na memória do sensor).");
   sensor.semEspaco = false;
   await tap("Ligar o sensor à conta"); await see("Sensor ligado à conta."); await foto("conta-ligada");
-  assert.equal(fb.db.usuarios[sensor.owner].sensores.SENSOR1, true);
+  assert.equal(fb.db.users[sensor.owner].sensors.SENSOR1, true);
   await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Último aviso"); await see("Nenhum registrado"); await see("61%");
   // o sensor dorme; o que mudar chega pelo Firebase, sem o app falar com ele
   onLan = false;
@@ -225,7 +225,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await page.evaluate(() => Object.assign(App, {offlineAfter: 200, retryPause: 100}));
   assert.equal(await page.getByRole("button", {name: /Atualizar/}).count(), 0, "sem botão de atualizar");
   assert.equal(fb.watching, "SENSOR1", "escuta com o app na tela");
-  fb.set({porta: "aberta", porta_em: Date.now() - 3 * 3600000, visto_em: Date.now() - 3 * 3600000, desligou: "ok", desligou_em: Date.now() - 3600000, bateria_pct: 40});
+  fb.set({door: "open", door_at: Date.now() - 3 * 3600000, seen_at: Date.now() - 3 * 3600000, air_off: "ok", air_off_at: Date.now() - 3600000, battery_pct: 40});
   await see("Aberta"); await see("há 3 h"); await see("Ar desligado"); await see("40%"); await foto("sensor-nuvem"); // chega sozinho
   await page.waitForTimeout(4500);
   assert.equal(sensor.log.length, asked, "no dia a dia o app não consulta o sensor");
@@ -247,24 +247,24 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   // escolher de novo o ar atual cancela a troca
   await back(); await tap(/^Casa$/); await tap(/^Porta do escritório|^Porta <b>/); await tap("Ajustes do sensor");
   await tap(/Desligado quando/); await page.locator('[data-a="air"][data-v$="ef44"]').click(); await see("Ajuste salvo."); await tap("Pronto");
-  assert.equal(fb.db.ajustes.SENSOR1.di.slice(-4), "ef44");
+  assert.equal(fb.db.settings.SENSOR1.di.slice(-4), "ef44");
   await back(); await back(); await tap(/^Casa$/); assert.equal((await corpo()).includes("pendente"), false);
-  fb.set({despertares: 1});
+  fb.set({wakeups: 1});
   await back(); await tap(/^Casa$/); await tap("Automações"); await tap("Porta aberta, desliga o ar");
   await tap("Aumentar tentativas"); await tap("Salvar automação"); await see("Será aplicado na próxima vez que a porta abrir ou fechar.");
   await see("Aguardando o sensor"); await foto("ajuste-pendente");
-  const pedido = fb.db.ajustes.SENSOR1;
-  assert.ok(pedido.versao > 1700000000 && pedido.max_tries >= 2 && pedido.wait_s >= 30 && pedido.di.length === 36);
-  assert.ok(Object.keys(pedido).every(k => ["versao", "di", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
+  const pedido = fb.db.settings.SENSOR1;
+  assert.ok(pedido.version > 1700000000 && pedido.max_tries >= 2 && pedido.wait_s >= 30 && pedido.di.length === 36);
+  assert.ok(Object.keys(pedido).every(k => ["version", "di", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
   assert.equal(sensor.log.length, asked, "salvar não fala com o sensor");
-  fb.set({aplicado: pedido.versao, aplicado_em: Date.now()}); await see("Ajuste aplicado"); await see("guardada no sensor"); await foto("ajuste-aplicado");
+  fb.set({applied: pedido.version, applied_at: Date.now()}); await see("Ajuste aplicado"); await see("guardada no sensor"); await foto("ajuste-aplicado");
   await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Ajuste aplicado");
   fb.link(false); await see("Sem conexão"); await see("há 3 h");
   fb.link(true); await page.getByText("Sem conexão").waitFor({state: "detached"});
   await page.evaluate(() => Native.visible(false));
   await page.waitForTimeout(300);
   assert.equal(fb.watching, null, "em segundo plano desconecta");
-  fb.set({porta: "fechada"});
+  fb.set({door: "closed"});
   await page.evaluate(() => Native.visible(true)); await see("Fechada"); // voltar ao app traz o último estado
   await page.reload(); await fast(); await see("aviso "); await foto("casa-nuvem");
   // sair volta às boas-vindas sem perder o sensor; quem já o tinha entra e cai na Casa (atualização por cima)
@@ -298,23 +298,23 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   assert.ok((await corpo()).includes("Sensor de porta"));
 
   // primeira configuração com nuvem: liga à conta sozinho no Concluir
-  await page.evaluate(() => localStorage.clear()); fb.signOut(); fb.db = {sensores: {}, usuarios: {}, ajustes: {}};
+  await page.evaluate(() => localStorage.clear()); fb.signOut(); fb.db = {sensors: {}, users: {}, settings: {}};
   sensor.withCloud(fb); sensor.cfg = Object.assign({}, sensor.cfg, {di: "", ip: ""}); onLan = false;
   await page.reload(); await fast();
   await tap("Criar conta com e-mail"); await page.fill("#mail", "novo@exemplo.com"); await page.fill("#pw", "segredo9"); await tap("Criar conta");
   await see("Digite a senha do Wi-Fi"); await page.fill("#pw", "senha12345"); onLan = true; await tap("Conectar");
   await see("Quase pronto"); await tap(/escritório Encontrado/); await tap("Concluir");
   await see("Sensor ligado à sua conta. Você vê a porta também fora de casa."); await see("Tudo pronto"); await foto("casa-ligada");
-  assert.equal(fb.db.usuarios[fb.account.uid].sensores.SENSOR1, true);
+  assert.equal(fb.db.users[fb.account.uid].sensors.SENSOR1, true);
 
   // outro celular: entrar na conta traz o sensor, os nomes e o estado, sem o sensor acordado
-  const me = () => fb.db.usuarios[fb.account.uid];
+  const me = () => fb.db.users[fb.account.uid];
   const guardado = () => page.evaluate(() => JSON.parse(localStorage.getItem("echofi")));
   const esperar = async (fn, o) => { for (let k = 0; k < 100; k++) { if (fn()) return; await page.waitForTimeout(50); } assert.fail(o); };
-  await esperar(() => me().casa && me().casa.alvo, "a casa sobe para a conta");
+  await esperar(() => me().home && me().home.target, "a casa sobe para a conta");
   await tap("Ajustes do sensor").catch(async () => { await tap(/^Porta/); await tap("Ajustes do sensor"); });
   await page.fill("#sn", "Porta da sala"); await tap("Salvar ajustes");
-  await esperar(() => me().casa.nome === "Porta da sala", "nome novo sobe");
+  await esperar(() => me().home.name === "Porta da sala", "nome novo sobe");
   assert.ok(!JSON.stringify(me()).match(/senha|minhaRede|PRIVATE|segredo/i), "nada sensível na conta");
   const conta = JSON.parse(JSON.stringify(me())), antes = await guardado();
   const outroCelular = async () => {
@@ -323,7 +323,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     await tap("Já tenho conta"); await page.fill("#mail", "novo@exemplo.com"); await page.fill("#pw", "segredo9"); await tap("Entrar");
   };
   const falados = sensor.log.length;
-  fb.set({porta: "aberta"});
+  fb.set({door: "open"});
   await outroCelular();
   await see("Porta da sala"); await see(/Aberta · aviso/); await see("Tudo pronto"); await foto("outro-celular");
   const novo = await guardado();
@@ -334,18 +334,23 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   assert.deepEqual(me(), conta, "o celular novo não sobrescreve a conta");
 
   // quem já usava antes desta versão: o que falta na conta sobe sozinho ao abrir
-  delete me().casa;
+  delete me().home;
   await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("echofi")); delete s.synced; localStorage.setItem("echofi", JSON.stringify(s)); });
   await page.reload(); await fast(); await see("Porta da sala");
-  await esperar(() => me().casa && me().casa.nome === "Porta da sala" && me().casa.sensor === "SENSOR1", "sobe sozinho");
-  assert.deepEqual(me().casa.ares, conta.casa.ares);
+  await esperar(() => me().home && me().home.name === "Porta da sala" && me().home.sensor === "SENSOR1", "sobe sozinho");
+  assert.deepEqual(me().home.airs, conta.home.airs);
+
+  // conta sem a anotação do sensor (troca dos nomes do banco): abrir o app anota de novo
+  delete me().sensors.SENSOR1;
+  await page.reload(); await fast();
+  await esperar(() => me().sensors.SENSOR1 === true, "anota o sensor de novo");
 
   // mudança feita em outro celular chega; conta de antes, sem casa, ainda traz o sensor e o estado
-  me().casa.nome = "Porta nova";
+  me().home.name = "Porta nova";
   await page.evaluate(() => Native.visible(true)); await see("Porta nova");
-  delete me().casa;
+  delete me().home;
   await outroCelular(); await see("Sensor de porta"); await see(/aviso/);
-  await page.waitForTimeout(400); assert.equal(me().casa && me().casa.nome, undefined, "padrão não sobe");
+  await page.waitForTimeout(400); assert.equal(me().home && me().home.name, undefined, "padrão não sobe");
 
   // sem resposta da conta não começa a configuração do zero
   fb.offline = true; await outroCelular(); await see("Sem resposta da sua conta"); await foto("sem-resposta");
@@ -353,7 +358,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
 
   // remover vale para a conta: não volta na próxima entrada
   await tap(/^Sensor de porta/); await tap("Ajustes do sensor"); await tap("Remover sensor"); await see("em todos os celulares"); await tap("Remover");
-  await esperar(() => !me().sensores.SENSOR1, "sai da conta");
+  await esperar(() => !me().sensors.SENSOR1, "sai da conta");
   await outroCelular(); await see("Etapa 1 de 3");
 
   assert.deepEqual(errors, []);

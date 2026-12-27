@@ -22,14 +22,14 @@ typedef struct {
     const char *owner; /* uid da conta do app que pode ler */
     const char *ip;    /* NULL ou "" = não mandar */
     int door;          /* 1 aberta, 0 fechada, -1 não mandar */
-    int door_changed;  /* 1 = atualiza porta_em */
+    int door_changed;  /* 1 = atualiza door_at */
     int battery_mv;    /* <0 = não mandar */
     int battery_pct;
     int air;           /* 0 nada, 1 desligou, 2 falhou */
     unsigned wakes;    /* despertares desde que há o registro (0 = não mandar os três) */
     unsigned awake_s;  /* segundos acordado no ciclo anterior */
     int reason;        /* motivo deste despertar: 0 ligou, 1 reinício, 3 pino, 4 relógio */
-    uint32_t applied;  /* versao dos ajustes aplicados, ainda a confirmar no banco (0 = nada) */
+    uint32_t applied;  /* versão dos ajustes aplicados, ainda a confirmar no banco (0 = nada) */
     int fetch_only;    /* 1 = só lê os ajustes (antes de desligar o ar); os campos acima não vão */
 } echofi_event_t;
 
@@ -51,10 +51,10 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e);
 typedef struct {
     int auth_changed;                /* 1 = `a` mudou (guardar, mesmo se o envio falhar) */
     int reported;                    /* 1 = `applied` foi gravado */
-    char remote[ECHOFI_REMOTE_MAX];  /* ajustes/<id> como veio; "" = sem resposta ou sem ajustes */
+    char remote[ECHOFI_REMOTE_MAX];  /* settings/<id> como veio; "" = sem resposta ou sem ajustes */
 } echofi_cloud_res_t;
 
-/* "versao" dos ajustes: 1 a 4294967295; 0 = ausente ou inválida. */
+/* "version" dos ajustes: 1 a 4294967295; 0 = ausente ou inválida. */
 uint32_t echofi_version_from_json(const char *json);
 
 /* Valor de texto de "key" num JSON simples (sem escapes). 0 = ok. */

@@ -31,22 +31,22 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
     char part[192];
     size_t n = 0;
     int bad = 0;
-    snprintf(part, sizeof part, "{\"v\":1,\"dono\":\"%s\",\"visto_em\":%s", e->owner, now);
+    snprintf(part, sizeof part, "{\"v\":1,\"owner\":\"%s\",\"seen_at\":%s", e->owner, now);
     bad |= append(out, max, &n, part);
     if (e->door >= 0) {
-        snprintf(part, sizeof part, ",\"porta\":\"%s\"", e->door ? "aberta" : "fechada");
+        snprintf(part, sizeof part, ",\"door\":\"%s\"", e->door ? "open" : "closed");
         bad |= append(out, max, &n, part);
         if (e->door_changed) {
-            snprintf(part, sizeof part, ",\"porta_em\":%s", now);
+            snprintf(part, sizeof part, ",\"door_at\":%s", now);
             bad |= append(out, max, &n, part);
         }
     }
     if (e->battery_mv >= 0) {
-        snprintf(part, sizeof part, ",\"bateria_mv\":%d,\"bateria_pct\":%d", e->battery_mv, e->battery_pct);
+        snprintf(part, sizeof part, ",\"battery_mv\":%d,\"battery_pct\":%d", e->battery_mv, e->battery_pct);
         bad |= append(out, max, &n, part);
     }
     if (e->air) {
-        snprintf(part, sizeof part, ",\"desligou\":\"%s\",\"desligou_em\":%s", e->air == 1 ? "ok" : "falhou", now);
+        snprintf(part, sizeof part, ",\"air_off\":\"%s\",\"air_off_at\":%s", e->air == 1 ? "ok" : "failed", now);
         bad |= append(out, max, &n, part);
     }
     if (e->ip && e->ip[0]) {
@@ -54,7 +54,7 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
         bad |= append(out, max, &n, part);
     }
     if (e->wakes) {
-        snprintf(part, sizeof part, ",\"despertares\":%u,\"acordado_s\":%u,\"motivo\":%d", e->wakes, e->awake_s, e->reason);
+        snprintf(part, sizeof part, ",\"wakeups\":%u,\"awake_s\":%u,\"wake_reason\":%d", e->wakes, e->awake_s, e->reason);
         bad |= append(out, max, &n, part);
     }
     bad |= append(out, max, &n, "}");
@@ -102,7 +102,7 @@ int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX])
 
 uint32_t echofi_version_from_json(const char *json)
 {
-    const char *v = json_value(json, "versao");
+    const char *v = json_value(json, "version");
     uint32_t n = 0;
     if (!v) return 0;
     for (; *v >= '0' && *v <= '9'; v++) {
@@ -311,7 +311,7 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
     return 0;
 }
 
-/* Guarda em res o corpo de uma resposta de ajustes/<id> ("null" = não há). */
+/* Guarda em res o corpo de uma resposta de settings/<id> ("null" = não há). */
 static void take_remote(const tls_t *t, echofi_cloud_res_t *res)
 {
     const char *body = strstr(t->rsp, "\r\n\r\n");
@@ -330,14 +330,14 @@ static void extras(const echofi_net_t *net, tls_t *t, const echofi_auth_t *a, co
     t->limit = EXTRA_MS;
     if (e->applied) {
         char body[96];
-        snprintf(body, sizeof body, "{\"aplicado\":%u,\"aplicado_em\":{\".sv\":\"timestamp\"}}", (unsigned) e->applied);
-        n = request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid, a->id_token,
+        snprintf(body, sizeof body, "{\"applied\":%u,\"applied_at\":{\".sv\":\"timestamp\"}}", (unsigned) e->applied);
+        n = request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensors/%s.json?print=silent&auth=%s", a->uid, a->id_token,
                     "application/json", body, 1);
         if (!n) return;
         int status = https(net, t, ECHOFI_FB_DB_HOST, n, 1, &step, &code, &info);
         res->reported = status == 200 || status == 204;
     }
-    n = request(t, "GET", ECHOFI_FB_DB_HOST, "/ajustes/%s.json?auth=%s", a->uid, a->id_token, NULL, NULL, 0);
+    n = request(t, "GET", ECHOFI_FB_DB_HOST, "/settings/%s.json?auth=%s", a->uid, a->id_token, NULL, NULL, 0);
     if (!n || https(net, t, ECHOFI_FB_DB_HOST, n, 0, &step, &code, &info) != 200) return;
     take_remote(t, res);
 }
@@ -359,9 +359,9 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
     }
     for (;;) {
         size_t n = e->fetch_only
-                       ? request(t, "GET", ECHOFI_FB_DB_HOST, "/ajustes/%s.json?auth=%s", a->uid, a->id_token, NULL,
+                       ? request(t, "GET", ECHOFI_FB_DB_HOST, "/settings/%s.json?auth=%s", a->uid, a->id_token, NULL,
                                  NULL, 0)
-                       : request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid,
+                       : request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensors/%s.json?print=silent&auth=%s", a->uid,
                                  a->id_token, "application/json", body, 1);
         if (!n) { step = "montar pedido"; goto out; }
         int status = https(net, t, ECHOFI_FB_DB_HOST, n, !e->fetch_only, &step, &code, &info);

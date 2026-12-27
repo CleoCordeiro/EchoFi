@@ -42,7 +42,7 @@ class SensorHttp {
     const cloud = {id: this.cloudId, owner: this.owner, err: ""};
     if (this.owner && !this.cloudId) {
       this.cloudId = "SENSOR1";
-      this.fb.db.sensores.SENSOR1 = {v: 1, dono: this.owner, porta: "fechada", porta_em: Date.now(), visto_em: Date.now(), bateria_pct: 61};
+      this.fb.db.sensors.SENSOR1 = {v: 1, owner: this.owner, door: "closed", door_at: Date.now(), seen_at: Date.now(), battery_pct: 61};
     }
     return {cloud};
   }

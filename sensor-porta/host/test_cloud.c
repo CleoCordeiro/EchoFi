@@ -12,13 +12,13 @@ int main(void)
                         .battery_mv = 2700, .battery_pct = 50, .air = 1,
                         .wakes = 7, .awake_s = 9, .reason = 3};
     assert(echofi_cloud_body(j, sizeof j, &e) > 0);
-    assert(strstr(j, "\"dono\":\"Ab12\"") && strstr(j, "\"porta\":\"aberta\"") && strstr(j, "\"porta_em\":{\".sv\""));
-    assert(strstr(j, "\"bateria_pct\":50") && strstr(j, "\"desligou\":\"ok\"") && j[strlen(j) - 1] == '}');
-    assert(strstr(j, "\"despertares\":7,\"acordado_s\":9,\"motivo\":3"));
+    assert(strstr(j, "\"owner\":\"Ab12\"") && strstr(j, "\"door\":\"open\"") && strstr(j, "\"door_at\":{\".sv\""));
+    assert(strstr(j, "\"battery_pct\":50") && strstr(j, "\"air_off\":\"ok\"") && j[strlen(j) - 1] == '}');
+    assert(strstr(j, "\"wakeups\":7,\"awake_s\":9,\"wake_reason\":3"));
     printf("%s\n", j);
     assert(echofi_cloud_body(j, 40, &e) == -1);
     e.door = -1, e.battery_mv = -1, e.air = 0, e.ip = NULL;
-    assert(echofi_cloud_body(j, sizeof j, &e) > 0 && !strstr(j, "porta") && !strstr(j, "bateria"));
+    assert(echofi_cloud_body(j, sizeof j, &e) > 0 && !strstr(j, "door") && !strstr(j, "battery"));
 
     assert(echofi_json_str("{\"a\": \"x\",\n \"id_token\" : \"abc.def\"}", "id_token", s, sizeof s) == 0);
     assert(!strcmp(s, "abc.def"));
@@ -28,11 +28,11 @@ int main(void)
     assert(echofi_owner_from_json("{\"owner\":\"\"}", s) == 1 && !s[0]);
     assert(echofi_owner_from_json("{\"owner\":\"a/b\"}", s) == -1);
     assert(echofi_owner_from_json("{\"owner\":5}", s) == -1);
-    assert(echofi_version_from_json("{\"di\":\"\",\"versao\":1798800000}") == 1798800000u);
-    assert(echofi_version_from_json("{\"versao\": 7 }") == 7);
+    assert(echofi_version_from_json("{\"di\":\"\",\"version\":1798800000}") == 1798800000u);
+    assert(echofi_version_from_json("{\"version\": 7 }") == 7);
     assert(echofi_version_from_json("null") == 0);
-    assert(echofi_version_from_json("{\"versao\":99999999999}") == 0);
-    assert(echofi_version_from_json("{\"versao\":1.5e9}") == 0);
+    assert(echofi_version_from_json("{\"version\":99999999999}") == 0);
+    assert(echofi_version_from_json("{\"version\":1.5e9}") == 0);
     puts("test_cloud: ok");
     return 0;
 }

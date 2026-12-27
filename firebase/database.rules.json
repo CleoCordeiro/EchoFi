@@ -1,5 +1,153 @@
 {
   "rules": {
+    "sensors": {
+      "$sensor": {
+        ".read": "auth != null && (auth.uid === $sensor || data.child('owner').val() === auth.uid)",
+        ".write": "auth != null && auth.uid === $sensor",
+        "v": {
+          ".validate": "newData.val() === 1"
+        },
+        "owner": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "door": {
+          ".validate": "newData.val() === 'open' || newData.val() === 'closed'"
+        },
+        "door_at": {
+          ".validate": "newData.isNumber()"
+        },
+        "seen_at": {
+          ".validate": "newData.isNumber()"
+        },
+        "battery_mv": {
+          ".validate": "newData.isNumber()"
+        },
+        "battery_pct": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+        },
+        "air_off": {
+          ".validate": "newData.val() === 'ok' || newData.val() === 'failed'"
+        },
+        "air_off_at": {
+          ".validate": "newData.isNumber()"
+        },
+        "ip": {
+          ".validate": "newData.isString() && newData.val().length <= 15"
+        },
+        "wakeups": {
+          ".validate": "newData.isNumber()"
+        },
+        "awake_s": {
+          ".validate": "newData.isNumber()"
+        },
+        "wake_reason": {
+          ".validate": "newData.isNumber()"
+        },
+        "applied": {
+          ".validate": "newData.isNumber()"
+        },
+        "applied_at": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "users": {
+      "$user": {
+        ".read": "auth != null && auth.uid === $user",
+        ".write": "auth != null && auth.uid === $user",
+        "sensors": {
+          "$sensor": {
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "home": {
+          "sensor": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 38"
+          },
+          "room": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100"
+          },
+          "rooms": {
+            "$i": {
+              ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 24"
+            }
+          },
+          "airs": {
+            "$di": {
+              ".validate": "$di.matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) && newData.hasChildren()",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "seen": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "room": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "target": {
+            "di": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)"
+            },
+            "wait_s": {
+              ".validate": "newData.isNumber() && newData.val() >= 30 && newData.val() <= 3600"
+            },
+            "retry_s": {
+              ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 600"
+            },
+            "max_tries": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "settings": {
+      "$sensor": {
+        ".read": "(auth != null && auth.uid === $sensor) || (auth != null && root.child('sensors').child($sensor).child('owner').val() === auth.uid)",
+        ".write": "auth != null && root.child('sensors').child($sensor).child('owner').val() === auth.uid",
+        "version": {
+          ".validate": "newData.isNumber()"
+        },
+        "di": {
+          ".validate": "newData.isString() && newData.val().matches(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/)"
+        },
+        "wait_s": {
+          ".validate": "newData.isNumber() && newData.val() >= 30 && newData.val() <= 3600"
+        },
+        "retry_s": {
+          ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 600"
+        },
+        "max_tries": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
+        },
+        "update": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "sensores": {
       "$sensor": {
         ".read": "auth != null && (auth.uid === $sensor || data.child('dono').val() === auth.uid)",
