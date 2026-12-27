@@ -54,7 +54,7 @@ Abra a pasta no Android Studio, ou use JDK 17 e Gradle 8.10:
 
     gradle :app:assembleDebug
 
-O APK também sai em cada execução do GitHub Actions (`EchoFi-apk`). Cada máquina assina com a própria chave de
+O APK também sai em cada execução do GitHub Actions (`Ecofy-apk`). Cada máquina assina com a própria chave de
 depuração. Para instalar um APK assinado por outra chave, é preciso desinstalar o app antes.
 
 ## Testar no PC

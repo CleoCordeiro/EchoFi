@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ferramenta de teste (PC) do Bluetooth LE de configuração do sensor EchoFi.
+"""Ferramenta de teste (PC) do Bluetooth LE de configuração do sensor Ecofy.
 Protocolo: docs/ble-gatt.md. Dois modos:
 
   --sim   fala com o simulador host/ble_sim (mesmo código do firmware, sem rádio).
@@ -8,7 +8,7 @@ Protocolo: docs/ble-gatt.md. Dois modos:
           Antes, segure o botão do sensor por 5 s (o Bluetooth fica ativo por alguns minutos).
 
 Exemplos:
-  echofi_ble.py scan                         lista sensores EchoFi por perto
+  echofi_ble.py scan                         lista sensores Ecofy por perto
   echofi_ble.py hello                        versão do protocolo e tempo restante
   echofi_ble.py get                          estado (Wi-Fi, regra, certificado, teste)
   echofi_ble.py wifi MinhaRede senha12345    guarda o Wi-Fi (só vale no `save`)
@@ -35,7 +35,7 @@ import zlib
 SERVICE = "e5c0f100-7b0e-4f6c-9a3d-0e6b3e8d1f00"
 RX_CHAR = "e5c0f101-7b0e-4f6c-9a3d-0e6b3e8d1f00"  # escrever (app -> sensor)
 TX_CHAR = "e5c0f102-7b0e-4f6c-9a3d-0e6b3e8d1f00"  # notificar (sensor -> app)
-NAME_PREFIX = "EchoFi-"
+NAME_PREFIX = ("Ecofy-", "EchoFi-")  # o segundo é o firmware anterior
 CHUNK = 20
 FILE_DATA_MAX = 400
 
@@ -111,7 +111,7 @@ class BleTransport:
         if not dev:
             found = await find_sensors(5.0)
             if not found:
-                raise IOError("nenhum sensor EchoFi por perto (segure o botão por 5 s)")
+                raise IOError("nenhum sensor Ecofy por perto (segure o botão por 5 s)")
             dev = found[0][1]
             print(f"conectando em {found[0][0]} ({dev})", file=sys.stderr)
         self.client = BleakClient(dev)

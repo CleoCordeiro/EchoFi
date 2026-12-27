@@ -6,7 +6,7 @@ Base: [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) para **BK7
 
 ```bash
 sudo apt install libc6:i386 libstdc++6:i386 zlib1g:i386   # o compilador do SDK é 32-bit (Linux 64-bit: antes, dpkg --add-architecture i386)
-./build.sh lean [bk7238|bk7231n]   # enxuto do EchoFi -> out/<chip>-lean/ (padrão: bk7238)
+./build.sh lean [bk7238|bk7231n]   # enxuto do Ecofy -> out/<chip>-lean/ (padrão: bk7238)
 ./build.sh full [bk7238|bk7231n]   # OpenBeken padrão (comparação) -> out/<chip>-full/
 ```
 
@@ -16,6 +16,8 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` e 
 |---|---|---|
 | T1-U-HL (BK7238) | `out/bk7238-lean/OpenBK7238_QIO_lean.bin` | `out/bk7238-lean/OpenBK7238_lean.rbl` |
 | CB3S (BK7231N) | `out/bk7231n-lean/OpenBK7231N_QIO_lean.bin` | `out/bk7231n-lean/OpenBK7231N_lean.rbl` |
+
+Com `assinatura.pub` no repositório, o `.rbl` precisa estar assinado: veja [docs/atualizacao-assinada.md](docs/atualizacao-assinada.md).
 
 A atualização por Wi-Fi só aceita o `.rbl` (o arquivo começa com `RBL` e um byte zero). Os `_UA_` e `_QIO_` são para gravar pelos fios, nunca pela página `/ota`. No BK7238 a primeira gravação precisa trocar também o bootloader: o original da Tuya usa outro formato e não abre o `.rbl`. O BK7231GUIFlashTool faz isso sozinho com o arquivo QIO (grava desde o endereço 0); use "Backup and flash new firmware", que também copia a calibração do rádio para o lugar certo.
 
@@ -82,7 +84,7 @@ Do ganho sobre o lean anterior: páginas e REST (−25 KB), comandos e log (−2
 
 > Vale para o BK7238 (T1-U-HL) e o BK7231N. **Ainda não testado no aparelho.**
 
-O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para o app Android: **abre ao segurar o botão por 5 s** (sem tirar as pilhas, mesmo com o sensor dormindo depois de descoberto o pino do botão), e também sozinho ~8 s depois de pôr as pilhas; fica ativo ~5 min e desliga. No dia a dia fica desligado. O app também descobre os pinos do ímã e do botão. Protocolo GATT, senha (de fábrica `echofi`, trocável pelo app) e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
+O sensor se configura por BLE (Wi-Fi, ar, regra, certificado) para o app Android: **abre ao segurar o botão por 5 s** (sem tirar as pilhas, mesmo com o sensor dormindo depois de descoberto o pino do botão), e sozinho ~8 s depois de pôr as pilhas só enquanto faltar configurar; fica ativo ~5 min e desliga. No dia a dia fica desligado. O app também descobre os pinos do ímã e do botão. Protocolo GATT, senha (de fábrica `echofi`, trocável pelo app) e como testar no PC: [docs/ble-gatt.md](docs/ble-gatt.md). Código: `overlay/echofi/echofi_ble_proto.[ch]` (protocolo, portátil, testado no PC) e `echofi_ble.[ch]` (cola com a pilha BLE do SDK, no molde do adaptador Tuya do próprio SDK; **não testado no aparelho**). Ferramenta: `tools/echofi_ble.py` (`--sim` fala com `host/ble_sim`, o mesmo código do firmware, sem rádio).
 
 | | Flash | RAM estática |
 |---|---|---|

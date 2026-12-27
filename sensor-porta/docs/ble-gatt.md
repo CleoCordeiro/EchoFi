@@ -6,7 +6,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 
 ## Quando o Bluetooth fica ligado
 
-- **Sozinho ao pôr as pilhas:** ~8 s depois de ligar a energia, sempre. Também depois de um reinício comum, enquanto faltar Wi-Fi, ar, pino do ímã ou certificado. É assim que se faz a primeira configuração: não depende do botão.
+- **Sozinho, só enquanto faltar configurar:** ~8 s depois de pôr as pilhas ou de um reinício comum, se faltar Wi-Fi, ar, pino do ímã ou certificado. É assim que se faz a primeira configuração: não depende do botão. Sensor já configurado só abre pelo botão.
 - **Desligado no dia a dia.** Quando o sensor acorda do deep sleep (ímã ou timer), o Bluetooth não sobe.
 - **Pelo botão, sem tirar as pilhas:** segurar o botão por **5 s seguidos**.
   - Pino do botão já conhecido (função `Button` no OpenBeken): o aperto também acorda o sensor do deep sleep; continue segurando até completar 5 s acordado.
@@ -32,7 +32,7 @@ Não há pareamento do BLE; a proteção é uma **senha própria** do sensor, em
 
 ## GATT
 
-Anúncio: nome `EchoFi-XXXX` (XXXX = final do endereço MAC do Wi-Fi) e o UUID do serviço (resposta de varredura). Intervalo de 100 ms. O sensor é periférico, sem pareamento, MTU padrão (23): **todo pacote tem no máximo 20 bytes**; não precisa negociar MTU.
+Anúncio: nome `Ecofy-XXXX` (firmware anterior: `EchoFi-XXXX`; o app aceita os dois) (XXXX = final do endereço MAC do Wi-Fi) e o UUID do serviço (resposta de varredura). Intervalo de 100 ms. O sensor é periférico, sem pareamento, MTU padrão (23): **todo pacote tem no máximo 20 bytes**; não precisa negociar MTU.
 
 | | UUID | Propriedades |
 |---|---|---|

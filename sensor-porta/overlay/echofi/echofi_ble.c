@@ -3,7 +3,7 @@
  * está em echofi_ble_proto.c e documentado em docs/ble-gatt.md.
  *
  * Ciclo de vida: a pilha NÃO sobe sozinha no boot do SDK. EchoFiBle_Start() (alguns segundos
- * depois de ligar as pilhas, botão segurado 5 s, ou o comando EchoFiBle) chama ble_entry(), cria o banco GATT e começa a anunciar "EchoFi-XXXX".
+ * depois de ligar as pilhas, botão segurado 5 s, ou o comando EchoFiBle) chama ble_entry(), cria o banco GATT e começa a anunciar "Ecofy-XXXX".
  * Acaba por EXIT/SAVE do app, ou por ECHOFI_BLE_IDLE_S sem tráfego, ou por ECHOFI_BLE_MAX_S:
  * desconecta e para de anunciar. A pilha do SDK não tem como ser descarregada; a tarefa "ble"
  * dela fica parada (sem radio). Uma sessão por boot; para outra, reinicie (o deep sleep já reinicia).
@@ -172,7 +172,7 @@ static void make_name(void)
     char mac[8] = {0};
     WiFI_GetMacAddress(mac);
     snprintf(g_id, sizeof g_id, "%02X%02X", (unsigned) (uint8_t) mac[4], (unsigned) (uint8_t) mac[5]);
-    snprintf(g_name, sizeof g_name, "EchoFi-%s", g_id);
+    snprintf(g_name, sizeof g_name, "Ecofy-%s", g_id);
 }
 
 #if PLATFORM_BK7238
@@ -259,7 +259,7 @@ static void on_notice(ble_notice_t ev, void *param)
         break;
     case BLE_5_CREATE_DB:
         if (((create_db_t *) param)->status != ERR_SUCCESS) {
-            ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth sem banco GATT (%d)", ((create_db_t *) param)->status);
+            ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth sem banco GATT (%d)", ((create_db_t *) param)->status);
             break;
         }
         g_adv_ready = 1;
@@ -373,7 +373,7 @@ static void ble_task(beken_thread_arg_t arg)
     g_p = NULL;
     rtos_delay_milliseconds(50);
     if (p) { efb_free(p); memset(p, 0, sizeof *p); free(p); } /* limpa a senha da RAM */
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth de configuração desligado");
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth de configuração desligado");
     rtos_delete_thread(NULL);
 }
 
@@ -415,7 +415,7 @@ int EchoFiBle_Start(const efb_host_t *app)
         free(p);
         return -1;
     }
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth de configuração ligado (%s), %d s", g_name, ECHOFI_BLE_IDLE_S);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth de configuração ligado (%s), %d s", g_name, ECHOFI_BLE_IDLE_S);
     return 0;
 }
 

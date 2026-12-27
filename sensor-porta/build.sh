@@ -7,6 +7,11 @@
 # Chave do ar embutida (opcional, só no seu PC): ECHOFI_CERT_DIR=<pasta fora do repo com client.pem e
 # client.key> ./build.sh lean. Saída em out/bk7238-lean-com-chave/: esses arquivos contêm a chave,
 # NÃO publique nem anexe em lugar nenhum. Sem a variável, o firmware sai sem chave.
+# Atualização assinada (docs/atualizacao-assinada.md): com sensor-porta/assinatura.pub, o firmware lean
+# só aceita por Wi-Fi um .rbl assinado. Sem o arquivo, aceita qualquer um (como antes).
+#   ECHOFI_SIGN_KEY=<chave privada fora do repo>  assina o .rbl no fim (gera *-assinado.rbl)
+#   ECHOFI_ASSINATURA=ensaio   confere e diz o resultado, mas aplica mesmo assim (saída em ...-ensaio)
+#   ECHOFI_FW_PUBKEY=<arquivo> usa outra chave pública, só para testes (saída em ...-teste)
 # Precisa de: git, make, wget, python3 e, só para bk7231n em Linux de 64 bits, as
 # bibliotecas de 32 bits (o compilador daquele SDK é 32-bit): apt install libc6:i386.
 set -euo pipefail
@@ -20,6 +25,20 @@ SRC="${OBK_WORK:-$HERE/work}/OpenBK7231T_App"
 OUT="$HERE/out/$CHIP-$MODE"
 case "$MODE" in lean) VARIANT=11 ;; full) VARIANT=0 ;; *) echo "modo: lean|full" >&2; exit 2 ;; esac
 case "$CHIP" in bk7238|bk7231n) ;; *) echo "chip: bk7238|bk7231n" >&2; exit 2 ;; esac
+
+FW_PUB="$HERE/assinatura.pub"; [ -f "$FW_PUB" ] || FW_PUB=""
+FW_TRIAL=0
+case "${ECHOFI_ASSINATURA:-}" in "") ;; ensaio) FW_TRIAL=1; OUT="$OUT-ensaio" ;; *) echo "ECHOFI_ASSINATURA: ensaio" >&2; exit 2 ;; esac
+if [ -n "${ECHOFI_FW_PUBKEY:-}" ]; then
+  [ -f "$ECHOFI_FW_PUBKEY" ] || { echo "ECHOFI_FW_PUBKEY: arquivo não existe" >&2; exit 2; }
+  FW_PUB="$(cd "$(dirname "$ECHOFI_FW_PUBKEY")" && pwd -P)/$(basename "$ECHOFI_FW_PUBKEY")"; OUT="$OUT-teste"
+fi
+SIGN_KEY="${ECHOFI_SIGN_KEY:-}"
+if [ -n "$SIGN_KEY" ]; then
+  [ -z "${CI:-}" ] || { echo "ECHOFI_SIGN_KEY: a chave de assinatura não pode ser usada na CI" >&2; exit 2; }
+  [ -n "$FW_PUB" ] && [ -f "$SIGN_KEY" ] && [ "$MODE" = lean ] || { echo "ECHOFI_SIGN_KEY: precisa da chave, de assinatura.pub e do modo lean" >&2; exit 2; }
+  SIGN_KEY="$(cd "$(dirname "$SIGN_KEY")" && pwd -P)/$(basename "$SIGN_KEY")"
+fi
 
 CERT_DIR="${ECHOFI_CERT_DIR:-}"
 if [ -n "$CERT_DIR" ]; then
@@ -111,6 +130,8 @@ if [ "$MODE" = lean ]; then
   cp "$HERE/overlay/echofi.mk" "$SRC/echofi.mk"
   if [ "$BLE" = 0 ]; then rm -f "$SRC"/src/driver/echofi/echofi_ble*; fi
   rm -rf "$SRC/src/driver/echofi/web"
+  cp "$HERE"/overlay/echofi/*.inc "$SRC/src/driver/echofi/"
+  python3 -I "$HERE/tools/gen_fw_key.py" "$FW_PUB" "$ECHOFI_FW_LEVEL" "$FW_TRIAL" "$SRC/src/driver/echofi/echofi_fw_key.h"
   # sempre gerado (vazio sem ECHOFI_CERT_DIR): não sobra chave de um build anterior
   python3 -I "$HERE/tools/gen_cred.py" "$CERT_DIR" "$SRC/src/driver/echofi/echofi_cred.h"
   # a página vira um vetor de bytes em C (echofi_web.h)
@@ -285,6 +306,30 @@ def button_wake(s):
     return s[:f] + s[f:].replace(a, a + b, 1)
 patch(root + "/src/new_pins.c", button_wake)
 
+def signed_ota(s):
+    # toda gravação de OTA passa pela conferência de assinatura (echofi_ota_hal.inc)
+    decl = "static void store_sector(unsigned int addr, unsigned char *data);\n"
+    assert s.count(decl) == 1
+    s = s.replace(decl, "", 1)
+    buf = "static unsigned char *sector = (void *)0;\n"
+    assert s.count(buf) == 1
+    s = s.replace(buf, "", 1)
+    a = s.index("int init_ota(unsigned int startaddr){")
+    b = s.index("httprequest_t httprequest;")
+    assert a < b
+    s = s[:a] + ('#include "../../littlefs/our_lfs.h"\n'
+                '#include "../../driver/echofi/echofi_fw_key.h"\n'
+                '#include "../../driver/echofi/echofi_ota_hal.inc"\n\n') + s[b:]
+    c = s.index("int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)")
+    tail = s[c:]
+    # tem de ser a última função do arquivo
+    assert tail.count("\n}\n") == 1 and tail.rstrip().endswith("}")
+    s = s[:c] + '#include "../../driver/echofi/echofi_ota_post.inc"\n'
+    # nenhuma outra escrita de flash pode sobrar fora da conferência
+    assert "flash_write(" not in s.replace("extern UINT32 flash_write(", "")
+    return s
+patch(root + "/src/hal/bk7231/hal_ota_bk7231.c", signed_ota)
+
 if sys.argv[2] == "bk7231n":
     patch(root + "/components.mk", lambda s: s + "\nECHOFI_ROOT := $(OBK_DIR)\n-include $(ECHOFI_ROOT)/echofi.mk\n")
 else:
@@ -314,7 +359,15 @@ fi
 RBL="${APPBIN%.bin}.rbl"
 [ "$(head -c 4 "$RBL" | od -An -tx1 | tr -d ' \n')" = 52424c00 ] || { echo "$RBL não é um pacote RBL" >&2; exit 1; }
 # BK7238: a OTA começa em 0x132000 e o LittleFS em 0x1D8000; passar disso apagaria os arquivos (só o lean, que é o que usamos)
-if [ "$CHIP-$MODE" = bk7238-lean ] && [ "$(wc -c < "$RBL")" -gt $((0x1D8000 - 0x132000)) ]; then
+if [ "$CHIP-$MODE" = bk7238-lean ] && [ "$(wc -c < "$RBL")" -gt $((0x1D8000 - 0x132000 - 76)) ]; then
   echo "$RBL não cabe antes do LittleFS" >&2; exit 1
+fi
+if [ -n "$SIGN_KEY" ]; then
+  python3 -I "$HERE/tools/assinar.py" assinar "$RBL" --chave "$SIGN_KEY" --publica "$FW_PUB"
+fi
+if [ "$MODE" = lean ]; then
+  if [ -z "$FW_PUB" ]; then echo "AVISO: sem assinatura.pub, este firmware aceita QUALQUER .rbl por Wi-Fi"
+  elif [ "$FW_TRIAL" = 1 ]; then echo "AVISO: ensaio, este firmware confere a assinatura mas aplica mesmo se falhar"
+  else echo "atualização por Wi-Fi: só .rbl assinado"; fi
 fi
 "$HERE/tools/size_report.sh" "$SIZE" "$ELF" "$APPBIN" "$QIO" | tee "$OUT/tamanho.txt"
