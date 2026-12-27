@@ -1,16 +1,36 @@
 package br.echofi.app;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseNetworkException;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.FirebaseTooManyRequestsException;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.FirebaseAuthException;
+import com.google.firebase.auth.FirebaseAuthUserCollisionException;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.auth.GoogleAuthProvider;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
@@ -31,6 +51,14 @@ import java.util.function.BiConsumer;
  * e as regras do banco (firebase/database.rules.json).
  */
 final class Cloud {
+    /**
+     * ID do cliente OAuth do tipo "Web" do projeto (é público). O console cria ao ligar o método Google;
+     * enquanto estiver vazio, o botão avisa que a entrada ainda não está ligada.
+     */
+    private static final String WEB_CLIENT_ID = "";
+    private AuthCredential pendingGoogle; // Google esperando a senha da conta que já existia com o mesmo e-mail
+    private String pendingEmail;
+    private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FirebaseAuth auth;
     private final FirebaseDatabase db;
@@ -42,6 +70,7 @@ final class Cloud {
 
     Cloud(Context c, BiConsumer<String, Object> events) {
         this.events = events;
+        context = c.getApplicationContext();
         FirebaseApp app = FirebaseApp.getApps(c).isEmpty()
                 ? FirebaseApp.initializeApp(c.getApplicationContext(), new FirebaseOptions.Builder()
                         .setApiKey("AIzaSyCJbMLtzMpw_Pze5DpNT1JiW4LPmh7XfpE")
@@ -67,12 +96,89 @@ final class Cloud {
                         r.fail(code(t.getException()));
                         return;
                     }
-                    try {
-                        r.ok(account());
-                    } catch (JSONException e) {
-                        r.fail("json");
+                    FirebaseUser u = auth.getCurrentUser();
+                    if (!create && pendingGoogle != null && u != null && email.equalsIgnoreCase(pendingEmail)) {
+                        // mesma conta (mesmo uid), agora também com Google; se não juntar, a entrada vale do mesmo jeito
+                        u.linkWithCredential(pendingGoogle).addOnCompleteListener(l -> done(r));
+                        pendingGoogle = null;
+                        return;
+                    }
+                    pendingGoogle = null;
+                    done(r);
+                });
+    }
+
+    private void done(Bridge.Reply r) {
+        try {
+            r.ok(account());
+        } catch (JSONException e) {
+            r.fail("json");
+        }
+    }
+
+    /**
+     * Abre a escolha de conta do Google e entra no Firebase com ela. Responde a conta, ou {link: e-mail} quando já
+     * existe uma conta com senha que o Google não pode assumir: aí o app pede a senha uma vez e junta as duas.
+     */
+    void google(Activity activity, Bridge.Reply r) {
+        if (WEB_CLIENT_ID.isEmpty()) {
+            r.fail("google_off");
+            return;
+        }
+        pendingGoogle = null;
+        GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(new GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID).build())
+                .build();
+        CredentialManager.create(activity).getCredentialAsync(activity, request, new CancellationSignal(), main::post,
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(GetCredentialResponse result) {
+                        Credential c = result.getCredential();
+                        if (!(c instanceof CustomCredential)
+                                || !GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(c.getType())) {
+                            r.fail("google");
+                            return;
+                        }
+                        try {
+                            String token = GoogleIdTokenCredential.createFrom(((CustomCredential) c).getData()).getIdToken();
+                            googleToken(GoogleAuthProvider.getCredential(token, null), r);
+                        } catch (RuntimeException e) {
+                            r.fail("google");
+                        }
+                    }
+
+                    @Override
+                    public void onError(GetCredentialException e) {
+                        String why = String.valueOf(e.getMessage());
+                        // "[16]" vem como cancelamento, mas é o Google recusando o app (assinatura não cadastrada)
+                        if (e instanceof GetCredentialCancellationException && !why.contains("[16]")) r.fail("cancelled");
+                        else if (e instanceof NoCredentialException) r.fail("google_none");
+                        else r.fail("google");
                     }
                 });
+    }
+
+    private void googleToken(AuthCredential credential, Bridge.Reply r) {
+        auth.signInWithCredential(credential).addOnCompleteListener(t -> {
+            if (t.isSuccessful()) {
+                done(r);
+                return;
+            }
+            Exception e = t.getException();
+            String email = e instanceof FirebaseAuthUserCollisionException
+                    ? ((FirebaseAuthUserCollisionException) e).getEmail() : null;
+            if (email == null) {
+                r.fail(code(e));
+                return;
+            }
+            pendingGoogle = credential;
+            pendingEmail = email;
+            try {
+                r.ok(new JSONObject().put("link", email));
+            } catch (JSONException x) {
+                r.fail("json");
+            }
+        });
     }
 
     /** Manda o link para criar outra senha. Conta inexistente também responde "ok", para não revelar quem tem conta. */
@@ -99,6 +205,19 @@ final class Cloud {
     void signOut() {
         watch(null);
         auth.signOut();
+        pendingGoogle = null;
+        // para a próxima entrada perguntar de novo qual conta do Google
+        CredentialManager.create(context).clearCredentialStateAsync(new ClearCredentialStateRequest(), null, main::post,
+                new CredentialManagerCallback<Void, ClearCredentialException>() {
+                    @Override
+                    public void onResult(Void v) {
+                    }
+
+                    @Override
+                    public void onError(ClearCredentialException e) {
+                        // a saída do Firebase já valeu
+                    }
+                });
     }
 
     /** Anota na conta qual é o sensor. Sem rede a biblioteca guarda e envia depois: não dá para esperar para sempre. */

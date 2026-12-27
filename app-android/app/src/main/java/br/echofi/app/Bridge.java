@@ -174,6 +174,9 @@ final class Bridge {
             case "cloudEnter":
                 cloud.enter(a.getBoolean("create"), a.getString("email"), a.getString("password"), r);
                 break;
+            case "cloudGoogle":
+                cloud.google(activity, r);
+                break;
             case "cloudReset":
                 cloud.reset(a.getString("email"), r);
                 break;

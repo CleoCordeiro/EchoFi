@@ -28,7 +28,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     bleScanStop: () => null,
     kind: ({ip}) => ip === "192.168.1.248" ? "oic.d.washer" : calado === ip ? "" : "oic.d.airconditioner",
     cloudAccount: () => fb.account,
-    cloudEnter: a => fb.enter(a), cloudReset: a => fb.reset(a.email), cloudSignOut: () => fb.signOut(), cloudRegister: a => fb.register(a.sensor),
+    cloudEnter: a => fb.enter(a), cloudGoogle: () => fb.google(), cloudReset: a => fb.reset(a.email), cloudSignOut: () => fb.signOut(), cloudRegister: a => fb.register(a.sensor),
     cloudWatch: a => fb.watch(a.sensor),
     cloudSettings: a => fb.settings(a.sensor, a.values),
     openLocation: () => null, bars: () => null, myIp: () => "192.168.1.176",
@@ -66,10 +66,12 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   const falta = async t => assert.equal(await page.getByText(t).count(), 0, "não devia mostrar: " + t);
   const corpo = () => page.locator("#tela").innerText();
 
-  // primeira abertura: a conta vem primeiro, sem botão do Google
+  // primeira abertura: a conta vem primeiro, com o Google na frente
   await see("A porta ficou aberta?"); await foto("boas-vindas");
   assert.equal(await back(), false);
-  await falta("Google");
+  await see("Continuar com Google");
+  await tap("Continuar com Google"); // fechar a escolha de conta não é erro
+  await see("A porta ficou aberta?"); assert.equal(await page.locator('[role="alert"]').count(), 0);
   for (const t of ["82%", "Porta da suíte", "Ar da suíte", "Vamos começar"]) await falta(t);
 
   // entrar, senha esquecida
@@ -243,6 +245,23 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Já tenho conta"); await page.fill("#mail", "cleo@exemplo.com"); await page.fill("#pw", "segredo9"); await tap("Entrar");
   await see("Minha casa"); await see("Porta");
   onLan = true; await tap(/^Porta do escritório|^Porta <b>/); await see(/Último aviso/);
+
+  // Google com e-mail que já tem senha: pede a senha uma vez, junta, e o sensor continua (mesmo uid)
+  const uid = fb.account.uid;
+  await back(); await see("Minha casa");
+  const sair = async () => { await tap("Mais"); await tap("Conta Ecofy"); await tap("Sair da conta"); await tap(/^Sair$/); await see("sensor já configurado continua"); };
+  await sair(); fb.googleEmail = "cleo@exemplo.com";
+  await tap("Continuar com Google"); await see("juntar o Google"); await foto("juntar-google");
+  assert.equal(await page.inputValue("#mail"), "cleo@exemplo.com");
+  await page.fill("#pw", "segredo9"); await tap("Entrar"); await see("Minha casa");
+  assert.equal(fb.account.uid, uid); assert.ok(fb.users["cleo@exemplo.com"].google);
+  // @gmail.com: o Google entra direto
+  await sair(); fb.googleEmail = "cleo@gmail.com";
+  fb.users["cleo@gmail.com"] = {password: "segredo9", uid};
+  await tap("Continuar com Google"); await see("Minha casa");
+  assert.equal(fb.account.uid, uid);
+  await sair(); await tap("Já tenho conta"); await see("Continuar com Google"); await page.fill("#mail", "cleo@exemplo.com"); await page.fill("#pw", "segredo9"); await tap("Entrar"); await see("Minha casa");
+  await tap(/^Porta do escritório|^Porta <b>/); await see(/Último aviso/);
 
   // remover e botão Voltar
   await tap("Ajustes do sensor"); await tap("Remover sensor"); await tap("Remover"); await see("Vamos começar");
