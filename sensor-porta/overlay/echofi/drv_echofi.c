@@ -1390,8 +1390,8 @@ static void button_second(void)
     ble_from_button();
 }
 
-/* Abre o Bluetooth sozinho, uma vez por boot: sempre que a pilha é posta e, depois de um reinício
- * pedido, se o botão pediu ou se ainda falta configurar.
+/* Abre o Bluetooth sozinho, uma vez por boot: ao pôr as pilhas ou depois de um reinício comum, só
+ * se ainda falta configurar ou se o botão pediu. Sensor configurado abre apenas pelo botão.
  * Travamento e deep sleep (ímã, relógio) nunca abrem. Aos 8 s e não depois dos 30 s: se o Bluetooth
  * derrubar a placa, o OpenBeken conta boots curtos e, após alguns, sobe no modo de segurança. */
 #define BLE_AUTO_S 8
@@ -1403,7 +1403,7 @@ static void ble_auto(void)
                   !cred_has("echofi/client.key", echofi_cred_key);
     int asked = file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* vale para um boot só */
-    if (g_rebootReason == 0 || (g_rebootReason == 1 && (missing || asked))) ble_start();
+    if ((g_rebootReason == 0 || g_rebootReason == 1) && (missing || asked)) ble_start();
 }
 
 static commandResult_t CMD_Ble(const void *context, const char *cmd, const char *args, int flags)
