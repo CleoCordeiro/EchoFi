@@ -1,0 +1,75 @@
+package br.echofi.app;
+
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Arrays;
+import org.json.JSONObject;
+
+/** O pedido HTTP do app contra um servidor que, como o do sensor, lê no máximo 1022 bytes na primeira vez. */
+public final class NetTest {
+    private static String first;
+    private static int total;
+    private static byte[] got;
+
+    private static JSONObject talk(String verb, String path, byte[] body, String reply, boolean close, Net.Progress p) throws Exception {
+        try (ServerSocket srv = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")); Socket s = new Socket()) {
+            Thread t = new Thread(() -> {
+                try (Socket c = srv.accept()) {
+                    InputStream in = c.getInputStream();
+                    byte[] buf = new byte[1022];
+                    int n = in.read(buf);
+                    first = new String(buf, 0, n, "UTF-8");
+                    String raw = new String(buf, 0, n, "ISO-8859-1");
+                    int at = raw.indexOf("\r\n\r\n") + 4, have = n - at, want = body == null ? 0 : body.length;
+                    got = new byte[want];
+                    System.arraycopy(buf, at, got, 0, have);
+                    while (have < want && (n = in.read(got, have, want - have)) > 0) have += n;
+                    total = have;
+                    c.getOutputStream().write(reply.getBytes("UTF-8"));
+                    c.getOutputStream().flush();
+                    if (!close) Thread.sleep(3000); // com Content-Length o app não pode esperar fechar
+                } catch (Exception e) {
+                    // o app fechou antes
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+            return Net.exchange(s, "127.0.0.1", srv.getLocalPort(), verb, path, body, 1000, 2000, p);
+        }
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+        System.out.println("ok " + what);
+    }
+
+    public static void main(String[] a) throws Exception {
+        String json = "{\"a\":\"São\"}";
+        JSONObject r = talk("GET", "/echofi/api/state", null, "HTTP/1.1 200 OK\r\nContent-type: application/json\r\n\r\n" + json, true, null);
+        check(r.getInt("status") == 200 && r.getString("body").equals(json), "resposta sem Content-Length, até fechar");
+
+        byte[] cfg = "{\"wait_s\":240}".getBytes("UTF-8");
+        long t0 = System.currentTimeMillis();
+        r = talk("POST", "/echofi/api/config", cfg, "HTTP/1.1 400 Bad\r\ncontent-length: 2\r\n\r\n{}", false, null);
+        check(first.endsWith("\r\n\r\n{\"wait_s\":240}"), "cabeçalho e corpo chegam juntos");
+        check(r.getInt("status") == 400 && System.currentTimeMillis() - t0 < 1500, "com Content-Length não espera a conexão fechar");
+
+        byte[] fw = new byte[600000];
+        for (int i = 0; i < fw.length; i++) fw[i] = (byte) (i * 31 + (i >> 8));
+        int[] last = {0};
+        talk("POST", "/api/ota", fw, "HTTP/1.1 200 OK\r\n\r\n{}", true, p -> {
+            if (p < last[0]) throw new AssertionError("progresso voltou");
+            last[0] = p;
+        });
+        check(total == fw.length && Arrays.equals(got, fw) && last[0] == 100, "arquivo de 600 KB chega inteiro");
+
+        try {
+            talk("GET", "/", null, "", true, null);
+            throw new AssertionError("resposta vazia aceita");
+        } catch (java.io.IOException e) {
+            check(true, "resposta vazia vira erro");
+        }
+    }
+}

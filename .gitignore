@@ -19,3 +19,11 @@ sensor-porta/host/test_logic
 sensor-porta/host/test_settings
 sensor-porta/host/test_post
 sensor-porta/host/test_door
+
+# App Android
+app-android/.gradle/
+app-android/build/
+app-android/app/build/
+app-android/local.properties
+*.jks
+app-android/teste/node_modules/

@@ -1,0 +1,44 @@
+# App EchoFi (Android)
+
+Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo Wi-Fi de casa.
+
+| Etapa | Como fala com o sensor |
+|---|---|
+| Parear, criar senha, reconhecer ímã e botão, enviar rede e senha do Wi-Fi | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
+| Tempo de espera, tentativas, ar-condicionado, chave de acesso, trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
+| Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
+
+O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado dele.
+
+## Limites
+
+- O sensor dorme, então o app só conecta nos cerca de 10 minutos depois de recolocar as pilhas.
+- A atualização usa o arquivo **`.rbl`** do build. O `UA_lean.bin` serve só para gravar pela serial, e o app o recusa.
+- O sensor não se anuncia na rede: o app tenta o último endereço e depois varre a rede do Wi-Fi.
+- A conversa por Bluetooth e por HTTP não é criptografada. A senha do sensor só protege o Bluetooth.
+- Android 8 ou mais novo.
+
+## Código
+
+Java sem bibliotecas externas, com as telas em HTML dentro do próprio app.
+
+- `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`).
+- `app/src/main/java/`: ponte com o Android (`Bridge`), Bluetooth (`Ble`), rede (`Net`).
+
+## Compilar
+
+Abra a pasta no Android Studio, ou use JDK 17 e Gradle 8.10:
+
+    gradle :app:assembleDebug
+
+O APK também sai em cada execução do GitHub Actions (`EchoFi-apk`). Cada máquina assina com a própria chave de
+depuração. Para instalar um APK assinado por outra chave, é preciso desinstalar o app antes.
+
+## Testar no PC
+
+    make -C ../sensor-porta/host ble_sim
+    node --test teste/proto.test.js
+    node teste/app.test.js pasta-das-fotos    # precisa do playwright
+
+O Bluetooth é testado contra o código do próprio firmware (`ble_sim`). O HTTP usa um simulador escrito para o teste.
+Nenhum teste fala com aparelhos de verdade.

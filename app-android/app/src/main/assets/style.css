@@ -1,0 +1,92 @@
+@font-face{font-family:Inter;src:url(inter.woff2);font-weight:100 900}
+*{box-sizing:border-box}
+body{margin:0;background:#0c1824;font:15px/1.5 Inter,Arial,sans-serif;color:#f5f9ff;--mint:#57e7c4;--sub:#acbccc;--line:#283b4a;--card:#162837}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;justify-content:center;align-items:center;gap:9px;background:none;border:0;padding:0;cursor:pointer;font-weight:600;transition:background .2s,filter .2s}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #659eff;outline-offset:2px}
+svg{display:block;flex:none}
+.bar,.row,.brand,.between,.badge,footer,.line{display:flex;align-items:center}
+.between,.bar{justify-content:space-between}
+.brand{gap:8px;font-size:23px;font-weight:730;letter-spacing:-1px}
+.brand svg{color:var(--mint)}
+.bar{min-height:40px}
+.badge{font-size:13px;font-weight:600;gap:7px;background:#164037;color:#6ff2cd;padding:7px 12px;border-radius:30px}
+.badge i{border-radius:50%;width:7px;height:7px;background:currentColor;box-shadow:0 0 9px #5ffcd3aa}
+.sleep{color:#c7d7ff;background:#243951}
+.back,.round,.icon{display:grid;place-items:center;width:42px;height:42px;background:#203544;border-radius:14px;flex:none}
+.back{border:1px solid #334856;border-radius:50%}
+h1,h2,p,h3{margin:0}
+h1{font-size:26px;letter-spacing:-1px;line-height:1.2;font-weight:670}
+h2{font-weight:650;font-size:21px;letter-spacing:-.7px}
+h3{font-size:17px;font-weight:620;letter-spacing:-.45px}
+p,.muted{color:var(--sub)}
+p{font-size:15px;line-height:1.55}
+.center{text-align:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:21px;padding:18px}
+.icon{background:#1d4145;color:var(--mint)}
+.row{gap:14px;text-align:left}
+.primary,.secondary{min-height:56px;width:100%;background:var(--mint);border-radius:16px;color:#052820;font-size:16px;font-weight:680;letter-spacing:-.35px}
+.secondary{background:#193439;color:var(--mint);border:1px solid #30605c;min-height:49px;font-size:15px}
+footer{margin-top:auto;flex-direction:column;gap:14px}
+footer p,.fine{font-size:13px;line-height:1.5}
+footer p{display:flex;align-items:center;gap:7px}
+b,strong{font-weight:620}
+.mint,.link{color:var(--mint)}
+.link{font-size:14px;min-height:40px}
+.label{font-size:11px;font-weight:680;letter-spacing:1.55px;text-transform:uppercase;color:#a2b8c9}
+.intro{margin:24px 0}
+.intro h2{margin-bottom:7px}
+.settings{padding:0 16px}
+.line{width:100%;gap:11px;min-height:70px;font-size:15px;letter-spacing:-.35px;font-weight:550;border-bottom:1px solid var(--line);text-align:left}
+.line:last-child{border:0}
+.line>.icon{width:36px;height:36px;border-radius:11px}
+.line>span:nth-child(2){flex:1}
+.line>svg{color:#90a8bb}
+.line small{color:#b9cbd9;font-size:14px;font-weight:470}
+.steps{display:grid;gap:25px;margin:12px 2px}
+.steps .row{align-items:flex-start;position:relative}
+.steps .icon{border-radius:50%;width:34px;height:34px;font-weight:670}
+.steps p{margin-top:4px}
+.steps .row:not(:last-child):before{content:'';position:absolute;left:16px;top:42px;bottom:-17px;border-left:2px dotted #34515c}
+.stepper{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.round{border-radius:50%;color:var(--mint);width:40px;height:40px}
+.stepper span{min-width:60px;text-align:center}
+.choice{width:100%;margin-bottom:10px;padding:14px 15px;font-weight:500;border-radius:16px}
+.choice.selected{background:#143334;border-color:#49cdb1}
+.choice small{display:block;color:var(--sub);font-weight:400;font-size:13px;margin-top:2px}
+.choice>svg{margin-left:auto;color:var(--mint)}
+.circle{margin-left:auto;border:1.5px solid #698193;width:21px;height:21px;border-radius:50%}
+.choice:not(.selected) .icon{background:#243949;color:#b5cbdc}
+.password{margin:11px 0 9px;position:relative}
+.password input{background:var(--card);border:1px solid #495e71;border-radius:14px;height:55px;width:100%;padding:0 52px 0 15px}
+.password button{position:absolute;right:0;width:52px;height:55px;color:var(--sub)}
+.toast{position:absolute;bottom:100px;left:20px;right:20px;background:#ebfff9;color:#0b332d;padding:16px;border-radius:16px;box-shadow:0 10px 40px #0007;text-align:center;font-weight:600;z-index:3}
+.presets{display:flex;gap:8px;margin:0 0 31px}
+.presets button{flex:1;border-radius:13px;height:44px;background:#1a2d3d;font-size:14px}
+.presets .on{background:#19453f;color:var(--mint);border:1px solid #49cdb1}
+
+/* tela cheia no celular */
+html{-webkit-text-size-adjust:none}
+body{-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.phone{min-height:100vh;max-width:520px;margin:auto;color:#f5f9ff;background:radial-gradient(ellipse 110% 440px at 50% 0%,#152f40,transparent),#0c1824;display:flex;flex-direction:column;padding:26px 22px 24px;letter-spacing:-.18px}
+.phone>svg,.art svg{max-width:100%;margin:0 auto}
+footer{padding-top:22px}
+.bar h2{flex:1;text-align:center}
+.back,.round{width:44px;height:44px}
+.toast{position:fixed;bottom:104px;max-width:480px;margin:auto}
+.choice span:not(.icon):not(.circle){min-width:0;overflow-wrap:anywhere}
+.line small{max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.warn{color:#ffd090}
+.bad{color:#ffb3a6}
+.track{height:5px;background:#283c49;border-radius:6px;overflow:hidden}
+.track div{height:100%;background:#ffc47b;border-radius:6px}
+.track.up div{background:var(--mint)}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.veil{position:fixed;inset:0;background:#060d14cc;display:grid;place-items:center;padding:22px;z-index:4}
+.sheet{width:100%;max-width:420px;background:#142433;border:1px solid var(--line);border-radius:24px;padding:22px;display:grid;gap:14px}
+.sheet input,.field{user-select:text;-webkit-user-select:text;background:var(--card);border:1px solid #495e71;border-radius:14px;height:55px;width:100%;padding:0 15px}
+.password input{user-select:text;-webkit-user-select:text}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}button{transition:none}}
