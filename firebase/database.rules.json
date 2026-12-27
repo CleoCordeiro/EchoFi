@@ -63,6 +63,59 @@
             ".validate": "newData.isBoolean()"
           }
         },
+        "casa": {
+          "sensor": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "nome": {
+            ".validate": "newData.isString() && newData.val().length <= 38"
+          },
+          "comodo": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100"
+          },
+          "comodos": {
+            "$i": {
+              ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 24"
+            }
+          },
+          "ares": {
+            "$di": {
+              ".validate": "$di.matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) && newData.hasChildren()",
+              "nome": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "visto": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "comodo": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100"
+              },
+              "$outro": {
+                ".validate": false
+              }
+            }
+          },
+          "alvo": {
+            "di": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)"
+            },
+            "wait_s": {
+              ".validate": "newData.isNumber() && newData.val() >= 30 && newData.val() <= 3600"
+            },
+            "retry_s": {
+              ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 600"
+            },
+            "max_tries": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
+            },
+            "$outro": {
+              ".validate": false
+            }
+          },
+          "$outro": {
+            ".validate": false
+          }
+        },
         "$outro": {
           ".validate": false
         }

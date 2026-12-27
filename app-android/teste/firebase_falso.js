@@ -40,6 +40,27 @@ class Firebase {
     setTimeout(() => this.sendSettings(), 20);
     return null;
   }
+  home() {
+    const u = this.db.usuarios[this.account.uid] || {};
+    if (this.offline) throw "offline";
+    const sensores = {};
+    for (const id in u.sensores || {}) {
+      const s = this.db.sensores[id];
+      sensores[id] = s && s.dono === this.account.uid ? s : null;
+    }
+    return JSON.parse(JSON.stringify({casa: u.casa || null, sensores}));
+  }
+  save(values) {
+    if (this.offline) throw "offline";
+    const u = this.db.usuarios[this.account.uid] = this.db.usuarios[this.account.uid] || {sensores: {}};
+    for (const path in values) {
+      const keys = path.split("/"), last = keys.pop();
+      let o = u;
+      for (const k of keys) o = o[k] = o[k] || {};
+      if (values[path] === null) delete o[last]; else o[last] = values[path];
+    }
+    return null;
+  }
   sendSettings() {
     const id = this.watching;
     if (id && this.db.ajustes[id]) this.event("cloudSettings", {id, data: this.db.ajustes[id]});
