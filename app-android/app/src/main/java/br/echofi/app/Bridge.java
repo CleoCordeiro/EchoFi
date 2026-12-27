@@ -187,6 +187,9 @@ final class Bridge {
             case "cloudRegister":
                 cloud.register(a.getString("sensor"), r);
                 break;
+            case "firmwareLatest":
+                work(r, net::latestFirmware);
+                break;
             case "cloudSettings":
                 cloud.settings(a.getString("sensor"), a.getJSONObject("values"), r);
                 break;

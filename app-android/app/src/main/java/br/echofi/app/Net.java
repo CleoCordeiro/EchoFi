@@ -17,10 +17,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -298,4 +301,25 @@ final class Net {
             return null;
         }
     }
+    /** Versão publicada para o sensor baixar (Firebase Hosting): {version, notes}; version 0 = nenhuma. */
+    JSONObject latestFirmware() throws IOException, JSONException {
+        HttpURLConnection c = (HttpURLConnection) new URL("https://ecofy-479d7.web.app/fw/bk7238.json").openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        c.setUseCaches(false);
+        try {
+            if (c.getResponseCode() == 404) return new JSONObject().put("version", 0).put("notes", "");
+            if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+            byte[] b = new byte[4096];
+            int n = 0, k;
+            try (InputStream in = c.getInputStream()) {
+                while (n < b.length && (k = in.read(b, n, b.length - n)) > 0) n += k;
+            }
+            JSONObject o = new JSONObject(new String(b, 0, n, StandardCharsets.UTF_8));
+            return new JSONObject().put("version", o.getInt("version")).put("notes", o.optString("notes"));
+        } finally {
+            c.disconnect();
+        }
+    }
+
 }

@@ -20,6 +20,7 @@ const Cloud = (() => {
     async signOut() { account = null; await Native.call("cloudSignOut"); },
     register: sensor => Native.call("cloudRegister", {sensor}),
     settings: (sensor, values) => Native.call("cloudSettings", {sensor, values}),
+    latestFirmware: () => Native.call("firmwareLatest"),
     home: () => Native.call("cloudHome"), // {home, sensors: {id: estado ou null}}
     save: values => Native.call("cloudSave", {values}), // caminhos dentro de users/<uid>
     watch(sensor) { Native.call("cloudWatch", {sensor}).catch(() => {}); } // null = desconectar
