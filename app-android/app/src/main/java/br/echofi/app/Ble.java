@@ -65,13 +65,13 @@ final class Ble {
             @Override
             public void onScanResult(int type, ScanResult d) {
                 String name = d.getScanRecord() == null ? null : d.getScanRecord().getDeviceName();
-                boolean ours = name != null && name.startsWith("EchoFi-")
+                boolean ours = name != null && (name.startsWith("Ecofy-") || name.startsWith("EchoFi-"))
                         || d.getScanRecord() != null && d.getScanRecord().getServiceUuids() != null
                         && d.getScanRecord().getServiceUuids().contains(new ParcelUuid(SERVICE));
                 if (!ours) return;
                 try {
                     events.event("found", new JSONObject().put("addr", d.getDevice().getAddress())
-                            .put("name", name == null ? "EchoFi" : name).put("rssi", d.getRssi()));
+                            .put("name", name == null ? "Ecofy" : name).put("rssi", d.getRssi()));
                 } catch (JSONException ignored) {
                     // só textos e números: não acontece
                 }

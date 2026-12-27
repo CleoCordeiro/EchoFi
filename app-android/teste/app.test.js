@@ -24,7 +24,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   let sim = null, semRede, ima, onLan = false, calado = "", answers = {}, bleLog = "";
   const event = (n, v) => page.evaluate(([n, v]) => Native.event(n, v), [n, v]).catch(() => {});
   const HANDLERS = {
-    bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
+    bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "Ecofy-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
     kind: ({ip}) => ip === "192.168.1.248" ? "oic.d.washer" : calado === ip ? "" : "oic.d.airconditioner",
     cloudAccount: () => fb.account,
@@ -93,7 +93,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   // firmware sem os pinos prontos: o app não pede para reconhecer ímã, avisa
   await tap("Criar conta"); await see("Etapa 1 de 3");
   await see("não informa os pinos");
-  await see("EchoFi-SIM1"); await foto("parear");
+  await see("Ecofy-SIM1"); await foto("parear");
   assert.ok(!JSON.stringify(await page.evaluate(() => Object.assign({}, localStorage))).includes("segredo9"), "a senha não é guardada");
   await tap("Fazer depois"); await see("Vamos começar"); await foto("casa-sem-sensor");
 

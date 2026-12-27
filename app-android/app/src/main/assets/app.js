@@ -737,7 +737,7 @@ const ACTIONS = {
     }).then(watchCloud);
   },
   soonNote() { notice("Ainda não disponível", "Por enquanto o sensor só tem a regra de desligar o ar-condicionado com a porta aberta."); },
-  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.18. O nome do sensor na rede Bluetooth continua EchoFi."); },
+  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.20."); },
   btInfo() { notice("Senha do Bluetooth", "Só é pedida se este sensor já tiver uma senha. O app guarda a que foi digitada neste celular."); },
   async addMenu() {
     const choice = await ask({title: "Adicionar", input: false, ok: "", rows:

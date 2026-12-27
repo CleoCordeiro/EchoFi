@@ -31,7 +31,7 @@ jobs:
           java -cp "$O:$O/json.jar:$A" br.echofi.app.NetTest
       - uses: actions/upload-artifact@v4
         with:
-          name: EchoFi-apk
+          name: Ecofy-apk
           path: app-android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
