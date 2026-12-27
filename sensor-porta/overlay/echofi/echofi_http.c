@@ -29,36 +29,48 @@ static int send_page(http_request_t *r)
     return 0;
 }
 
+int ef_wifi_json(char *out, size_t max)
+{
+    char ssid[200];
+    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    return snprintf(out, max, "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s", ssid,
+                    HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false");
+}
+
+void ef_cert_json(char *out, size_t max)
+{
+    snprintf(out, max, "\"cert\":{\"pem\":%s,\"key\":%s}", ef_cert_present() ? "true" : "false",
+             ef_key_present() ? "true" : "false");
+}
+
 #define STATE_MAX 1536
 static int api_state(http_request_t *r)
 {
     char *j = malloc(STATE_MAX);
     if (!j) return json_reply(r, 500, "{}");
-    char cfgj[200], ssid[200];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], wifi[280], cert[48];
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
-    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    ef_wifi_json(wifi, sizeof wifi);
+    ef_cert_json(cert, sizeof cert);
     ef_heap_note();
     const echofi_door_t *door = ef_door();
     const ef_checks_t *checks = ef_checks();
     int n = snprintf(j, STATE_MAX,
-             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
-             "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
-             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
-             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
-             "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
-             "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
-             door->open < 0 ? "unknown" : (door->open ? "open" : "closed"), (unsigned) door->door_s,
-             ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_air_last(), ef_air_error(), (unsigned) xPortGetFreeHeapSize(), (unsigned) ef_heap_min(),
-             ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(),
-             Main_HasWiFiConnected() ? "true" : "false", cfgj,
-             ef_cert_present() ? "true" : "false",
-             ef_key_present() ? "true" : "false",
-             ef_air_test_state(), ef_air_test_text(),
-             ef_cloud_uid(), ef_cloud_owner(), ef_cloud_error(),
-             (unsigned) ef_diag()->wakes, (unsigned) ef_diag()->awake_s, (int) g_rebootReason,
-             (unsigned) checks->n, (unsigned) checks->total_ms, (unsigned) checks->max_ms,
-             (unsigned) checks->last_ms, (unsigned) checks->off, (unsigned) checks->fail);
+                     "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%"
+                     "s\",\"heap\":%u,\"heap_min\":%u,"
+                     "%s},\"cfg\":%s,"
+                     "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
+                     "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
+                     "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
+                     "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
+                     door->open < 0 ? "unknown" : (door->open ? "open" : "closed"), (unsigned) door->door_s,
+                     ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_air_last(), ef_air_error(),
+                     (unsigned) xPortGetFreeHeapSize(), (unsigned) ef_heap_min(), wifi, cfgj, cert, ef_air_test_state(),
+                     ef_air_test_text(), ef_cloud_uid(), ef_cloud_owner(), ef_cloud_error(),
+                     (unsigned) ef_diag()->wakes, (unsigned) ef_diag()->awake_s, (int) g_rebootReason,
+                     (unsigned) checks->n, (unsigned) checks->total_ms, (unsigned) checks->max_ms,
+                     (unsigned) checks->last_ms, (unsigned) checks->off, (unsigned) checks->fail);
     if (n < 0 || n >= STATE_MAX) json_reply(r, 500, "{}"); /* a truncated JSON is useless */
     else json_reply(r, 200, j);
     free(j);
@@ -68,13 +80,17 @@ static int api_state(http_request_t *r)
 static int api_scan(http_request_t *r)
 {
     char *j = malloc(1536);
-    if (!j || ef_scan_json("{", j, 1536) < 0) { free(j); return json_reply(r, 500, "{}"); }
+    if (!j || ef_scan_json("{", j, 1536) < 0) {
+        free(j);
+        return json_reply(r, 500, "{}");
+    }
     json_reply(r, 200, j);
     free(j);
     return 0;
 }
 
 #define BODY_TIMEOUT_S 15
+#define BODY_MAX 512 /* settings sent by the page */
 
 /* Whole request body in buf (ends in 0). Returns the size, -413 if it doesn't fit or -400 if part
  * is missing: the server only delivers the first packet. */
@@ -116,47 +132,62 @@ int EchoFi_FileRequest(http_request_t *r, int write)
     int n = read_body(r, body, ECHOFI_UPLOAD_MAX + 1), code = 200;
     if (n <= 0) code = n == -413 ? 413 : 400;
     else {
-        init_lfs(1);
-        if (lfs_present()) lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
-        if (echofi_storage_write(name, body, n) != 0) code = 500;
+        if (ef_upload_write(name, body, n) != 0) code = 500;
     }
     memset(body, 0, ECHOFI_UPLOAD_MAX + 1); /* may be the key */
     free(body);
-    return json_reply(r, code, code == 500 ? "{\"err\":\"sem espaço na memória do sensor\"}" : "{}");
+    return json_reply(r, code, code == 500 ? "{\"err\":\"" EF_ERR_NO_SPACE "\"}" : "{}");
 }
+
+static int api_config(http_request_t *r)
+{
+    char body[BODY_MAX];
+    int n = read_body(r, body, sizeof body);
+    if (n <= 0) return json_reply(r, n == -413 ? 413 : 400, "{}");
+    char owner[ECHOFI_UID_MAX];
+    int has = echofi_owner_from_json(body, owner);
+    int saved = has < 0 ? EF_SETTINGS_EINVAL : ef_settings_update(ef_edit_json, body);
+    if (saved == EF_SETTINGS_EINVAL) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
+    if (saved != EF_SETTINGS_OK || (has && ef_cloud_owner_set(owner) != 0))
+        return json_reply(r, 500, "{\"err\":\"" EF_ERR_NO_SPACE "\"}");
+    ef_led_confirm();
+    return json_reply(r, 200, "{}");
+}
+
+static int api_test(http_request_t *r)
+{
+    echofi_settings_t set = ef_settings_get();
+    if (!set.ip[0] && !set.di[0]) return json_reply(r, 400, "{}");
+    return json_reply(r, ef_air_start_read(set.ip, set.port, set.di) == 0 ? 200 : 409, "{}");
+}
+
+static int api_save(http_request_t *r)
+{
+    json_reply(r, 200, "{}");
+    CMD_ExecuteCommand("reboot", 0);
+    return 0;
+}
+
+/* Matched by prefix, in this order. */
+static const struct {
+    const char *path;
+    int post_only;
+    int (*handler)(http_request_t *r);
+} ROUTES[] = {
+    {"echofi/api/state", 0, api_state},   {"echofi/api/air/scan", 0, api_scan}, {"echofi/api/config", 1, api_config},
+    {"echofi/api/air/test", 1, api_test}, {"echofi/api/save", 1, api_save},
+};
 
 int echofi_http(http_request_t *r)
 {
     const char *u = r->url; /* "echofi", "echofi/api/state", ... */
     ef_touch(); /* page in use: don't sleep */
-    if (!strncmp(u, "echofi/api/state", 16)) return api_state(r);
-    if (!strncmp(u, "echofi/api/air/scan", 19)) return api_scan(r);
-    if (r->method == HTTP_POST) {
-        if (!strncmp(u, "echofi/api/config", 17)) {
-            char body[512];
-            int n = read_body(r, body, sizeof body);
-            if (n <= 0) return json_reply(r, n == -413 ? 413 : 400, "{}");
-            char owner[ECHOFI_UID_MAX];
-            int has = echofi_owner_from_json(body, owner);
-            int saved = has < 0 ? EF_SETTINGS_EINVAL : ef_settings_update(ef_edit_json, body);
-            if (saved == EF_SETTINGS_EINVAL) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
-            if (saved != EF_SETTINGS_OK || (has && ef_cloud_owner_set(owner) != 0))
-                return json_reply(r, 500, "{\"err\":\"sem espaço na memória do sensor\"}");
-            ef_led_confirm();
-            return json_reply(r, 200, "{}");
-        }
-        if (!strncmp(u, "echofi/api/air/test", 19)) {
-            echofi_settings_t set = ef_settings_get();
-            if (!set.ip[0] && !set.di[0]) return json_reply(r, 400, "{}");
-            return json_reply(r, ef_air_start_read(set.ip, set.port, set.di) == 0 ? 200 : 409, "{}");
-        }
-        if (!strncmp(u, "echofi/api/save", 15)) {
-            json_reply(r, 200, "{}");
-            CMD_ExecuteCommand("reboot", 0);
-            return 0;
-        }
+    for (size_t i = 0; i < sizeof ROUTES / sizeof ROUTES[0]; i++) {
+        if (ROUTES[i].post_only && r->method != HTTP_POST) continue;
+        if (!strncmp(u, ROUTES[i].path, strlen(ROUTES[i].path))) return ROUTES[i].handler(r);
     }
-    if (r->method == HTTP_GET && (u[6] == 0 || u[6] == '?' || u[6] == '/')) return send_page(r);
+    const char *after = u + strlen("echofi");
+    if (r->method == HTTP_GET && (*after == 0 || *after == '?' || *after == '/')) return send_page(r);
     return json_reply(r, 404, "{}");
 }
 

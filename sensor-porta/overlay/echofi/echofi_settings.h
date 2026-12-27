@@ -8,10 +8,12 @@
 
 #include "echofi_logic.h"
 
+#define ECHOFI_SETTINGS_JSON_MAX 200 /* largest settings JSON, with the final 0 */
+
 typedef struct {
-    char di[37];       /* air conditioner identifier (empty = none chosen) */
-    char ip[16];       /* last known IP (just a hint; the di rules) */
-    uint16_t port;     /* secure port of the air conditioner (49154) */
+    char di[37]; /* air conditioner identifier (empty = none chosen) */
+    char ip[16]; /* last known IP (just a hint; the di rules) */
+    uint16_t port; /* secure port of the air conditioner (49154) */
     echofi_cfg_t rule; /* wait, interval, attempts */
     uint8_t door_inv; /* 1 = pin at high level with the door closed */
 } echofi_settings_t;
@@ -42,7 +44,7 @@ int echofi_settings_from_remote(echofi_settings_t *s, const char *json);
 /* Magnet and button pins. They are not stored in the EchoFi file: they are OpenBeken pin roles. */
 typedef struct {
     int door; /* -1 = none */
-    int btn;  /* -1 = none */
+    int btn; /* -1 = none */
     int pull; /* internal pull of the magnet: 0 = none, 1 = up, 2 = down */
 } echofi_pins_t;
 #define ECHOFI_PIN_NONE 255 /* in JSON: "none" */
@@ -58,14 +60,18 @@ size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t
 #define ECHOFI_NAME_CHARS 24
 #define ECHOFI_GENERIC_NAME "Ar-condicionado"
 
-typedef struct { char di[37]; char ip[16]; uint16_t port; } echofi_found_t;
+typedef struct {
+    char di[37];
+    char ip[16];
+    uint16_t port;
+} echofi_found_t;
 
 /* Search response: <head>"found":[{di,ip,port,name}]}. The name comes from names_json (nomes.json;
  * may be NULL), with up to ECHOFI_NAME_CHARS characters; without a name, the generic one. If space
  * runs out, the stored name becomes the generic one before any device is left out. Returns the size
  * or -1. */
-int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head,
-                         char *out, size_t max);
+int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head, char *out,
+                         size_t max);
 
 /* Batteries: same curve as the original firmware (2400 mV = 0 %, 3000 mV = 100 %). -1 without a reading. */
 int echofi_battery_pct(int mv);

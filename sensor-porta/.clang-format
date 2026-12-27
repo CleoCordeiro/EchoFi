@@ -1,0 +1,18 @@
+# Style of overlay/echofi and host: clang-format -i overlay/echofi/*.[ch] overlay/echofi/*.inc host/*.c
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+PointerAlignment: Right
+SpaceAfterCStyleCast: true
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AlignTrailingComments: false
+SortIncludes: false
+IndentCaseLabels: false
+ReflowComments: false

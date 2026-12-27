@@ -21,79 +21,83 @@ int echofi_ota_active(void) { return g_fw_sector != 0; }
  * interrupted. Up to 256 bytes at a time the SDK doesn't use page mode, which is global. */
 #define FW_WRITE_MAX 256u
 
-static void fw_protect(int protect)
-{
-	flash_ctrl(CMD_FLASH_SET_PROTECT, &protect);
-}
+static void fw_protect(int protect) { flash_ctrl(CMD_FLASH_SET_PROTECT, &protect); }
 static void fw_erase(uint32_t a)
 {
-	GLOBAL_INT_DECLARATION();
-	GLOBAL_INT_DISABLE();
-	fw_protect(FLASH_PROTECT_NONE);
-	flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *)0);
-	flash_ctrl(CMD_FLASH_ERASE_SECTOR, &a);
-	fw_protect(FLASH_PROTECT_ALL);
-	GLOBAL_INT_RESTORE();
+    GLOBAL_INT_DECLARATION();
+    GLOBAL_INT_DISABLE();
+    fw_protect(FLASH_PROTECT_NONE);
+    flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *) 0);
+    flash_ctrl(CMD_FLASH_ERASE_SECTOR, &a);
+    fw_protect(FLASH_PROTECT_ALL);
+    GLOBAL_INT_RESTORE();
 }
 static void fw_write(uint32_t a, const uint8_t *d, uint32_t n)
 {
-	GLOBAL_INT_DECLARATION();
-	while (n) {
-		uint32_t k = n < FW_WRITE_MAX ? n : FW_WRITE_MAX;
-		GLOBAL_INT_DISABLE();
-		fw_protect(FLASH_PROTECT_NONE);
-		flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *)0);
-		flash_write((char *)d, k, a);
-		fw_protect(FLASH_PROTECT_ALL);
-		GLOBAL_INT_RESTORE();
-		OTA_IncrementProgress(k);
-		a += k; d += k; n -= k;
-	}
+    GLOBAL_INT_DECLARATION();
+    while (n) {
+        uint32_t k = n < FW_WRITE_MAX ? n : FW_WRITE_MAX;
+        GLOBAL_INT_DISABLE();
+        fw_protect(FLASH_PROTECT_NONE);
+        flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *) 0);
+        flash_write((char *) d, k, a);
+        fw_protect(FLASH_PROTECT_ALL);
+        GLOBAL_INT_RESTORE();
+        OTA_IncrementProgress(k);
+        a += k;
+        d += k;
+        n -= k;
+    }
 }
 static void fw_read(uint32_t a, uint8_t *d, uint32_t n)
 {
-	flash_read((char *)d, n, a);
-	rtos_delay_milliseconds(1);
+    flash_read((char *) d, n, a);
+    rtos_delay_milliseconds(1);
 }
-static const echofi_fw_io g_fw_io = { fw_erase, fw_write, fw_read };
+static const echofi_fw_io g_fw_io = {fw_erase, fw_write, fw_read};
 
 /* 1 = can receive; 0 = there is already an update, no memory or size refused */
 static int fw_start(unsigned int startaddr, unsigned int total)
 {
-	if (g_fw_sector) return 0;
-	flash_init();
-	g_fw_sector = os_malloc(ECHOFI_FW_SECTOR);
-	if (!g_fw_sector) { g_fw_result = ECHOFI_FW_EMEMORY; return 0; }
-	g_fw_result = echofi_fw_begin(&g_fw, &g_fw_io, startaddr, ECHOFI_OTA_LIMIT, total, g_fw_sector);
-	if (g_fw_result != ECHOFI_FW_OK) { close_ota(); return 0; }
-	return 1;
+    if (g_fw_sector) return 0;
+    flash_init();
+    g_fw_sector = os_malloc(ECHOFI_FW_SECTOR);
+    if (!g_fw_sector) {
+        g_fw_result = ECHOFI_FW_EMEMORY;
+        return 0;
+    }
+    g_fw_result = echofi_fw_begin(&g_fw, &g_fw_io, startaddr, ECHOFI_OTA_LIMIT, total, g_fw_sector);
+    if (g_fw_result != ECHOFI_FW_OK) {
+        close_ota();
+        return 0;
+    }
+    return 1;
 }
 
 int init_ota(unsigned int startaddr) { return fw_start(startaddr, 0); }
 
 void add_otadata(unsigned char *data, int len)
 {
-	if (g_fw_sector && len > 0) echofi_fw_data(&g_fw, data, len);
+    if (g_fw_sector && len > 0) echofi_fw_data(&g_fw, data, len);
 }
 
 void close_ota()
 {
-	if (!g_fw_sector) return;
-	/* if begin failed, end only repeats the error: keep the first reason */
-	if (g_fw_result == ECHOFI_FW_OK) {
-		g_fw_result = echofi_fw_end(&g_fw, ECHOFI_FW_KEY, ECHOFI_FW_LEVEL, ECHOFI_FW_TRIAL);
-		if (g_fw_result != ECHOFI_FW_OK)
-			addLogAdv(LOG_ERROR, LOG_FEATURE_OTA, "OTA: %s", echofi_fw_reason(g_fw_result));
-	}
-	os_free(g_fw_sector);
-	g_fw_sector = 0;
+    if (!g_fw_sector) return;
+    /* if begin failed, end only repeats the error: keep the first reason */
+    if (g_fw_result == ECHOFI_FW_OK) {
+        g_fw_result = echofi_fw_end(&g_fw, ECHOFI_FW_KEY, ECHOFI_FW_LEVEL, ECHOFI_FW_TRIAL);
+        if (g_fw_result != ECHOFI_FW_OK)
+            addLogAdv(LOG_ERROR, LOG_FEATURE_OTA, "OTA: %s", echofi_fw_reason(g_fw_result));
+    }
+    os_free(g_fw_sector);
+    g_fw_sector = 0;
 }
 
 /* did the update count? (in a trial, a refused .rbl is applied too) */
 static int fw_applied(void)
 {
-	return g_fw_result == ECHOFI_FW_OK ||
-	       (ECHOFI_FW_TRIAL && (g_fw_result == ECHOFI_FW_EUNSIGNED ||
-	        g_fw_result == ECHOFI_FW_ELEVEL || g_fw_result == ECHOFI_FW_ESIGNATURE ||
-	        g_fw_result == ECHOFI_FW_EMEMORY));
+    return g_fw_result == ECHOFI_FW_OK ||
+           (ECHOFI_FW_TRIAL && (g_fw_result == ECHOFI_FW_EUNSIGNED || g_fw_result == ECHOFI_FW_ELEVEL ||
+                                g_fw_result == ECHOFI_FW_ESIGNATURE || g_fw_result == ECHOFI_FW_EMEMORY));
 }

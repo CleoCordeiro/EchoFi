@@ -41,4 +41,12 @@ int ef_net_recv_timeout(void *ctx, unsigned char *buf, size_t len, uint32_t ms)
 
 int ef_net_recv(void *ctx, unsigned char *buf, size_t len) { return ef_net_recv_timeout(ctx, buf, len, 0); }
 
+#define TASK_STACK 8192 /* TLS needs a large stack */
+
+int ef_task_start(const char *name, beken_thread_function_t fn)
+{
+    beken_thread_t th;
+    return rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, name, fn, TASK_STACK, 0) == kNoErr ? 0 : -1;
+}
+
 #endif

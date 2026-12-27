@@ -11,46 +11,44 @@
 
 #include <stdint.h>
 
-#define ECHOFI_RECHECK_S 600   /* periodic check with the door open */
+#define ECHOFI_RECHECK_S 600 /* periodic check with the door open */
 #define ECHOFI_RECHECK_CYCLE 6 /* the count goes back to 1 after this (1 h) */
 
 typedef enum {
-    ECHOFI_WAKE_BOOT = 0,   /* power/reset/new battery */
+    ECHOFI_WAKE_BOOT = 0, /* power/reset/new battery */
     ECHOFI_WAKE_MAGNET = 1, /* the magnet changed state */
-    ECHOFI_WAKE_TIMER = 2   /* the deep sleep timer fired */
+    ECHOFI_WAKE_TIMER = 2 /* the deep sleep timer fired */
 } echofi_wake_t;
 
 typedef enum {
     ECHOFI_ACT_SLEEP_MAGNET = 0, /* sleep waiting only for the magnet (no timer) */
-    ECHOFI_ACT_SLEEP_TIMER = 1,  /* sleep with a timer of sleep_s (and the magnet also wakes) */
-    ECHOFI_ACT_TURN_OFF_AIR = 2  /* turn Wi-Fi on, read the air conditioner and turn it off if on */
+    ECHOFI_ACT_SLEEP_TIMER = 1, /* sleep with a timer of sleep_s (and the magnet also wakes) */
+    ECHOFI_ACT_TURN_OFF_AIR = 2 /* turn Wi-Fi on, read the air conditioner and turn it off if on */
 } echofi_act_t;
 
 typedef struct {
-    uint32_t wait_s;    /* how long the door is open before turning off (180) */
-    uint32_t retry_s;   /* wait between attempts if the air conditioner doesn't answer (60) */
-    uint8_t max_tries;  /* total attempts (3) */
+    uint32_t wait_s; /* how long the door is open before turning off (180) */
+    uint32_t retry_s; /* wait between attempts if the air conditioner doesn't answer (60) */
+    uint8_t max_tries; /* total attempts (3) */
 } echofi_cfg_t;
 
 typedef struct {
-    uint8_t tries;      /* attempts already made in this opening; keep in flash between sleeps */
-    uint8_t recheck;    /* 0 = not yet; 1..ECHOFI_RECHECK_CYCLE = number of the scheduled check; same */
+    uint8_t tries; /* attempts already made in this opening; keep in flash between sleeps */
+    uint8_t recheck; /* 0 = not yet; 1..ECHOFI_RECHECK_CYCLE = number of the scheduled check; same */
 } echofi_state_t;
 
 typedef struct {
     echofi_act_t act;
-    uint32_t sleep_s;   /* only for ACT_SLEEP_TIMER */
+    uint32_t sleep_s; /* only for ACT_SLEEP_TIMER */
 } echofi_decision_t;
 
 void echofi_cfg_defaults(echofi_cfg_t *c);
 
 /* door_open: 1 open, 0 closed. Updates st. */
-echofi_decision_t echofi_decide(const echofi_cfg_t *c, echofi_state_t *st,
-                                echofi_wake_t wake, int door_open);
+echofi_decision_t echofi_decide(const echofi_cfg_t *c, echofi_state_t *st, echofi_wake_t wake, int door_open);
 
 /* After ACT_TURN_OFF_AIR: air_result 1 = turned off or was already off, 0 = could not talk to the
  * air conditioner. */
-echofi_decision_t echofi_after_air(const echofi_cfg_t *c, echofi_state_t *st,
-                                   int air_result, int door_open);
+echofi_decision_t echofi_after_air(const echofi_cfg_t *c, echofi_state_t *st, int air_result, int door_open);
 
 #endif

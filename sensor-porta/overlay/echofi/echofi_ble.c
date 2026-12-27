@@ -38,13 +38,25 @@ extern uint8_t appm_get_app_status(void);
 
 /* UUIDs (same as in docs/ble-gatt.md), from the last byte to the first:
  * service e5c0f100-7b0e-4f6c-9a3d-0e6b3e8d1f00   RX ...f101   TX ...f102 */
-static const uint8_t UUID_SVC[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a, 0x6c, 0x4f, 0x0e, 0x7b, 0x00, 0xf1, 0xc0, 0xe5};
-static const uint8_t UUID_RX[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a, 0x6c, 0x4f, 0x0e, 0x7b, 0x01, 0xf1, 0xc0, 0xe5};
-static const uint8_t UUID_TX[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a, 0x6c, 0x4f, 0x0e, 0x7b, 0x02, 0xf1, 0xc0, 0xe5};
+static const uint8_t UUID_SVC[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a,
+                                     0x6c, 0x4f, 0x0e, 0x7b, 0x00, 0xf1, 0xc0, 0xe5};
+static const uint8_t UUID_RX[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a,
+                                    0x6c, 0x4f, 0x0e, 0x7b, 0x01, 0xf1, 0xc0, 0xe5};
+static const uint8_t UUID_TX[16] = {0x00, 0x1f, 0x8d, 0x3e, 0x6b, 0x0e, 0x3d, 0x9a,
+                                    0x6c, 0x4f, 0x0e, 0x7b, 0x02, 0xf1, 0xc0, 0xe5};
 
-#define DECL_SERVICE {0x00, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-#define DECL_CHAR {0x03, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-#define DESC_CCC {0x02, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define DECL_SERVICE                                                                                                   \
+    {                                                                                                                  \
+        0x00, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                                                           \
+    }
+#define DECL_CHAR                                                                                                      \
+    {                                                                                                                  \
+        0x03, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                                                           \
+    }
+#define DESC_CCC                                                                                                       \
+    {                                                                                                                  \
+        0x02, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                                                           \
+    }
 #define IDX_RX 2
 #define IDX_TX 4
 #define IDX_CCC 5
@@ -53,11 +65,11 @@ static bk_attm_desc_t g_db[6];
 
 static efb_t *g_p;
 static efb_host_t g_host;
-static volatile int g_active;       /* session in progress */
-static volatile int g_ever;         /* already started in this boot */
-static volatile int g_stack_up;     /* BLE_STACK_OK received */
-static volatile int g_adv_ready;    /* GATT database created */
-static volatile uint16_t g_ntf;     /* CCCD written by the app */
+static volatile int g_active; /* session in progress */
+static volatile int g_ever; /* already started in this boot */
+static volatile int g_stack_up; /* BLE_STACK_OK received */
+static volatile int g_adv_ready; /* GATT database created */
+static volatile uint16_t g_ntf; /* CCCD written by the app */
 static volatile int g_tx_busy;
 static volatile int g_connected;
 static volatile uint32_t g_last_rx_s, g_start_s;
@@ -87,8 +99,8 @@ unsigned EchoFiBle_SecondsLeft(void)
 #endif
 static struct adv_param g_adv;
 static uint8_t g_adv_idx = UNKNOW_ACT_IDX;
-static volatile int g_adv_created;  /* the activity exists in the stack: from here on only a restart */
-static volatile int g_want_adv;     /* the EchoFiBle task must (re)start advertising */
+static volatile int g_adv_created; /* the activity exists in the stack: from here on only a restart */
+static volatile int g_want_adv; /* the EchoFiBle task must (re)start advertising */
 static volatile uint8_t g_conn_idx;
 
 static void build_adv(void)
@@ -97,15 +109,17 @@ static void build_adv(void)
     g_adv.channel_map = 7;
     g_adv.interval_min = 160; /* x0.625 ms = 100 ms */
     g_adv.interval_max = 160;
-    g_adv.duration = 0;       /* no deadline: our task is the one that stops it */
+    g_adv.duration = 0; /* no deadline: our task is the one that stops it */
     g_adv.prop = (1 << ADV_PROP_CONNECTABLE_POS) | (1 << ADV_PROP_SCANNABLE_POS);
     size_t nl = strlen(g_name);
     uint8_t *a = g_adv.advData; /* the stack sets the flags */
-    a[0] = (uint8_t) (nl + 1); a[1] = 0x09; /* complete name */
+    a[0] = (uint8_t) (nl + 1);
+    a[1] = 0x09; /* complete name */
     memcpy(a + 2, g_name, nl);
     g_adv.advDataLen = (uint8_t) (2 + nl);
     uint8_t *r = g_adv.respData;
-    r[0] = 17; r[1] = 0x07;     /* complete list of 128-bit UUIDs */
+    r[0] = 17;
+    r[1] = 0x07; /* complete list of 128-bit UUIDs */
     memcpy(r + 2, UUID_SVC, 16);
     g_adv.respDataLen = 18;
 }
@@ -146,12 +160,16 @@ static void build_adv(void)
     adv_info.interval_max = 160;
     size_t nl = strlen(g_name);
     uint8_t *a = adv_info.advData;
-    a[0] = 2; a[1] = 0x01; a[2] = 0x06;      /* flags: discoverable, no BR/EDR */
-    a[3] = (uint8_t) (nl + 1); a[4] = 0x09;  /* complete name */
+    a[0] = 2;
+    a[1] = 0x01;
+    a[2] = 0x06; /* flags: discoverable, no BR/EDR */
+    a[3] = (uint8_t) (nl + 1);
+    a[4] = 0x09; /* complete name */
     memcpy(a + 5, g_name, nl);
     adv_info.advDataLen = (uint8_t) (5 + nl);
     uint8_t *r = adv_info.respData;
-    r[0] = 17; r[1] = 0x07;                  /* complete list of 128-bit UUIDs */
+    r[0] = 17;
+    r[1] = 0x07; /* complete list of 128-bit UUIDs */
     memcpy(r + 2, UUID_SVC, 16);
     adv_info.respDataLen = 18;
 }
@@ -197,8 +215,10 @@ static void create_db(void)
     static const bk_attm_desc_t d[6] = {
         {DECL_SERVICE, BK_PERM_SET(RD, ENABLE), 0, 0},
         {DECL_CHAR, BK_PERM_SET(RD, ENABLE), 0, 0},
-        {{0}, BK_PERM_SET(WRITE_REQ, ENABLE) | BK_PERM_SET(WRITE_COMMAND, ENABLE),
-         BK_PERM_SET(RI, ENABLE) | BK_PERM_SET(UUID_LEN, UUID_128), EFB_CHUNK},
+        {{0},
+         BK_PERM_SET(WRITE_REQ, ENABLE) | BK_PERM_SET(WRITE_COMMAND, ENABLE),
+         BK_PERM_SET(RI, ENABLE) | BK_PERM_SET(UUID_LEN, UUID_128),
+         EFB_CHUNK},
         {DECL_CHAR, BK_PERM_SET(RD, ENABLE), 0, 0},
         {{0}, BK_PERM_SET(NTF, ENABLE), BK_PERM_SET(RI, ENABLE) | BK_PERM_SET(UUID_LEN, UUID_128), EFB_CHUNK},
         {DESC_CCC, BK_PERM_SET(RD, ENABLE) | BK_PERM_SET(WRITE_REQ, ENABLE), 0, 0},
@@ -251,23 +271,21 @@ static void on_notice(ble_notice_t ev, void *param)
     switch (ev) {
     case BLE_5_STACK_OK:
         g_stack_up = 1;
-        ble_appm_set_dev_name((uint8_t) strlen(g_name), (uint8_t *) g_name); /* the stack clears the name when it starts */
+        ble_appm_set_dev_name((uint8_t) strlen(g_name),
+                              (uint8_t *) g_name); /* the stack clears the name when it starts */
         create_db();
         break;
     case BLE_5_CREATE_DB:
         if (((create_db_t *) param)->status != ERR_SUCCESS) {
-            ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth has no GATT database (%d)", ((create_db_t *) param)->status);
+            ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth has no GATT database (%d)",
+                         ((create_db_t *) param)->status);
             break;
         }
         g_adv_ready = 1;
         g_want_adv = g_active;
         break;
-    case BLE_5_WRITE_EVENT:
-        on_write((write_req_t *) param);
-        break;
-    case BLE_5_READ_EVENT:
-        on_read((read_req_t *) param);
-        break;
+    case BLE_5_WRITE_EVENT: on_write((write_req_t *) param); break;
+    case BLE_5_READ_EVENT: on_read((read_req_t *) param); break;
     case BLE_5_CONNECT_EVENT:
         g_conn_idx = ((conn_ind_t *) param)->conn_idx;
         g_connected = 1;
@@ -279,11 +297,8 @@ static void on_notice(ble_notice_t ev, void *param)
         g_tx_busy = 0;
         g_want_adv = g_active; /* the app can try again */
         break;
-    case BLE_5_TX_DONE:
-        g_tx_busy = 0;
-        break;
-    default:
-        break;
+    case BLE_5_TX_DONE: g_tx_busy = 0; break;
+    default: break;
     }
 }
 #else
@@ -318,11 +333,8 @@ static void on_event(ble_event_t ev, void *param)
         g_tx_busy = 0;
         if (g_active) appm_start_advertising(); /* the app can try again */
         break;
-    case BLE_TX_DONE:
-        g_tx_busy = 0;
-        break;
-    default:
-        break;
+    case BLE_TX_DONE: g_tx_busy = 0; break;
+    default: break;
     }
 }
 #endif
@@ -341,7 +353,11 @@ static int h_send(void *ctx, const uint8_t *chunk, size_t len)
     return 0;
 }
 
-static unsigned h_left(void *ctx) { (void) ctx; return EchoFiBle_SecondsLeft(); }
+static unsigned h_left(void *ctx)
+{
+    (void) ctx;
+    return EchoFiBle_SecondsLeft();
+}
 static void (*g_app_exit)(void *);
 static void h_exit(void *ctx)
 {
@@ -369,7 +385,11 @@ static void ble_task(beken_thread_arg_t arg)
     efb_t *p = g_p;
     g_p = NULL;
     rtos_delay_milliseconds(50);
-    if (p) { efb_free(p); memset(p, 0, sizeof *p); free(p); } /* wipe the password from RAM */
+    if (p) {
+        efb_free(p);
+        memset(p, 0, sizeof *p);
+        free(p);
+    } /* wipe the password from RAM */
     ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: configuration Bluetooth off");
     rtos_delete_thread(NULL);
 }
@@ -382,7 +402,7 @@ int EchoFiBle_Start(const efb_host_t *app)
     if (!p) return -1;
     g_host = *app;
     g_app_exit = app->exit_;
-    g_host.id = (const char *(*)(void *)) EchoFiBle_Id;
+    g_host.id = (const char *(*) (void *) ) EchoFiBle_Id;
     g_host.seconds_left = h_left;
     g_host.send = h_send;
     g_host.exit_ = h_exit;
@@ -406,7 +426,8 @@ int EchoFiBle_Start(const efb_host_t *app)
 #endif
     ble_entry();
     beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiBle", (beken_thread_function_t) ble_task, 6144, 0) != kNoErr) {
+    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiBle", (beken_thread_function_t) ble_task, 6144, 0) !=
+        kNoErr) {
         g_active = 0;
         g_p = NULL;
         free(p);

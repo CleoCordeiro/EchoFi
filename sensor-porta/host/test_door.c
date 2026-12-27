@@ -5,7 +5,13 @@
 #include "echofi_door.h"
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
 static echofi_cfg_t rule;
 static echofi_door_t d;
@@ -41,18 +47,26 @@ static echofi_do_t sec(void)
 static int run(int max)
 {
     int n = 0;
-    while (n < max) { n++; if (sec() != ECHOFI_DO_NOTHING) return n; }
+    while (n < max) {
+        n++;
+        if (sec() != ECHOFI_DO_NOTHING) return n;
+    }
     return max + 1;
 }
 
-static void fresh(int open) { memset(&flash, 0, sizeof flash); in.open = open; }
+static void fresh(int open)
+{
+    memset(&flash, 0, sizeof flash);
+    in.open = open;
+}
 
 int main(void)
 {
     echofi_cfg_defaults(&rule);
 
     /* abriu: acorda, confirma em 2 s e dorme 180; acorda pelo timer e manda desligar */
-    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_MAGNET, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180);
     boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF && flash.in_air == 1 && d.door_s >= 180);
@@ -91,7 +105,8 @@ int main(void)
     /* acordado durante a conferência marcada: o ajuste da espera não mexe nos 10 min */
     boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2);
-    in.air_result = ECHOFI_AIR_OK; in.keep_awake = 1;
+    in.air_result = ECHOFI_AIR_OK;
+    in.keep_awake = 1;
     CHECK(sec() == ECHOFI_DO_NOTHING);
     in.air_result = ECHOFI_AIR_NONE;
     d.rule.wait_s = 60;
@@ -99,7 +114,8 @@ int main(void)
     CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > ECHOFI_RECHECK_S - 5);
 
     /* fechou antes dos 3 min: volta a dormir sem mexer no ar, mesmo se o timer acordar junto */
-    fresh(0); boot(ECHOFI_WAKE_MAGNET, 0);
+    fresh(0);
+    boot(ECHOFI_WAKE_MAGNET, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
     boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
@@ -115,28 +131,33 @@ int main(void)
     }
 
     /* sem Wi-Fi: espera 30 s e conta como falha, sem pedido ao ar */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     in.can_send = 0;
     int n = run(60);
     CHECK(n >= 30 && n <= 32 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 60 && flash.tries == 1);
 
     /* fechou enquanto esperava o Wi-Fi: cancela */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     in.can_send = 0;
     CHECK(run(5) == 6);
-    in.open = 0; in.can_send = 1;
+    in.open = 0;
+    in.can_send = 1;
     n = run(5);
     /* a 1ª leitura fechada ainda não vale, mas também não pode mandar o pedido */
     CHECK(n == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
     /* ar nunca responde: limite e nova tentativa */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2);
     n = run(200);
     CHECK(n == ECHOFI_AIR_MAX_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 60);
 
     /* porta fecha com o pedido em andamento: só dorme depois da resposta */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2);
     in.open = 0;
     CHECK(run(5) == 6);
@@ -153,11 +174,13 @@ int main(void)
     }
 
     /* ligou com as pilhas, porta aberta: 2 min acordado e dorme só o que falta */
-    fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
+    fresh(1);
+    boot(ECHOFI_WAKE_BOOT, 1);
     CHECK(run(400) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - (ECHOFI_BOOT_S - 2));
 
     /* com a página em uso fica acordado, e a regra vale assim mesmo */
-    fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
+    fresh(1);
+    boot(ECHOFI_WAKE_BOOT, 1);
     in.touched = 1;
     CHECK(run(400) == 182 && out.what == ECHOFI_DO_AIR_OFF);
     in.air_result = ECHOFI_AIR_OK;
@@ -167,13 +190,15 @@ int main(void)
           out.sleep_s == ECHOFI_RECHECK_S - (ECHOFI_WINDOW_S + 1 - 183));
 
     /* ligou fechada e abriu dentro da janela */
-    fresh(0); boot(ECHOFI_WAKE_BOOT, 1);
+    fresh(0);
+    boot(ECHOFI_WAKE_BOOT, 1);
     CHECK(run(50) == 51);
     in.open = 1;
     CHECK(run(200) == ECHOFI_BOOT_S - 50 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - (ECHOFI_BOOT_S - 52));
 
     /* usar a página segura acordado; teste/Bluetooth/atualização também */
-    fresh(0); boot(ECHOFI_WAKE_MAGNET, 0);
+    fresh(0);
+    boot(ECHOFI_WAKE_MAGNET, 0);
     in.touched = 1;
     CHECK(run(ECHOFI_WINDOW_S - 1) == ECHOFI_WINDOW_S);
     CHECK(run(5) <= 2 && out.what == ECHOFI_DO_SLEEP);
@@ -182,10 +207,12 @@ int main(void)
     CHECK(run(50) == 51);
 
     /* sem configurar: dorme sem timer (só ímã ou botão) e não manda nada */
-    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_MAGNET, 0);
     in.configured = 0;
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
-    fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
+    fresh(1);
+    boot(ECHOFI_WAKE_BOOT, 1);
     in.configured = 0;
     CHECK(run(500) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
@@ -193,19 +220,26 @@ int main(void)
     CHECK(echofi_door_wake(4, 0) == ECHOFI_WAKE_TIMER && echofi_door_wake(3, 0) == ECHOFI_WAKE_MAGNET);
     CHECK(echofi_door_wake(0, 0) == ECHOFI_WAKE_BOOT && echofi_door_wake(1, 1) == ECHOFI_WAKE_BOOT);
     CHECK(echofi_door_wake(4, 1) == ECHOFI_WAKE_MAGNET);
-    fresh(1); boot(echofi_door_wake(4, 1), 0);
+    fresh(1);
+    boot(echofi_door_wake(4, 1), 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == rule.wait_s);
 
     /* sem pino do ímã: não dorme */
-    fresh(-1); boot(ECHOFI_WAKE_BOOT, 0);
+    fresh(-1);
+    boot(ECHOFI_WAKE_BOOT, 0);
     CHECK(run(2000) == 2001 && d.open == -1);
 
     /* repique do ímã: leituras alternadas nunca decidem */
-    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
-    for (int k = 0; k < 20; k++) { in.open = k & 1; CHECK(sec() == ECHOFI_DO_NOTHING); }
+    fresh(1);
+    boot(ECHOFI_WAKE_MAGNET, 0);
+    for (int k = 0; k < 20; k++) {
+        in.open = k & 1;
+        CHECK(sec() == ECHOFI_DO_NOTHING);
+    }
 
     /* ajuste chega com a porta já aberta e a contagem em curso: vale nesta mesma abertura */
-    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_MAGNET, 0);
     in.keep_awake = 1;
     CHECK(run(10) == 11);
     d.rule.wait_s = 60;
@@ -226,14 +260,16 @@ int main(void)
 
     /* venceu o tempo: busca a automação antes de desligar */
     auto_fetch = 0;
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH && flash.in_air == 2);
     CHECK(run(3) == 4);
     in.fetched = 1;
     CHECK(sec() == ECHOFI_DO_AIR_OFF && flash.in_air == 1);
 
     /* sem resposta: desliga com o que está gravado */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
     CHECK(run(30) == ECHOFI_FETCH_MAX_S && out.what == ECHOFI_DO_AIR_OFF);
 
@@ -245,20 +281,23 @@ int main(void)
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
 
     /* a automação nova espera mais: dorme o que falta e busca de novo quando vencer */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
     d.rule.wait_s = 600;
     in.fetched = 1;
     CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > 410 && out.sleep_s <= 420);
 
     /* fechou durante a busca: não desliga */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
     in.open = 0;
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0 && flash.in_air == 0);
 
     /* reiniciou no meio da busca: desliga direto, sem buscar */
-    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    fresh(1);
+    boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
     boot(ECHOFI_WAKE_BOOT, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF);

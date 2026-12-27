@@ -27,7 +27,8 @@ void ef_shrink_file(const char *name)
     if (!lfs_present() || lfs_stat(&lfs, name, &info) < 0 || info.size <= 16 || info.size > 512) return;
     byte *b = LFS_ReadFile(name);
     if (!b) return;
-    if (echofi_storage_write(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not rewrite %s", name);
+    if (echofi_storage_write(name, b, (int) info.size) != 0)
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not rewrite %s", name);
     free(b);
 }
 
@@ -46,7 +47,7 @@ int ef_settings_update(ef_settings_edit_t edit, const void *ctx)
     echofi_settings_t s = g_set;
     int r = EF_SETTINGS_EINVAL;
     if (edit(&s, ctx) == 0) {
-        char j[200];
+        char j[ECHOFI_SETTINGS_JSON_MAX];
         int n = echofi_settings_to_json(&s, j, sizeof j);
         r = EF_SETTINGS_EWRITE;
         if (n > 0 && echofi_storage_write(EF_CONFIG_FILE, j, n) == 0) {
@@ -81,9 +82,14 @@ static byte *cred_read(const char *name, const char *built_in)
     return b;
 }
 
-static int cred_has(const char *name, const char *built_in)
+static int cred_has(const char *name, const char *built_in) { return built_in[0] || ef_file_exists(name); }
+
+/* Writes a file that came from the page or Bluetooth (the folder may not exist yet). 0 = written. */
+int ef_upload_write(const char *name, const void *data, int len)
 {
-    return built_in[0] || ef_file_exists(name);
+    init_lfs(1);
+    if (lfs_present()) lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
+    return echofi_storage_write(name, data, len);
 }
 
 void ef_store_init(void)

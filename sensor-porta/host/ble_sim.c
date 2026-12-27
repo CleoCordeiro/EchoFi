@@ -21,20 +21,29 @@ static int g_pem, g_key, g_test_done, g_quit;
 static const char *g_dir = ".";
 static char g_pw[40]; /* senha guardada ("" = de fábrica) */
 
-static const char *h_id(void *c) { (void) c; return "SIM1"; }
-static unsigned h_left(void *c) { (void) c; return 300; }
+static const char *h_id(void *c)
+{
+    (void) c;
+    return "SIM1";
+}
+static unsigned h_left(void *c)
+{
+    (void) c;
+    return 300;
+}
 
 static int h_get(void *c, char *out, size_t max)
 {
     (void) c;
     char cfg[200];
     echofi_settings_to_json(&g_set, cfg, sizeof cfg);
-    int n = snprintf(out, max,
-                     "{\"ok\":true,\"wifi\":{\"staged\":%s,\"ip\":\"\",\"ok\":false},\"cfg\":%s,"
-                     "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":-1},"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"left\":300}",
-                     g_ssid[0] ? "true" : "false", cfg, g_pins.door, g_pins.btn, g_pins.pull, g_pem ? "true" : "false", g_key ? "true" : "false",
-                     g_test_done ? "done" : "idle", g_test_done ? "simulado: ar desligado" : "");
+    int n =
+        snprintf(out, max,
+                 "{\"ok\":true,\"wifi\":{\"staged\":%s,\"ip\":\"\",\"ok\":false},\"cfg\":%s,"
+                 "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":-1},"
+                 "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"left\":300}",
+                 g_ssid[0] ? "true" : "false", cfg, g_pins.door, g_pins.btn, g_pins.pull, g_pem ? "true" : "false",
+                 g_key ? "true" : "false", g_test_done ? "done" : "idle", g_test_done ? "simulado: ar desligado" : "");
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
@@ -62,25 +71,59 @@ static int h_file(void *c, int slot, const uint8_t *d, size_t n)
     if (!f) return -1;
     fwrite(d, 1, n, f);
     fclose(f);
-    if (slot == EFB_SLOT_PEM) g_pem = 1; else g_key = 1;
+    if (slot == EFB_SLOT_PEM) g_pem = 1;
+    else g_key = 1;
     return 0;
 }
 
 static int h_scan(void *c, char *out, size_t max)
 {
     (void) c;
-    snprintf(out, max, "{\"ok\":true,\"found\":[{\"di\":\"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22\",\"ip\":\"192.168.1.106\","
-                       "\"port\":49154,\"name\":\"Ar-condicionado\"}]}");
+    snprintf(out, max,
+             "{\"ok\":true,\"found\":[{\"di\":\"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22\",\"ip\":\"192.168.1.106\","
+             "\"port\":49154,\"name\":\"Ar-condicionado\"}]}");
     return 0;
 }
 
-static int h_test(void *c) { (void) c; g_test_done = 1; return 0; }
-static int h_save(void *c) { (void) c; fprintf(stderr, "SAVE ssid=%s\n", g_ssid); g_quit = 1; return 0; }
-static void h_exit(void *c) { (void) c; fprintf(stderr, "EXIT\n"); g_quit = 1; }
+static int h_test(void *c)
+{
+    (void) c;
+    g_test_done = 1;
+    return 0;
+}
+static int h_save(void *c)
+{
+    (void) c;
+    fprintf(stderr, "SAVE ssid=%s\n", g_ssid);
+    g_quit = 1;
+    return 0;
+}
+static void h_exit(void *c)
+{
+    (void) c;
+    fprintf(stderr, "EXIT\n");
+    g_quit = 1;
+}
 
-static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o, g_pw); return (int) strlen(g_pw); }
-static int h_setpass(void *c, const char *pw) { (void) c; snprintf(g_pw, sizeof g_pw, "%s", pw); fprintf(stderr, "SENHA trocada\n"); return 0; }
-static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) rand(); }
+static int h_getpass(void *c, char *o, size_t m)
+{
+    (void) c;
+    (void) m;
+    strcpy(o, g_pw);
+    return (int) strlen(g_pw);
+}
+static int h_setpass(void *c, const char *pw)
+{
+    (void) c;
+    snprintf(g_pw, sizeof g_pw, "%s", pw);
+    fprintf(stderr, "SENHA trocada\n");
+    return 0;
+}
+static void h_rand(void *c, uint8_t *o, size_t n)
+{
+    (void) c;
+    for (size_t i = 0; i < n; i++) o[i] = (uint8_t) rand();
+}
 
 /* a cada leitura o "ímã" (P8) muda de nível, para exercitar a descoberta do pino */
 static int h_pins(void *c, int pull, char *o, size_t m)
@@ -108,7 +151,8 @@ int main(int argc, char **argv)
     if (argc > 3) g_pins.door = atoi(argv[3]); /* firmware que já sai com o pino definido */
     echofi_settings_defaults(&g_set);
     srand((unsigned) time(NULL) ^ (unsigned) getpid());
-    static const efb_host_t h = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand, h_pins};
+    static const efb_host_t h = {NULL,   h_id,   h_left, h_get,  h_wifi,    h_cfg,     h_file, h_scan,
+                                 h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand, h_pins};
     efb_t *p = malloc(sizeof *p);
     efb_init(p, &h);
     char line[128];

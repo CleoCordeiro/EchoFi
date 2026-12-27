@@ -8,13 +8,13 @@
 #include "../../littlefs/our_lfs.h"
 
 static char g_test_text[112];
-static volatile int g_test_state; /* 0 idle, 1 running, 2 done */
+static volatile enum { TEST_IDLE, TEST_RUNNING, TEST_DONE } g_test_state;
 static volatile int g_busy;
 static char g_last[40];
 static volatile int g_air_result = ECHOFI_AIR_NONE;
 static volatile int g_new_ip; /* g_found has the air conditioner at another address */
 static volatile int g_air_sent; /* the last conversation sent the turn-off command */
-static int g_periodic;          /* the current request is a periodic check */
+static int g_periodic; /* the current request is a periodic check */
 
 static void air_log(const char *m, int code)
 {
@@ -23,9 +23,17 @@ static void air_log(const char *m, int code)
 
 /* ---- air conditioner reading (own task: large stack) ---- */
 /* The current request. Only whoever got the turn in air_claim() writes here and in g_air. */
-static struct { char ip[16]; int port; char di[37]; } g_req;
+static struct {
+    char ip[16];
+    int port;
+    char di[37];
+} g_req;
 /* new address of the air conditioner, found by the turn-off search */
-static struct { char ip[16]; int port; char di[37]; } g_found;
+static struct {
+    char ip[16];
+    int port;
+    char di[37];
+} g_found;
 
 /* One conversation with the air conditioner at a time: test and set with no other task in between.
  * 1 = it's your turn. */
@@ -61,7 +69,8 @@ static char g_err[48];
 static void err_set(const char *step, int code)
 {
     if (!step) g_err[0] = 0;
-    else if (code < 0) snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
+    else if (code < 0)
+        snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
     else snprintf(g_err, sizeof g_err, "%s %d, heap %u", step, code, (unsigned) xPortGetFreeHeapSize());
 }
 
@@ -71,6 +80,12 @@ static void err_save(void)
         if (echofi_storage_write(ERR_FILE, g_err, (int) strlen(g_err)) != 0)
             ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not write %s", ERR_FILE);
     } else if (ef_file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
+}
+
+static void air_close_socket(void)
+{
+    close(g_air_fd);
+    g_air_fd = -1;
 }
 
 /* Handshake with g_req.ip:port. 0 = ok, -1 = socket, -2 = DTLS (see g_air.step and g_air.code). */
@@ -84,48 +99,53 @@ static int air_connect(const char *cert, const char *key)
     if (g_air_fd < 0) return -1;
     if (connect(g_air_fd, (struct sockaddr *) &a, sizeof a) == 0) {
         static echofi_air_cfg_t cfg; /* g_air keeps the pointer after this function returns */
-        cfg = (echofi_air_cfg_t) {.io_ctx = &g_air_fd, .io_send = ef_net_send, .io_recv = ef_net_recv,
-                                  .io_recv_timeout = ef_net_recv_timeout, .millis = ef_millis,
-                                  .cert_pem = cert, .key_pem = key, .log = air_log, .sleep_ms = sleep_ms_};
+        cfg = (echofi_air_cfg_t){.io_ctx = &g_air_fd,
+                                 .io_send = ef_net_send,
+                                 .io_recv = ef_net_recv,
+                                 .io_recv_timeout = ef_net_recv_timeout,
+                                 .millis = ef_millis,
+                                 .cert_pem = cert,
+                                 .key_pem = key,
+                                 .log = air_log,
+                                 .sleep_ms = sleep_ms_};
         if (echofi_air_open(&g_air, &cfg) == 0) return 0;
-        close(g_air_fd);
-        g_air_fd = -1;
+        air_close_socket();
         return -2;
     }
-    close(g_air_fd);
-    g_air_fd = -1;
+    air_close_socket();
     return -1;
 }
 
 static void air_disconnect(void)
 {
     echofi_air_close(&g_air);
-    close(g_air_fd);
-    g_air_fd = -1;
+    air_close_socket();
 }
 
-static void air_read_task(beken_thread_arg_t arg)
+/* Finds the air conditioner by di and puts its address in g_req. 0 = found. */
+static int air_find(void)
 {
-    (void) arg;
-    size_t h0 = xPortGetFreeHeapSize();
-    byte *cert = ef_cert_read();
-    byte *key = ef_key_read();
-    if (!cert || !key) {
-        test_set("faltam client.pem e client.key");
-        goto out;
-    }
-    if (!g_req.ip[0]) { /* no stored IP: find it by di */
-        echofi_found_t f;
-        if (ef_discover(&f, 1, g_req.di)) { strcpy(g_req.ip, f.ip); g_req.port = f.port; }
-        if (!g_req.ip[0]) { test_set("ar com esse di não apareceu na rede"); goto out; }
+    echofi_found_t f;
+    if (!ef_discover(&f, 1, g_req.di)) return -1;
+    strcpy(g_req.ip, f.ip);
+    g_req.port = f.port;
+    return 0;
+}
+
+/* Handshake, read the identity and the power state; leaves the result in the test text. */
+static void air_read(const char *cert, const char *key, size_t h0)
+{
+    if (!g_req.ip[0] && (air_find() != 0 || !g_req.ip[0])) { /* no stored IP: find it by di */
+        test_set("ar com esse di não apareceu na rede");
+        return;
     }
     uint32_t t0 = ef_millis();
-    int e = air_connect((const char *) cert, (const char *) key);
+    int e = air_connect(cert, key);
     if (e != 0) {
         err_set(g_air.step, g_air.code);
         if (e == -2) test_set("handshake DTLS falhou: %s", g_err);
         else test_set("socket UDP para %s:%d falhou", g_req.ip, g_req.port);
-        goto out;
+        return;
     }
     ef_heap_note();
     size_t h1 = xPortGetFreeHeapSize();
@@ -139,14 +159,23 @@ static void air_read_task(beken_thread_arg_t arg)
     test_set("handshake %u ms · %s · %s", (unsigned) (ef_millis() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
              p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s; free heap %u -> %u (DTLS uses %u)", g_test_text,
-                (unsigned) h0, (unsigned) h1, (unsigned) (h0 - h1));
-out:
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s; free heap %u -> %u (DTLS uses %u)", g_test_text, (unsigned) h0,
+                (unsigned) h1, (unsigned) (h0 - h1));
+}
+
+static void air_read_task(beken_thread_arg_t arg)
+{
+    (void) arg;
+    size_t h0 = xPortGetFreeHeapSize();
+    byte *cert = ef_cert_read();
+    byte *key = ef_key_read();
+    if (!cert || !key) test_set("faltam client.pem e client.key");
+    else air_read((const char *) cert, (const char *) key, h0);
     free(cert);
     free(key);
     err_save();
     ef_heap_note();
-    g_test_state = 2;
+    g_test_state = TEST_DONE;
     g_busy = 0;
     rtos_delete_thread(NULL);
 }
@@ -157,13 +186,11 @@ int ef_air_start_read(const char *ip, int port, const char *di)
     snprintf(g_req.ip, sizeof g_req.ip, "%s", ip);
     snprintf(g_req.di, sizeof g_req.di, "%s", di);
     g_req.port = port;
-    g_test_state = 1;
+    g_test_state = TEST_RUNNING;
     g_test_text[0] = 0;
-    beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiAir",
-                           (beken_thread_function_t) air_read_task, 8192, 0) != kNoErr) {
+    if (ef_task_start("EchoFiAir", (beken_thread_function_t) air_read_task) != 0) {
         g_busy = 0;
-        g_test_state = 0;
+        g_test_state = TEST_IDLE;
         return -1;
     }
     return 0;
@@ -182,6 +209,7 @@ static void last_set(const char *t)
  * ECHOFI_AIR_MAX_S). */
 #define AIR_TRIES 2 /* handshakes per address, and reconnections to confirm */
 #define AIR_DEADLINE_MS 90000
+#define AIR_RETRY_MS 2000
 
 /* Connects and checks the di. 1 = it is the configured unit (stays connected), 0 = another one, -1 = failed. */
 static int air_open_ours(const char *cert, const char *key)
@@ -205,6 +233,56 @@ static int air_open_ours(const char *cert, const char *key)
     return 1;
 }
 
+/* Sends the command on the open conversation with our unit. 0 = confirmed off. */
+static int air_send_off(void)
+{
+    int r = echofi_air_turn_off(&g_air);
+    if (r != 0) err_set(g_air.step, g_air.code);
+    g_air_sent = g_air.sent;
+    air_disconnect();
+    return r;
+}
+
+/* One command: tries the stored address and, if that fails, searches by di. *ours = the configured
+ * unit was reached. 0 = confirmed off. */
+static int air_try_off(const char *cert, const char *key, uint32_t t0, int *ours)
+{
+    for (int search = g_req.ip[0] ? 0 : 1; search < 2 && !*ours; search++) {
+        if (search && air_find() != 0) break;
+        /* on a periodic check, one handshake per address: the next one comes in 10 min */
+        for (int t = 0; t < (g_periodic ? 1 : AIR_TRIES) && ef_millis() - t0 < AIR_DEADLINE_MS; t++) {
+            if (t) rtos_delay_milliseconds(AIR_RETRY_MS);
+            int o = air_open_ours(cert, key);
+            if (o < 0) continue;
+            if (o == 0) break; /* another unit at this address */
+            *ours = 1;
+            if (search) {
+                strcpy(g_found.ip, g_req.ip);
+                strcpy(g_found.di, g_req.di);
+                g_found.port = g_req.port;
+                g_new_ip = 1;
+            }
+            return air_send_off();
+        }
+    }
+    return -1;
+}
+
+/* Found the unit but not confirmed: new conversation, read only. 0 = it is off. */
+static int air_confirm_off(const char *cert, const char *key, uint32_t t0)
+{
+    for (int t = 0; t < AIR_TRIES && ef_millis() - t0 < AIR_DEADLINE_MS; t++) {
+        rtos_delay_milliseconds(AIR_RETRY_MS);
+        if (air_open_ours(cert, key) != 1) continue;
+        int p = echofi_air_read_power(&g_air);
+        if (p < 0) err_set(g_air.step, g_air.code);
+        else if (p != 0) err_set("ar continua ligado", 0);
+        air_disconnect();
+        if (p == 0) return 0;
+    }
+    return -1;
+}
+
 static void air_off_task(beken_thread_arg_t arg)
 {
     (void) arg;
@@ -212,45 +290,12 @@ static void air_off_task(beken_thread_arg_t arg)
     uint32_t t0 = ef_millis();
     byte *cert = ef_cert_read();
     byte *key = ef_key_read();
-    if (!cert || !key) err_set("sem certificado", 0);
-    else err_set("ar nao achado na rede", 0);
-    for (int k = g_req.ip[0] ? 0 : 1; cert && key && k < 2 && !ours; k++) {
-        if (k == 1) {
-            echofi_found_t f;
-            if (!ef_discover(&f, 1, g_req.di)) break;
-            strcpy(g_req.ip, f.ip);
-            g_req.port = f.port;
-        }
-        /* on a periodic check, one handshake per address: the next one comes in 10 min */
-        for (int t = 0; t < (g_periodic ? 1 : AIR_TRIES) && ef_millis() - t0 < AIR_DEADLINE_MS; t++) {
-            if (t) rtos_delay_milliseconds(2000);
-            int o = air_open_ours((const char *) cert, (const char *) key);
-            if (o < 0) continue;
-            if (o == 1) {
-                ours = 1;
-                if (k == 1) {
-                    strcpy(g_found.ip, g_req.ip);
-                    strcpy(g_found.di, g_req.di);
-                    g_found.port = g_req.port;
-                    g_new_ip = 1;
-                }
-                if (echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
-                else err_set(g_air.step, g_air.code);
-                g_air_sent = g_air.sent;
-                air_disconnect();
-            }
-            break;
-        }
-    }
-    /* found the unit but not confirmed: new conversation, read only */
-    for (int t = 0; ours && result != ECHOFI_AIR_OK && t < AIR_TRIES && ef_millis() - t0 < AIR_DEADLINE_MS; t++) {
-        rtos_delay_milliseconds(2000);
-        if (air_open_ours((const char *) cert, (const char *) key) != 1) continue;
-        int p = echofi_air_read_power(&g_air);
-        if (p == 0) result = ECHOFI_AIR_OK;
-        else if (p < 0) err_set(g_air.step, g_air.code);
-        else err_set("ar continua ligado", 0);
-        air_disconnect();
+    if (!cert || !key) {
+        err_set("sem certificado", 0);
+    } else {
+        const char *c = (const char *) cert, *k = (const char *) key;
+        err_set("ar nao achado na rede", 0);
+        if (air_try_off(c, k, t0, &ours) == 0 || (ours && air_confirm_off(c, k, t0) == 0)) result = ECHOFI_AIR_OK;
     }
     free(cert);
     free(key);
@@ -259,7 +304,8 @@ static void air_off_task(beken_thread_arg_t arg)
     err_save();
     ef_heap_note();
     last_set(result != ECHOFI_AIR_OK ? "não consegui desligar o ar"
-             : g_air_sent ? "porta aberta: ar desligado" : "porta aberta: ar já estava desligado");
+             : g_air_sent            ? "porta aberta: ar desligado"
+                                     : "porta aberta: ar já estava desligado");
     g_air_result = result;
     g_busy = 0;
     rtos_delete_thread(NULL);
@@ -279,9 +325,7 @@ void ef_air_start_off(int periodic)
     g_req.port = set.port;
     g_new_ip = 0;
     ef_cloud_abort(); /* the air conditioner has priority: the upload in progress gives up and is redone later */
-    beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiOff",
-                           (beken_thread_function_t) air_off_task, 8192, 0) != kNoErr) {
+    if (ef_task_start("EchoFiOff", (beken_thread_function_t) air_off_task) != 0) {
         g_air_result = ECHOFI_AIR_FAIL;
         g_busy = 0;
     }
@@ -302,7 +346,10 @@ int ef_air_periodic(void) { return g_periodic; }
 const char *ef_air_last(void) { return g_last; }
 const char *ef_air_error(void) { return g_err; }
 const char *ef_air_test_text(void) { return g_test_text; }
-const char *ef_air_test_state(void) { return g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"); }
+const char *ef_air_test_state(void)
+{
+    return g_test_state == TEST_RUNNING ? "running" : (g_test_state == TEST_DONE ? "done" : "idle");
+}
 
 void ef_air_error_load(void)
 {

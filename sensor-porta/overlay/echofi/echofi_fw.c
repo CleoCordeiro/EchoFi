@@ -7,7 +7,7 @@
 
 static uint32_t le32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+    return (uint32_t) p[0] | (uint32_t) p[1] << 8 | (uint32_t) p[2] << 16 | (uint32_t) p[3] << 24;
 }
 
 /* writes the sector in f->sector, without the header (which stays in f->head) */
@@ -23,8 +23,8 @@ static void flush(echofi_fw *f, uint32_t off, uint32_t n)
     f->io->write(f->start + off + skip, f->sector + skip, ECHOFI_FW_SECTOR - skip);
 }
 
-echofi_fw_err echofi_fw_begin(echofi_fw *f, const echofi_fw_io *io, uint32_t start,
-                              uint32_t limit, uint32_t total, uint8_t *sector)
+echofi_fw_err echofi_fw_begin(echofi_fw *f, const echofi_fw_io *io, uint32_t start, uint32_t limit, uint32_t total,
+                              uint8_t *sector)
 {
     memset(f, 0, sizeof(*f));
     f->io = io;
@@ -43,13 +43,18 @@ echofi_fw_err echofi_fw_begin(echofi_fw *f, const echofi_fw_io *io, uint32_t sta
 void echofi_fw_data(echofi_fw *f, const uint8_t *d, uint32_t n)
 {
     if (f->failed) return;
-    if (n > f->max - f->got) { f->failed = 1; return; }
+    if (n > f->max - f->got) {
+        f->failed = 1;
+        return;
+    }
     while (n) {
         uint32_t used = f->got % ECHOFI_FW_SECTOR;
         uint32_t k = ECHOFI_FW_SECTOR - used;
         if (k > n) k = n;
         memcpy(f->sector + used, d, k);
-        d += k; n -= k; f->got += k;
+        d += k;
+        n -= k;
+        f->got += k;
         if (used + k == ECHOFI_FW_SECTOR) flush(f, f->got - ECHOFI_FW_SECTOR, ECHOFI_FW_SECTOR);
     }
 }
@@ -61,7 +66,9 @@ static void get(echofi_fw *f, uint32_t off, uint8_t *d, uint32_t n)
         uint32_t k = ECHOFI_FW_HEAD - off;
         if (k > n) k = n;
         memcpy(d, f->head + off, k);
-        off += k; d += k; n -= k;
+        off += k;
+        d += k;
+        n -= k;
     }
     if (n) f->io->read(f->start + off, d, n);
 }

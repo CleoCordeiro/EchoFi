@@ -5,7 +5,13 @@
 #include "echofi_text.h"
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
 int main(void)
 {

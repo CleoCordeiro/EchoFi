@@ -11,11 +11,11 @@
 #define ECHOFI_LED_TICK_MS 100
 
 typedef struct {
-    int down;    /* button in the previous step */
-    int tap;     /* steps left of the press blink */
+    int down; /* button in the previous step */
+    int tap; /* steps left of the press blink */
     int confirm; /* steps left of the confirmation (the first ones stay off) */
-    int phase;   /* position in the configuration mode blink */
-    int door;    /* last steady door position + 1; 0 = not read yet */
+    int phase; /* position in the configuration mode blink */
+    int door; /* last steady door position + 1; 0 = not read yet */
     int door_raw; /* reading of the previous step + 1 */
 } echofi_led_t;
 

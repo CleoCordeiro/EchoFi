@@ -4,10 +4,7 @@
 #include <string.h>
 
 /* bytes of the character that starts with c (1 for a stray or continuation byte) */
-static size_t utf8_len(unsigned char c)
-{
-    return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
-}
+static size_t utf8_len(unsigned char c) { return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; }
 
 size_t efb_json_escape(char *dst, size_t max, const char *src)
 {

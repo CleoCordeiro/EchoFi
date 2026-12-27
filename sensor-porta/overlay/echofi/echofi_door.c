@@ -4,8 +4,8 @@
 
 enum { PH_START, PH_WAIT, PH_WIFI, PH_FETCH, PH_AIR };
 
-void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
-                       echofi_wake_t wake, int window)
+void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved, echofi_wake_t wake,
+                       int window)
 {
     memset(d, 0, sizeof *d);
     d->rule = *rule;
@@ -23,8 +23,8 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
 
 echofi_wake_t echofi_door_wake(int reason, int moved)
 {
-    if (reason == 3 || (reason == 4 && moved)) return ECHOFI_WAKE_MAGNET;
-    return reason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
+    if (reason == ECHOFI_REASON_PIN || (reason == ECHOFI_REASON_TIMER && moved)) return ECHOFI_WAKE_MAGNET;
+    return reason == ECHOFI_REASON_TIMER ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
 }
 
 static void apply(echofi_door_t *d, echofi_decision_t dec)
@@ -40,9 +40,73 @@ static void apply(echofi_door_t *d, echofi_decision_t dec)
     }
 }
 
-static void decide(echofi_door_t *d, echofi_wake_t wake)
+static void decide(echofi_door_t *d, echofi_wake_t wake) { apply(d, echofi_decide(&d->rule, &d->st, wake, d->open)); }
+
+/* The time changed in the middle of the count (a setting that arrived with the door already open). */
+static void follow_new_time(echofi_door_t *d)
 {
-    apply(d, echofi_decide(&d->rule, &d->st, wake, d->open));
+    if (d->phase != PH_WAIT || !d->left) return;
+    uint32_t now = d->st.recheck ? ECHOFI_RECHECK_S : d->st.tries ? d->rule.retry_s : d->rule.wait_s;
+    if (now == d->counting) return;
+    d->left = now + d->left > d->counting ? now + d->left - d->counting : 1;
+    d->counting = now;
+}
+
+static void start_wifi_wait(echofi_door_t *d)
+{
+    d->phase = PH_WIFI;
+    d->left = ECHOFI_WIFI_MAX_S;
+}
+
+/* The settings were fetched (or gave no answer): turn off, unless the new time is longer. */
+static void after_fetch(echofi_door_t *d)
+{
+    d->fetched = 1;
+    if (!d->st.tries && !d->st.recheck && d->door_s < d->rule.wait_s) {
+        d->phase = PH_WAIT; /* the difference is missing */
+        d->left = d->rule.wait_s - d->door_s;
+        d->counting = d->rule.wait_s;
+    } else {
+        start_wifi_wait(d);
+    }
+}
+
+static void after_air(echofi_door_t *d, int ok) { apply(d, echofi_after_air(&d->rule, &d->st, ok, d->open)); }
+
+/* What the confirmed reading and the current phase lead to. */
+static void advance(echofi_door_t *d, const echofi_door_in_t *in, int changed)
+{
+    if (d->phase == PH_START) {
+        if (d->crashed) after_air(d, 0);
+        else decide(d, d->no_fetch ? ECHOFI_WAKE_TIMER : d->wake); /* the time had already expired */
+        d->crashed = 0;
+    } else if (d->phase == PH_AIR) {
+        /* wait for the response even if the door closes: the request has already gone out */
+        if (in->air_result != ECHOFI_AIR_NONE || --d->left == 0) after_air(d, in->air_result == ECHOFI_AIR_OK);
+    } else if (changed) {
+        decide(d, ECHOFI_WAKE_MAGNET); /* closed: forget everything; opened: count from zero */
+    } else if (d->phase == PH_WAIT && d->left && --d->left == 0) {
+        decide(d, ECHOFI_WAKE_TIMER);
+    } else if (d->phase == PH_FETCH && (in->fetched || --d->left == 0)) {
+        after_fetch(d);
+    }
+}
+
+/* The time expired: waits for Wi-Fi, fetches the settings and only then turns off. */
+static echofi_do_t turn_off_step(echofi_door_t *d, const echofi_door_in_t *in)
+{
+    if (in->configured && in->can_send && !d->fetched && !d->no_fetch) {
+        d->phase = PH_FETCH;
+        d->left = ECHOFI_FETCH_MAX_S;
+        return ECHOFI_DO_FETCH;
+    }
+    if (in->configured && in->can_send) {
+        d->phase = PH_AIR;
+        d->left = ECHOFI_AIR_MAX_S;
+        return ECHOFI_DO_AIR_OFF;
+    }
+    if (!in->configured || --d->left == 0) after_air(d, 0);
+    return ECHOFI_DO_NOTHING;
 }
 
 echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *in)
@@ -60,57 +124,15 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
     d->raw = in->open;
     d->door_s++;
     if (!same) return out;
-    /* the time changed in the middle of the count (a setting that arrived with the door already open) */
-    if (d->phase == PH_WAIT && d->left) {
-        uint32_t now = d->st.recheck ? ECHOFI_RECHECK_S : d->st.tries ? d->rule.retry_s : d->rule.wait_s;
-        if (now != d->counting) {
-            d->left = now + d->left > d->counting ? now + d->left - d->counting : 1;
-            d->counting = now;
-        }
-    }
+    follow_new_time(d);
     int changed = d->open >= 0 && d->open != in->open;
     d->open = in->open;
     if (changed) d->door_s = 0;
 
-    if (d->phase == PH_START) {
-        if (d->crashed) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
-        else decide(d, d->no_fetch ? ECHOFI_WAKE_TIMER : d->wake); /* the time had already expired */
-        d->crashed = 0;
-    } else if (d->phase == PH_AIR) {
-        /* wait for the response even if the door closes: the request has already gone out */
-        if (in->air_result != ECHOFI_AIR_NONE || --d->left == 0)
-            apply(d, echofi_after_air(&d->rule, &d->st, in->air_result == ECHOFI_AIR_OK, d->open));
-    } else if (changed) {
-        decide(d, ECHOFI_WAKE_MAGNET); /* closed: forget everything; opened: count from zero */
-    } else if (d->phase == PH_WAIT && d->left && --d->left == 0) {
-        decide(d, ECHOFI_WAKE_TIMER);
-    } else if (d->phase == PH_FETCH && (in->fetched || --d->left == 0)) {
-        d->fetched = 1;
-        if (!d->st.tries && !d->st.recheck && d->door_s < d->rule.wait_s) {
-            /* the new automation waits longer: the difference is missing */
-            d->phase = PH_WAIT;
-            d->left = d->rule.wait_s - d->door_s;
-            d->counting = d->rule.wait_s;
-        } else {
-            d->phase = PH_WIFI;
-            d->left = ECHOFI_WIFI_MAX_S;
-        }
-    }
-
+    advance(d, in, changed);
     if (d->phase == PH_WIFI) {
-        if (in->configured && in->can_send && !d->fetched && !d->no_fetch) {
-            d->phase = PH_FETCH;
-            d->left = ECHOFI_FETCH_MAX_S;
-            out.what = ECHOFI_DO_FETCH;
-            return out;
-        }
-        if (in->configured && in->can_send) {
-            d->phase = PH_AIR;
-            d->left = ECHOFI_AIR_MAX_S;
-            out.what = ECHOFI_DO_AIR_OFF;
-            return out;
-        }
-        if (!in->configured || --d->left == 0) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
+        out.what = turn_off_step(d, in);
+        if (out.what != ECHOFI_DO_NOTHING) return out;
     }
     if (d->phase == PH_WAIT && !in->keep_awake && !d->window) {
         out.what = ECHOFI_DO_SLEEP;

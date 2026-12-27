@@ -11,8 +11,9 @@ extern int bk_rand(void);
 #define BLE_PASS_FILE "echofi_ble_pass" /* Bluetooth password; without the file the factory one applies */
 static char g_wifi_ssid[33], g_wifi_pass[64]; /* held until SAVE */
 static int g_wifi_staged;
-static int g_held_pin = -1;   /* pin with no role that the person held to open Bluetooth */
-static int g_btn_busy; /* button pressed, or restart requested by it: don't sleep */
+static int g_held_pin = -1; /* pin with no role that the person held to open Bluetooth */
+/* button pressed, or restart requested by it: don't sleep */
+static enum { BTN_IDLE, BTN_HELD, BTN_RESTARTING } g_btn_busy;
 
 /* Levels of all pins: the app compares readings while the person moves the magnet or the button.
  * Pins with no role become inputs with the requested pull (a restart undoes it). */
@@ -21,36 +22,35 @@ static int ble_pins(void *ctx, int pull, char *out, size_t max)
     (void) ctx;
     ef_pins_pull(pull);
     uint32_t level = ef_pins_level();
-    int n = snprintf(out, max, "{\"ok\":true,\"mask\":%u,\"level\":%u,\"pull\":%d}", (unsigned) EF_PIN_MASK, (unsigned) level, pull);
+    int n = snprintf(out, max, "{\"ok\":true,\"mask\":%u,\"level\":%u,\"pull\":%d}", (unsigned) EF_PIN_MASK,
+                     (unsigned) level, pull);
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
 static int ble_get_state(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    char cfgj[200], ssid[72], test[81];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], wifi[280], cert[48], test[81];
     echofi_pins_t pins = ef_pins_get();
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
     snprintf(test, sizeof test, "%s", ef_air_test_text());
     echofi_utf8_trim(test);
-    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    ef_wifi_json(wifi, sizeof wifi);
+    ef_cert_json(cert, sizeof cert);
     int n = 0;
     for (int short_ = 0; short_ < 2; short_++) { /* didn't fit: goes without the test text */
-    n = snprintf(out, max,
-                     "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
+        n = snprintf(out, max,
+                     "{\"ok\":true,%s,\"staged\":%s},\"cfg\":%s,"
                      "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
+                     "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
                      "\"battery_mv\":%d,\"battery_pct\":%d,\"cloud_id\":\"%s\",\"owner\":%s}",
-                     ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
-                     g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
-                     ef_door_pin() < 0 ? -1 : ef_door_level(), ef_cert_present() ? "true" : "false",
-                     ef_key_present() ? "true" : "false",
-                     ef_air_test_state(), short_ ? "" : test,
-                     ef_file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft(),
-                     ef_battery_mv(), echofi_battery_pct(ef_battery_mv()),
-                     ef_cloud_uid(), ef_cloud_owner()[0] ? "true" : "false");
-    if (n >= 0 && (size_t) n < max) break;
+                     wifi, g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
+                     ef_door_pin() < 0 ? -1 : ef_door_level(), cert, ef_air_test_state(), short_ ? "" : test,
+                     ef_file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(),
+                     EchoFiBle_SecondsLeft(), ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_cloud_uid(),
+                     ef_cloud_owner()[0] ? "true" : "false");
+        if (n >= 0 && (size_t) n < max) break;
     }
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
@@ -95,7 +95,8 @@ static int ble_set_cfg(void *ctx, const char *json)
     echofi_pins_t pins = ef_pins_get();
     char owner[ECHOFI_UID_MAX];
     int has = echofi_owner_from_json(json, owner);
-    if (has < 0 || echofi_pins_from_json(&pins, json, EF_PIN_MASK) != 0) return -1; /* check everything before changing anything */
+    if (has < 0 || echofi_pins_from_json(&pins, json, EF_PIN_MASK) != 0)
+        return -1; /* check everything before changing anything */
     /* the app didn't find the button, but it was used to open this session */
     if (pins.btn < 0 && pins.door >= 0 && pins.door != g_held_pin) pins.btn = g_held_pin;
     if (ef_settings_update(ef_edit_json, json) != EF_SETTINGS_OK) return -1;
@@ -106,10 +107,7 @@ static int ble_set_cfg(void *ctx, const char *json)
 static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
 {
     (void) ctx;
-    init_lfs(1);
-    if (!lfs_present()) return -1;
-    lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
-    return echofi_storage_write(slot == EFB_SLOT_PEM ? ECHOFI_CERT_FILE : ECHOFI_KEY_FILE, data, (int) len);
+    return ef_upload_write(slot == EFB_SLOT_PEM ? ECHOFI_CERT_FILE : ECHOFI_KEY_FILE, data, (int) len);
 }
 
 static int ble_scan(void *ctx, char *out, size_t max)
@@ -148,24 +146,29 @@ static void ble_exit(void *ctx)
 }
 
 /* send, id, seconds_left and exit_ are handled by echofi_ble.c (exit_ calls this one first) */
-static const efb_host_t g_ble_host = {NULL, NULL, NULL, ble_get_state, ble_set_wifi, ble_set_cfg, ble_put_file,
-                                      ble_scan, ble_test, ble_save, ble_exit, NULL,
+static const efb_host_t g_ble_host = {NULL,         NULL,         NULL,       ble_get_state, ble_set_wifi, ble_set_cfg,
+                                      ble_put_file, ble_scan,     ble_test,   ble_save,      ble_exit,     NULL,
                                       ble_get_pass, ble_set_pass, ble_random, ble_pins};
 
 static void ble_start(void)
 {
     int r = EchoFiBle_Start(&g_ble_host);
     ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth %s",
-                r == 0 ? "on" : (r == 1 ? "already on" : "failed to start (memory, or there was already a session in this boot: restart)"));
+                r == 0 ? "on"
+                       : (r == 1 ? "already on"
+                                 : "failed to start (memory, or there was already a session in this boot: restart)"));
 }
 
 /* Long press. The stack only opens once per boot: if it already did, leave a note and restart. */
 static void ble_from_button(void)
 {
-    if (!EchoFiBle_Used()) { ble_start(); return; }
+    if (!EchoFiBle_Used()) {
+        ble_start();
+        return;
+    }
     byte one = 1;
     if (echofi_storage_write(BLE_NEXT_FILE, &one, 1) != 0) return;
-    g_btn_busy = 2;
+    g_btn_busy = BTN_RESTARTING;
     RESET_ScheduleModuleReset(1);
 }
 
@@ -176,8 +179,8 @@ void ef_ble_button_second(void)
 {
     static echofi_hold_t hold;
     static int held;
-    if (g_btn_busy == 2) return; /* restarting */
-    g_btn_busy = 0;
+    if (g_btn_busy == BTN_RESTARTING) return;
+    g_btn_busy = BTN_IDLE;
     if (EchoFiBle_Active()) {
         memset(&hold, 0, sizeof hold);
         held = 0;
@@ -186,16 +189,16 @@ void ef_ble_button_second(void)
     int down = ef_button_pressed();
     if (down >= 0) {
         static int stale = -1;
-        down = echofi_hold_filter(&stale, g_rebootReason == 4, down);
+        down = echofi_hold_filter(&stale, g_rebootReason == ECHOFI_REASON_TIMER, down);
         held = down ? held + 1 : 0;
-        g_btn_busy = down && held <= ECHOFI_HOLD_S; /* stuck: doesn't keep the sensor awake */
+        g_btn_busy = down && held <= ECHOFI_HOLD_S ? BTN_HELD : BTN_IDLE; /* stuck: doesn't keep awake */
         if (held == ECHOFI_HOLD_S) ble_from_button();
         return;
     }
     ef_pins_pull(1);
     uint32_t level = ef_pins_level();
     int pin = echofi_hold_step(&hold, ef_pins_free(), level);
-    g_btn_busy = hold.pending;
+    g_btn_busy = hold.pending ? BTN_HELD : BTN_IDLE;
     if (pin < 0) return;
     if (!((level >> pin) & 1)) { /* the Button role is "pressed = low" */
         g_held_pin = pin;
@@ -222,7 +225,8 @@ void ef_ble_auto(void)
                   !ef_key_present();
     int asked = ef_file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* valid for one boot only */
-    if ((g_rebootReason == 0 || g_rebootReason == 1) && (missing || asked)) ble_start();
+    if ((g_rebootReason == ECHOFI_REASON_POWER_ON || g_rebootReason == ECHOFI_REASON_RESTART) && (missing || asked))
+        ble_start();
 }
 
 commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *args, int flags)
@@ -233,11 +237,10 @@ commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *arg
         init_lfs(1);
         lfs_remove(&lfs, BLE_PASS_FILE); /* back to the factory password */
         ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth password reset to factory");
-    }
-    else ble_start();
+    } else ble_start();
     return CMD_RES_OK;
 }
 
-int ef_ble_button_busy(void) { return g_btn_busy; }
+int ef_ble_button_busy(void) { return g_btn_busy != BTN_IDLE; }
 
 #endif

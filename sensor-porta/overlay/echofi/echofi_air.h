@@ -16,15 +16,15 @@
 #include "mbedtls/x509_crt.h"
 
 typedef struct {
-    void *io_ctx;                         /* passed to the functions below */
+    void *io_ctx; /* passed to the functions below */
     mbedtls_ssl_send_t *io_send;
     mbedtls_ssl_recv_t *io_recv;
     mbedtls_ssl_recv_timeout_t *io_recv_timeout;
-    uint32_t (*millis)(void);             /* monotonic clock in ms */
-    const char *cert_pem;                 /* client certificate (PEM) */
-    const char *key_pem;                  /* private key (PEM) */
+    uint32_t (*millis)(void); /* monotonic clock in ms */
+    const char *cert_pem; /* client certificate (PEM) */
+    const char *key_pem; /* private key (PEM) */
     void (*log)(const char *msg, int code); /* optional */
-    void (*sleep_ms)(uint32_t ms);       /* optional: wait between confirmations */
+    void (*sleep_ms)(uint32_t ms); /* optional: wait between confirmations */
 } echofi_air_cfg_t;
 
 typedef struct {
@@ -34,12 +34,15 @@ typedef struct {
     mbedtls_pk_context pk;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context drbg;
-    struct { uint32_t (*millis)(void); uint32_t start, int_ms, fin_ms; } timer;
+    struct {
+        uint32_t (*millis)(void);
+        uint32_t start, int_ms, fin_ms;
+    } timer;
     const echofi_air_cfg_t *cfg;
     uint16_t next_mid;
     const char *step; /* last step that failed (fixed text), NULL = none */
-    int code;         /* its code: mbedTLS code (<0), CoAP code (>0) or 0 */
-    int sent;         /* 1 = a command was sent in this conversation */
+    int code; /* its code: mbedTLS code (<0), CoAP code (>0) or 0 */
+    int sent; /* 1 = a command was sent in this conversation */
 } echofi_air_t;
 
 /* Does the handshake. 0 = ok, <0 = mbedTLS code (or -1 for misuse). */
@@ -48,8 +51,7 @@ void echofi_air_close(echofi_air_t *a);
 
 /* GET of a path; the CBOR payload goes to out. Returns the payload size (>= 0) or < 0 on error;
  * *code = CoAP code (205 = 2.05). */
-int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
-                   uint8_t *out, size_t out_max, int *code);
+int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg, uint8_t *out, size_t out_max, int *code);
 
 /* GET /oic/d: copies di and name (if found). 0 = ok. */
 int echofi_air_read_info(echofi_air_t *a, char di[37], char *name, size_t name_max);

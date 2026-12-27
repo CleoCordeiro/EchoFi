@@ -14,16 +14,65 @@ static uint8_t g_file[EFB_FILE_MAX];
 static size_t g_file_n;
 static int g_file_slot;
 
-static const char *h_id(void *c) { (void) c; return "T\"1"; }
-static unsigned h_left(void *c) { (void) c; return 42; }
-static int h_get(void *c, char *o, size_t m) { (void) c; return snprintf(o, m, "{\"ok\":true,\"x\":1}"); }
-static int h_wifi(void *c, const char *s, const char *p) { (void) c; g_wifi_set++; strcpy(g_ssid, s); strcpy(g_pass, p); return 0; }
-static int h_cfg(void *c, const char *j) { (void) c; if (strstr(j, "bad")) return -1; strcpy(g_cfg, j); return 0; }
-static int h_file(void *c, int s, const uint8_t *d, size_t n) { (void) c; g_file_slot = s; memcpy(g_file, d, n); g_file_n = n; return 0; }
-static int h_scan(void *c, char *o, size_t m) { (void) c; return snprintf(o, m, "{\"ok\":true,\"found\":[]}"); }
-static int h_test(void *c) { (void) c; return 0; }
-static int h_save(void *c) { (void) c; g_saved = 1; return 0; }
-static void h_exit(void *c) { (void) c; g_exited = 1; }
+static const char *h_id(void *c)
+{
+    (void) c;
+    return "T\"1";
+}
+static unsigned h_left(void *c)
+{
+    (void) c;
+    return 42;
+}
+static int h_get(void *c, char *o, size_t m)
+{
+    (void) c;
+    return snprintf(o, m, "{\"ok\":true,\"x\":1}");
+}
+static int h_wifi(void *c, const char *s, const char *p)
+{
+    (void) c;
+    g_wifi_set++;
+    strcpy(g_ssid, s);
+    strcpy(g_pass, p);
+    return 0;
+}
+static int h_cfg(void *c, const char *j)
+{
+    (void) c;
+    if (strstr(j, "bad")) return -1;
+    strcpy(g_cfg, j);
+    return 0;
+}
+static int h_file(void *c, int s, const uint8_t *d, size_t n)
+{
+    (void) c;
+    g_file_slot = s;
+    memcpy(g_file, d, n);
+    g_file_n = n;
+    return 0;
+}
+static int h_scan(void *c, char *o, size_t m)
+{
+    (void) c;
+    return snprintf(o, m, "{\"ok\":true,\"found\":[]}");
+}
+static int h_test(void *c)
+{
+    (void) c;
+    return 0;
+}
+static int h_save(void *c)
+{
+    (void) c;
+    g_saved = 1;
+    return 0;
+}
+static void h_exit(void *c)
+{
+    (void) c;
+    g_exited = 1;
+}
 static int h_send(void *c, const uint8_t *d, size_t n)
 {
     (void) c;
@@ -33,12 +82,32 @@ static int h_send(void *c, const uint8_t *d, size_t n)
     return 0;
 }
 static char g_stored[40];
-static int h_getpass(void *c, char *o, size_t m) { (void) c; (void) m; strcpy(o, g_stored); return (int) strlen(g_stored); }
-static int h_setpass(void *c, const char *pw) { (void) c; strcpy(g_stored, pw); return 0; }
-static void h_rand(void *c, uint8_t *o, size_t n) { (void) c; static uint8_t ctr = 1; for (size_t i = 0; i < n; i++) o[i] = (uint8_t) (ctr++ * 37 + 11); }
-static int h_pins(void *c, int pull, char *o, size_t m) { (void) c; return snprintf(o, m, "{\"ok\":true,\"pull\":%d}", pull); }
-static const efb_host_t H = {NULL, h_id, h_left, h_get, h_wifi, h_cfg, h_file, h_scan, h_test, h_save, h_exit, h_send,
-                             h_getpass, h_setpass, h_rand, h_pins};
+static int h_getpass(void *c, char *o, size_t m)
+{
+    (void) c;
+    (void) m;
+    strcpy(o, g_stored);
+    return (int) strlen(g_stored);
+}
+static int h_setpass(void *c, const char *pw)
+{
+    (void) c;
+    strcpy(g_stored, pw);
+    return 0;
+}
+static void h_rand(void *c, uint8_t *o, size_t n)
+{
+    (void) c;
+    static uint8_t ctr = 1;
+    for (size_t i = 0; i < n; i++) o[i] = (uint8_t) (ctr++ * 37 + 11);
+}
+static int h_pins(void *c, int pull, char *o, size_t m)
+{
+    (void) c;
+    return snprintf(o, m, "{\"ok\":true,\"pull\":%d}", pull);
+}
+static const efb_host_t H = {NULL,   h_id,   h_left, h_get,  h_wifi,    h_cfg,     h_file, h_scan,
+                             h_test, h_save, h_exit, h_send, h_getpass, h_setpass, h_rand, h_pins};
 
 /* manda um quadro [op][carga] em pedaços de 19 bytes de dados */
 static void send_frame(efb_t *p, uint8_t op, const void *pl, size_t n)
@@ -97,7 +166,14 @@ static int call(efb_t *p, uint8_t op, const void *pl, size_t n, char *json, size
     return read_reply(json, max);
 }
 
-static void unhex(const char *s, uint8_t *o, size_t n) { for (size_t i = 0; i < n; i++) { unsigned v; sscanf(s + 2 * i, "%2x", &v); o[i] = (uint8_t) v; } }
+static void unhex(const char *s, uint8_t *o, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        unsigned v;
+        sscanf(s + 2 * i, "%2x", &v);
+        o[i] = (uint8_t) v;
+    }
+}
 
 /* HELLO + AUTH com a senha; devolve 1 se entrou. Deixa o n2 em n2hex. */
 static char g_n2[17];
@@ -142,7 +218,11 @@ int main(void)
     call(&p, EFB_OP_WIFI, "Casa\0senha1234", 14, j, sizeof j);
     assert(strstr(j, "\"auth\"") && g_wifi_set == 0);
     /* AUTH sem HELLO antes */
-    { uint8_t z[32] = {0}; call(&p, EFB_OP_AUTH, z, 32, j, sizeof j); assert(strstr(j, "bad_arg")); }
+    {
+        uint8_t z[32] = {0};
+        call(&p, EFB_OP_AUTH, z, 32, j, sizeof j);
+        assert(strstr(j, "bad_arg"));
+    }
     /* senha errada: erro, nonce gasto, sessão segue travada */
     assert(!login(&p, "errada"));
     assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) && strstr(j, "\"auth\""));
@@ -154,7 +234,9 @@ int main(void)
     {
         uint8_t n2[8], msg[10], ks[32], pl[1 + 10];
         unhex(g_n2, n2, 8);
-        memcpy(msg, n2, 8); msg[8] = 'p'; msg[9] = 'w';
+        memcpy(msg, n2, 8);
+        msg[8] = 'p';
+        msg[9] = 'w';
         efb_hmac_sha256((const uint8_t *) "echofi", 6, msg, 10, ks);
         const char *np = "nova-senha";
         pl[0] = 10;
@@ -182,7 +264,10 @@ int main(void)
     /* 5 erros travam a sessão */
     efb_init(&p, &H);
     g_exited = 0;
-    for (int i = 0; i < EFB_AUTH_TRIES; i++) { assert(!login(&p, "x")); if (i < EFB_AUTH_TRIES - 1) assert(!g_exited); }
+    for (int i = 0; i < EFB_AUTH_TRIES; i++) {
+        assert(!login(&p, "x"));
+        if (i < EFB_AUTH_TRIES - 1) assert(!g_exited);
+    }
     assert(g_exited);
     g_exited = 0;
 
@@ -192,12 +277,14 @@ int main(void)
     assert(login(&p, "echofi"));
 
     assert(call(&p, EFB_OP_HELLO, "\x01", 1, j, sizeof j) == (EFB_OP_HELLO | 0x80));
-    assert(strstr(j, "\"authed\":true") && strstr(j, "\"proto\":1") && strstr(j, "\"id\":\"T\\\"1\"") && strstr(j, "\"left\":42"));
+    assert(strstr(j, "\"authed\":true") && strstr(j, "\"proto\":1") && strstr(j, "\"id\":\"T\\\"1\"") &&
+           strstr(j, "\"left\":42"));
 
     assert(call(&p, EFB_OP_GET, NULL, 0, j, sizeof j) == (EFB_OP_GET | 0x80) && !strcmp(j, "{\"ok\":true,\"x\":1}"));
 
     /* Wi-Fi: ssid\0senha */
-    assert(call(&p, EFB_OP_WIFI, "Casa\0senha1234", 14, j, sizeof j) == (EFB_OP_WIFI | 0x80) && !strcmp(j, "{\"ok\":true}"));
+    assert(call(&p, EFB_OP_WIFI, "Casa\0senha1234", 14, j, sizeof j) == (EFB_OP_WIFI | 0x80) &&
+           !strcmp(j, "{\"ok\":true}"));
     assert(!strcmp(g_ssid, "Casa") && !strcmp(g_pass, "senha1234"));
     call(&p, EFB_OP_WIFI, "Aberta\0", 7, j, sizeof j); /* rede aberta */
     assert(!strcmp(j, "{\"ok\":true}") && g_pass[0] == 0);
@@ -220,7 +307,8 @@ int main(void)
     static uint8_t data[1500];
     for (size_t i = 0; i < sizeof data; i++) data[i] = (uint8_t) (i * 7 + 3);
     uint32_t crc = efb_crc32(data, sizeof data);
-    uint8_t beg[7] = {EFB_SLOT_KEY, sizeof data & 255, sizeof data >> 8, (uint8_t) crc, (uint8_t) (crc >> 8), (uint8_t) (crc >> 16), (uint8_t) (crc >> 24)};
+    uint8_t beg[7] = {EFB_SLOT_KEY,         sizeof data & 255,     sizeof data >> 8,     (uint8_t) crc,
+                      (uint8_t) (crc >> 8), (uint8_t) (crc >> 16), (uint8_t) (crc >> 24)};
     call(&p, EFB_OP_FILE_BEGIN, beg, 7, j, sizeof j);
     assert(!strcmp(j, "{\"ok\":true}"));
     for (size_t off = 0; off < sizeof data; off += 400) {
@@ -233,7 +321,8 @@ int main(void)
         assert(!strcmp(j, "{\"ok\":true}"));
     }
     call(&p, EFB_OP_FILE_END, NULL, 0, j, sizeof j);
-    assert(!strcmp(j, "{\"ok\":true}") && g_file_n == sizeof data && g_file_slot == EFB_SLOT_KEY && !memcmp(g_file, data, sizeof data));
+    assert(!strcmp(j, "{\"ok\":true}") && g_file_n == sizeof data && g_file_slot == EFB_SLOT_KEY &&
+           !memcmp(g_file, data, sizeof data));
 
     /* CRC errado não grava */
     g_file_n = 0;
@@ -242,7 +331,8 @@ int main(void)
     for (size_t off = 0; off < sizeof data; off += 400) {
         uint8_t fr[2 + 400];
         size_t n = sizeof data - off < 400 ? sizeof data - off : 400;
-        fr[0] = (uint8_t) off; fr[1] = (uint8_t) (off >> 8);
+        fr[0] = (uint8_t) off;
+        fr[1] = (uint8_t) (off >> 8);
         memcpy(fr + 2, data + off, n);
         call(&p, EFB_OP_FILE_DATA, fr, n + 2, j, sizeof j);
     }

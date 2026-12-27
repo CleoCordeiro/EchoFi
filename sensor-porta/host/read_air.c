@@ -18,12 +18,18 @@
 static char *slurp(const char *path)
 {
     FILE *f = fopen(path, "rb");
-    if (!f) { perror(path); return NULL; }
+    if (!f) {
+        perror(path);
+        return NULL;
+    }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     rewind(f);
     char *b = malloc((size_t) n + 1);
-    if (b && fread(b, 1, (size_t) n, f) != (size_t) n) { free(b); b = NULL; }
+    if (b && fread(b, 1, (size_t) n, f) != (size_t) n) {
+        free(b);
+        b = NULL;
+    }
     if (b) b[n] = 0;
     fclose(f);
     return b;
@@ -33,14 +39,14 @@ static uint32_t millis(void)
 {
     static struct mbedtls_timing_hr_time t;
     static int init;
-    if (!init) { (void) mbedtls_timing_get_timer(&t, 1); init = 1; }
+    if (!init) {
+        (void) mbedtls_timing_get_timer(&t, 1);
+        init = 1;
+    }
     return (uint32_t) mbedtls_timing_get_timer(&t, 0);
 }
 
-static void logf_(const char *m, int c)
-{
-    fprintf(stderr, "[%s] erro -0x%04x\n", m, (unsigned) -c);
-}
+static void logf_(const char *m, int c) { fprintf(stderr, "[%s] erro -0x%04x\n", m, (unsigned) -c); }
 
 int main(int argc, char **argv)
 {
@@ -59,9 +65,14 @@ int main(int argc, char **argv)
     }
 
     echofi_air_cfg_t cfg = {
-        .io_ctx = &net, .io_send = mbedtls_net_send, .io_recv = mbedtls_net_recv,
-        .io_recv_timeout = mbedtls_net_recv_timeout, .millis = millis,
-        .cert_pem = cert, .key_pem = key, .log = logf_,
+        .io_ctx = &net,
+        .io_send = mbedtls_net_send,
+        .io_recv = mbedtls_net_recv,
+        .io_recv_timeout = mbedtls_net_recv_timeout,
+        .millis = millis,
+        .cert_pem = cert,
+        .key_pem = key,
+        .log = logf_,
     };
     echofi_air_t air;
     if (echofi_air_open(&air, &cfg) != 0) {
@@ -84,7 +95,10 @@ int main(int argc, char **argv)
     }
     int p = echofi_air_read_power(&air);
     if (p >= 0) printf("GET /power/vs/0 -> %s\n", p ? "ligado" : "desligado");
-    else { puts("GET /power/vs/0 -> falhou"); rc = 1; }
+    else {
+        puts("GET /power/vs/0 -> falhou");
+        rc = 1;
+    }
 
     echofi_air_close(&air);
     mbedtls_net_free(&net);

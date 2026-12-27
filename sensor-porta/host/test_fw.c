@@ -34,15 +34,22 @@ static unsigned g_level = 1;
 #define GLOBAL_INT_RESTORE() (g_irq_off = irq_)
 static int g_irq_off;
 static int protected_flash = 1;
-static void die(const char *m) { fprintf(stderr, "ERRO DO TESTE: %s\n", m); exit(3); }
+static void die(const char *m)
+{
+    fprintf(stderr, "ERRO DO TESTE: %s\n", m);
+    exit(3);
+}
 static void flash_init(void) {}
 static void flash_ctrl(int cmd, void *p)
 {
-    if (cmd == CMD_FLASH_SET_PROTECT) { protected_flash = *(int *)p != FLASH_PROTECT_NONE; return; }
+    if (cmd == CMD_FLASH_SET_PROTECT) {
+        protected_flash = *(int *) p != FLASH_PROTECT_NONE;
+        return;
+    }
     if (cmd != CMD_FLASH_ERASE_SECTOR) return;
     /* outra tarefa não pode proteger a flash entre liberar e apagar/gravar */
     if (!g_irq_off) die("apagou com as interrupções ligadas");
-    uint32_t a = *(uint32_t *)p;
+    uint32_t a = *(uint32_t *) p;
     if (protected_flash || a % 4096 || a < OTA_START || a >= LFS_BLOCKS_END) die("apagou onde não devia");
     memset(flash + a, 0xff, 4096);
 }
@@ -50,41 +57,65 @@ static void flash_write(char *d, uint32_t n, uint32_t a)
 {
     if (protected_flash || a < OTA_START || a + n > LFS_BLOCKS_END) die("gravou onde não devia");
     if (!g_irq_off || n > 256) die("gravou sem proteção contra outra tarefa");
-    if (a == OTA_START && g_drop) { g_drop--; return; } /* escrita ignorada sem erro */
-    for (uint32_t i = 0; i < n; i++) flash[a + i] &= (uint8_t)d[i]; /* NOR: só 1 -> 0 */
+    if (a == OTA_START && g_drop) {
+        g_drop--;
+        return;
+    } /* escrita ignorada sem erro */
+    for (uint32_t i = 0; i < n; i++) flash[a + i] &= (uint8_t) d[i]; /* NOR: só 1 -> 0 */
     if (g_bad >= 0 && a <= OTA_START + g_bad && OTA_START + g_bad < a + n) flash[OTA_START + g_bad] ^= 0x10;
 }
 static void flash_read(char *d, uint32_t n, uint32_t a) { memcpy(d, flash + a, n); }
-static void rtos_delay_milliseconds(int ms) { (void)ms; }
+static void rtos_delay_milliseconds(int ms) { (void) ms; }
 static void *os_malloc(size_t n) { return malloc(n); }
 static void os_free(void *p) { free(p); }
-static void OTA_IncrementProgress(int n) { (void)n; }
-#define addLogAdv(...) do {} while (0)
+static void OTA_IncrementProgress(int n) { (void) n; }
+#define addLogAdv(...)                                                                                                 \
+    do {                                                                                                               \
+    } while (0)
 
-typedef struct { char *bodystart, *received; int bodylen, contentLength, fd, receivedLenmax; } http_request_t;
-static const uint8_t *net; static size_t net_len, net_pos, net_chunk = 2048;
+typedef struct {
+    char *bodystart, *received;
+    int bodylen, contentLength, fd, receivedLenmax;
+} http_request_t;
+static const uint8_t *net;
+static size_t net_len, net_pos, net_chunk = 2048;
 static int fake_recv(int fd, char *buf, int max, int flags)
 {
-    (void)fd; (void)flags;
+    (void) fd;
+    (void) flags;
     size_t n = net_len - net_pos;
     if (n > net_chunk) n = net_chunk;
-    if (n > (size_t)max) n = max;
+    if (n > (size_t) max) n = max;
     memcpy(buf, net + net_pos, n);
     net_pos += n;
-    return (int)n; /* 0 = o outro lado fechou */
+    return (int) n; /* 0 = o outro lado fechou */
 }
 #define recv fake_recv
-#define setsockopt(...) ((void)tv, 0)
+#define setsockopt(...) ((void) tv, 0)
 #define SOL_SOCKET 0
 #define SO_RCVTIMEO 0
 static int status = 200;
 static const char *reason = "ok";
-static int http_rest_error(http_request_t *r, int code, char *msg) { (void)r; status = code; reason = strdup(msg); return 0; }
+static int http_rest_error(http_request_t *r, int code, char *msg)
+{
+    (void) r;
+    status = code;
+    reason = strdup(msg);
+    return 0;
+}
 static const char *httpMimeTypeJson = "json";
-static void http_setup(http_request_t *r, const char *t) { (void)r; (void)t; }
+static void http_setup(http_request_t *r, const char *t)
+{
+    (void) r;
+    (void) t;
+}
 static char body[200];
 #define hprintf255(r, ...) snprintf(body, sizeof(body), __VA_ARGS__)
-static void poststr(http_request_t *r, const char *s) { (void)r; (void)s; }
+static void poststr(http_request_t *r, const char *s)
+{
+    (void) r;
+    (void) s;
+}
 static void CFG_IncrementOTACount(void) {}
 
 #include "../overlay/echofi/echofi_ota_hal.inc"
@@ -105,7 +136,10 @@ int main(int argc, char **argv)
     size_t n, kn, cut = 0, declared = 0;
     int busy = 0;
     if (argc < 3) die("uso");
-    if (strcmp(argv[1], "-")) { g_key = load(argv[1], &kn); if (kn != 65) die("chave"); }
+    if (strcmp(argv[1], "-")) {
+        g_key = load(argv[1], &kn);
+        if (kn != 65) die("chave");
+    }
     net = load(argv[2], &n);
     for (int i = 3; i < argc; i++) {
         char *v = strchr(argv[i], '=');
@@ -122,7 +156,7 @@ int main(int argc, char **argv)
         else die(argv[i]);
     }
     /* firmware atual, LittleFS e um pacote antigo pendente na área de OTA */
-    for (uint32_t a = 0; a < FLASH; a++) flash[a] = (uint8_t)(a * 7);
+    for (uint32_t a = 0; a < FLASH; a++) flash[a] = (uint8_t) (a * 7);
     memcpy(flash + OTA_START, "RBL\0", 4);
     static uint8_t before[FLASH];
     memcpy(before, flash, FLASH);
@@ -131,8 +165,11 @@ int main(int argc, char **argv)
     char rx[2048];
     size_t first = net_chunk < sizeof(rx) ? net_chunk : sizeof(rx);
     if (first > net_len) first = net_len;
-    http_request_t r = { .bodystart = (char *)net, .received = rx, .bodylen = (int)first,
-                         .contentLength = (int)(declared ? declared : n), .receivedLenmax = sizeof(rx) };
+    http_request_t r = {.bodystart = (char *) net,
+                        .received = rx,
+                        .bodylen = (int) first,
+                        .contentLength = (int) (declared ? declared : n),
+                        .receivedLenmax = sizeof(rx)};
     net_pos = first;
     if (busy && !init_ota(OTA_START)) die("begin");
     if (busy) memcpy(before, flash, FLASH);
@@ -144,6 +181,6 @@ int main(int argc, char **argv)
     if (!busy && (g_fw_sector || !protected_flash)) die("ficou aberto ou sem proteção");
     const char *said = status == 200 ? strstr(body, "assinatura\":\"") : 0;
     printf("%d %s%s applied=%d fs=%s flash=%s\n", status, said ? "" : reason,
-           said ? strtok((char *)said + 13, "\"") : "", applied, fs ? "ok" : "changed", good ? "ok" : "bad");
+           said ? strtok((char *) said + 13, "\"") : "", applied, fs ? "ok" : "changed", good ? "ok" : "bad");
     return 0;
 }

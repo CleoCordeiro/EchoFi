@@ -25,6 +25,7 @@
 #include "echofi_led.h"
 #include "echofi_settings.h"
 #include "echofi_storage.h"
+#include "echofi_sync.h"
 #include "echofi_text.h"
 #if ECHOFI_BLE
 #include "echofi_ble.h"
@@ -34,7 +35,7 @@
 #define LED_PIN 15
 #define DOOR_PIN_FACTORY 22
 #define BTN_PIN_FACTORY 14
-#define BATT_EN_PIN 23  /* driving it to 1 connects the battery divider */
+#define BATT_EN_PIN 23 /* driving it to 1 connects the battery divider */
 /* P20 (ADC3): half the battery voltage. The original firmware asks for channel index 2, which in
  * Tuya's adapter is converter channel 3, that is P20, not P24 (ADC2). */
 #define BATT_ADC_PIN 20
@@ -44,7 +45,10 @@
 #define BATT_EVERY_S 60
 #endif
 
+#define EF_ERR_NO_SPACE "sem espaço na memória do sensor" /* shown to the user */
+
 /* ---- echofi_net.c ---- */
+int ef_task_start(const char *name, beken_thread_function_t fn); /* 8 KB stack; 0 = started */
 uint32_t ef_millis(void);
 int ef_net_send(void *ctx, const unsigned char *buf, size_t len);
 int ef_net_recv(void *ctx, unsigned char *buf, size_t len);
@@ -62,6 +66,7 @@ int ef_edit_remote(echofi_settings_t *s, const void *json);
 int ef_door_inv(void); /* no lock: only for the 1 s task and the LED */
 int ef_file_exists(const char *name);
 void ef_shrink_file(const char *name);
+int ef_upload_write(const char *name, const void *data, int len);
 byte *ef_cert_read(void); /* the caller frees it */
 byte *ef_key_read(void);
 int ef_cert_present(void);
@@ -116,6 +121,7 @@ commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *arg
 #endif
 
 /* ---- echofi_cloud_task.c ---- */
+enum { EF_OFF_NONE = 0, EF_OFF_DONE = 1, EF_OFF_FAILED = 2 }; /* stored and sent as is */
 void ef_cloud_load(void);
 int ef_cloud_second(int raw, int door_open, int quiet_recheck);
 void ef_cloud_abort(void);
@@ -130,11 +136,18 @@ int ef_cloud_take_fetched(void);
 int ef_cloud_take_reconfigure(void);
 
 /* ---- echofi_http.c ---- */
+/* Pieces of the state JSON shared by the page and Bluetooth. ef_wifi_json leaves the object open. */
+int ef_wifi_json(char *out, size_t max);
+void ef_cert_json(char *out, size_t max);
 int echofi_http(http_request_t *r);
 
 /* ---- drv_echofi.c ---- */
-typedef struct { uint32_t wakes, awake_s; } ef_diag_t;
-typedef struct { uint32_t n, total_ms, max_ms, last_ms, off, fail; } ef_checks_t;
+typedef struct {
+    uint32_t wakes, awake_s;
+} ef_diag_t;
+typedef struct {
+    uint32_t n, total_ms, max_ms, last_ms, off, fail;
+} ef_checks_t;
 void ef_heap_note(void);
 size_t ef_heap_min(void);
 const ef_diag_t *ef_diag(void);
