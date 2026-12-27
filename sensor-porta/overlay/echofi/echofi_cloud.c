@@ -58,6 +58,15 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
                  e->reason);
         bad |= append(out, max, &n, part);
     }
+    if (e->fw) {
+        snprintf(part, sizeof part, ",\"fw\":%u", e->fw);
+        bad |= append(out, max, &n, part);
+    }
+    if (e->fw_req) {
+        snprintf(part, sizeof part, ",\"fw_req\":%u,\"fw_state\":\"%s\",\"fw_err\":\"%.40s\"", (unsigned) e->fw_req,
+                 e->fw_state ? e->fw_state : "", e->fw_err ? e->fw_err : "");
+        bad |= append(out, max, &n, part);
+    }
     bad |= append(out, max, &n, "}");
     return bad ? -1 : (int) n;
 }
@@ -97,6 +106,7 @@ typedef struct {
     uint32_t limit; /* deadline for each request, ms */
     char req[REQ_MAX];
     char rsp[RSP_MAX];
+    size_t got; /* bytes in rsp */
 } tls_t;
 
 /* The login servers have an ECDSA certificate; the database one (firebaseio.com) only RSA. */
@@ -200,6 +210,7 @@ static int exchange(const echofi_net_t *net, tls_t *t, size_t req_len, uint32_t 
         if (again(net, t, r, t0)) goto fail;
     }
     t->rsp[got] = 0;
+    t->got = got;
     r = 0;
     if (got > 12 && !strncmp(t->rsp, "HTTP/1.", 7)) status = atoi(t->rsp + 9);
 fail:
@@ -226,7 +237,7 @@ static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req
         hang_up(net, t);
         if (!reused || (net->stop && net->stop(net->ctx))) break;
     }
-    if (!keep || (status != 200 && status != 204)) hang_up(net, t);
+    if (!keep || (status != 200 && status != 204 && status != 206)) hang_up(net, t);
     return status;
 }
 
@@ -346,7 +357,7 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
     const char *step = "memória";
     int code = 0, ret = -1, renewed = 0;
     unsigned info = 0;
-    char body[512];
+    char body[640];
     memset(res, 0, sizeof *res);
     tls_t *t = malloc(sizeof *t);
     if (t) t->host = NULL, t->limit = DEADLINE_MS;
@@ -380,6 +391,65 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
         break;
     }
 out:
+    if (t) hang_up(net, t);
+    free(t);
+    if (ret == 0) err[0] = 0;
+    else describe(err, err_max, step, code, info);
+    return ret;
+}
+
+/* Number after `name` in the response headers ("Content-Range: bytes a-b/total"); NULL if absent. */
+static const char *header(const char *rsp, const char *end, const char *name, const char *lower)
+{
+    const char *h = strstr(rsp, name);
+    if (!h) h = strstr(rsp, lower);
+    return h && h < end ? h + strlen(name) : NULL;
+}
+
+int echofi_cloud_download(const echofi_net_t *net, const char *host, const char *path, const echofi_sink_t *sink,
+                          char *err, size_t err_max)
+{
+    const char *step = "memória";
+    int code = 0, ret = -1;
+    unsigned info = 0;
+    uint32_t off = 0, total = 0;
+    tls_t *t = malloc(sizeof *t);
+    if (t) t->host = NULL, t->limit = DEADLINE_MS;
+    while (t && (!total || off < total)) {
+        uint32_t last = off + ECHOFI_CHUNK - 1;
+        if (total && last >= total) last = total - 1;
+        int n = snprintf(t->req, REQ_MAX, "GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%u-%u\r\n\r\n", path, host,
+                         (unsigned) off, (unsigned) last);
+        if (n <= 0 || n >= REQ_MAX) {
+            step = "montar pedido";
+            break;
+        }
+        int status = https(net, t, host, (size_t) n, 1, &step, &code, &info);
+        if (status != 206) {
+            if (status >= 0) step = "baixar", code = status;
+            break;
+        }
+        step = "arquivo";
+        code = 0;
+        const char *body = strstr(t->rsp, "\r\n\r\n");
+        const char *range = body ? header(t->rsp, body, "Content-Range:", "content-range:") : NULL;
+        const char *slash = range ? strchr(range, '/') : NULL;
+        while (range && *range == ' ') range++;
+        if (!slash || slash > body || strncmp(range, "bytes ", 6) || strtoul(range + 6, NULL, 10) != off) break;
+        uint32_t all = (uint32_t) strtoul(slash + 1, NULL, 10);
+        if (!total) {
+            if (!all || sink->begin(sink->ctx, all) != 0) break;
+            total = all;
+            if (last >= total) last = total - 1;
+        }
+        body += 4;
+        uint32_t len = last - off + 1;
+        if (all != total || t->got - (size_t) (body - t->rsp) != len ||
+            sink->data(sink->ctx, (const uint8_t *) body, len) != 0)
+            break;
+        off += len;
+        if (off == total) ret = 0;
+    }
     if (t) hang_up(net, t);
     free(t);
     if (ret == 0) err[0] = 0;

@@ -40,7 +40,8 @@ const seenCloud = () => linked() && store.cloud.data || null; // último aviso d
 const paired = () => !!store.last;
 // Ajustes pela nuvem: o app grava settings/<id> e o sensor confirma em `applied` quando a porta mudar.
 const CLOUD_KEYS = ["di", "wait_s", "retry_s", "max_tries"];
-const wanted = () => linked() && store.cloud.ajustes || null;
+// settings/<id> pode ter só o pedido de atualização, sem ajuste nenhum
+const wanted = () => linked() && store.cloud.ajustes && store.cloud.ajustes.version ? store.cloud.ajustes : null;
 // O que o sensor usa de verdade (now) é diferente do que foi pedido (cfg) enquanto ele não confirmar.
 // `feito` é a versão dos ajustes que o sensor já recebeu, direto ou avisando em `applied`.
 function settle() {
@@ -182,7 +183,7 @@ ${S.sent ? `<div role="status">${hint("Se houver uma conta com este e-mail, o li
     const body = rooms.map((r, i) => {
       if (S.filter && i + 1 !== S.filter) return "";
       const sensor = store.sensor.room === i || (i === 0 && store.sensor.room >= rooms.length)
-        ? item("door", esc(store.sensor.name), linked() ? (seenCloud() ? `${doorWord(cloudDoor(seenCloud()))} · aviso ${clock(seenCloud().visto_em)}` : "Sem aviso do sensor ainda")
+        ? item("door", esc(store.sensor.name), linked() ? (seenCloud() ? `${doorWord(cloudDoor(seenCloud()))} · aviso ${clock(seenCloud().seen_at)}` : "Sem aviso do sensor ainda")
                  : `${doorWord(l.door)} · leitura ${fresh() ? "agora" : "às " + clock(l.at)}`, "openSensor", "", "",
                `<span class="row green" style="gap:4px;font-size:13px">${ic("battery", 18)}${battery()}</span>${ic("next", 16)}`) : "";
       const list = airs.filter(di => airRoom(di) === i).map(di => item("air", esc(airName(di)), di === now().di ? "Vinculado ao sensor" : airSwap() && di === wanted().di ? "Troca pendente: ainda não é desligado" : "Sem sensor de porta", "go", AIR, "sky")).join("");
@@ -214,7 +215,7 @@ ${head("Histórico", btn("Ver " + ic("next", 14), "go", HIST))}${group(l.event ?
     return wrap(bar("Ajustes do sensor"), `${field("Nome do sensor", "sn", d.name, 'data-in="name"')}
 <label class="label" for="room">Cômodo</label><select id="room" data-in="room">${store.rooms.map((r, i) => `<option value="${i}" ${i === d.room ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>
 ${head("Ar-condicionado")}${group(item("air", airOk() ? airText() : "Escolher", "Desligado quando a porta fica aberta", "go", AIR, "sky"))}
-${cfgHint()}${linked() ? hint((applies() ? "Ar-condicionado e automação podem ser trocados com o sensor dormindo." : "Para trocar o ar-condicionado ou a automação, segure o botão do sensor por 5 segundos.") + " Para Wi-Fi e firmware, também é preciso o botão.") : ""}
+${cfgHint()}${linked() ? hint((applies() ? "Ar-condicionado e automação podem ser trocados com o sensor dormindo." : "Para trocar o ar-condicionado ou a automação, segure o botão do sensor por 5 segundos.") + " " + (typeof (seenCloud() || {}).fw === "number" ? "Para o Wi-Fi, também é preciso o botão." : "Para Wi-Fi e firmware, também é preciso o botão.")) : ""}
 ${head("Conexão e bateria")}${group(item("wifi", "Wi-Fi", esc(l.ssid || "—") + " · sinal " + signal(l.rssi).toLowerCase(), "wifiScreen", "", "", "Trocar") +
   item("upload", "Firmware", "Atualizar pelo Wi-Fi", "go", UPDATE, "sky") + item("battery", "Bateria " + battery(), battery() === "—" ? "O sensor ainda não mede" : "Na última leitura"))}
 ${head("Avançado")}${group(item("bluetooth", "Senha do Bluetooth", "Só para um novo pareamento", "btInfo", "", "sky"))}
@@ -316,6 +317,8 @@ ${how}<div class="center">${btn("Sair da conta", "signOut", "", "link bad")}</di
       (linked() && S.offline ? `<p class="center sub" role="status">${OFFLINE}</p>` : "") + problem());
   },
   [UPDATE]() {
+    const d = !S.manual && seenCloud();
+    if (d && typeof d.fw === "number") return updateScreen(d); // sensor que baixa a atualização sozinho
     const f = S.firm;
     return wrap(bar("Atualizar o sensor"), `<div class="center" style="margin:20px 0"><div style="display:inline-flex">${sym("upload", "sky")}</div><h2 style="margin:14px 0 8px">Atualização via Wi-Fi</h2><p>Envie a nova versão para o sensor sem usar cabos nem abrir a caixa.</p></div>
 <div class="card"><div class="row">${sym("file")}${desc(f ? esc(f.name) : "Nenhum arquivo", f ? Math.ceil(f.size / 1024) + " KB" : "O arquivo de atualização termina em .rbl")}</div><div class="center">${btn(f ? "Escolher outro arquivo" : "Escolher arquivo", "firm", "", "link", !!S.busy)}</div></div>
@@ -325,13 +328,62 @@ ${S.progress >= 0 ? `<div class="track up"><div style="width:${S.progress}%"></d
   }
 };
 
+/* ---- atualização pela internet (sensor-porta/docs/atualizacao-pela-internet.md) ----
+ * O app só deixa o pedido (update, update_id) em settings/<id>; o sensor vê ao acordar e diz em que pé
+ * está em fw, fw_req e fw_state. */
+const STALE_MS = 10 * 60000; // "baixando" sem notícia há mais que isto: o sensor dormiu sem terminar
+const WHY = {
+  rede: "A internet caiu durante o download", "envio incompleto": "O download não chegou inteiro",
+  "falha na memoria": "O sensor não conseguiu gravar o arquivo", "falta de memoria": "Faltou memória no sensor",
+  "assinatura nao confere": "O arquivo não passou na conferência de segurança",
+  "versao diferente da pedida": "O arquivo publicado não é da versão pedida"
+};
+function updateScreen(d) {
+  const w = linked() && store.cloud.ajustes || {}, asked = w.update > 0 && w.update_id > 0 ? w : null;
+  const latest = S.latest, mine = asked && d.fw_req === asked.update_id ? d.fw_state : "";
+  const head = (k, t, text, c = "sky") => `<div class="center" style="margin:28px 0 22px"><div style="display:inline-flex">${sym(k, c)}</div><h2 style="margin:14px 0 8px">${t}</h2><p>${text}</p></div>`;
+  const card = (k, t, text) => `<div class="card"><div class="row">${sym(k)}${desc(t, text)}</div></div>`;
+  const local = `<p class="center" style="margin-top:18px">${btn("Enviar um arquivo pela rede local", "manual")}</p>`;
+  const screen = (body, f = "") => wrap(bar("Atualizar o sensor"), body, f);
+  const done = head("check", "Sensor atualizado", `Ele está na versão ${d.fw}.`);
+  if (asked && d.fw >= asked.update) return screen(done, foot("Pronto", "updateDone"));
+  if (asked && mine === "failed") return screen(
+    head("warn", "Não deu para atualizar", `O sensor tentou 3 vezes e continua na versão ${d.fw}, funcionando normalmente.`, "orange") +
+    card("info", "Motivo", esc(WHY[d.fw_err] || d.fw_err || "Não informado")) +
+    hint("Com pilha fraca, a tela avisa para trocar as pilhas e a atualização espera."), foot("Tentar de novo", "update"));
+  if (asked && mine === "battery") return screen(
+    head("battery", "Pilhas fracas", "Troque as pilhas do sensor. A atualização espera.", "orange"), foot("Cancelar atualização", "updateCancel"));
+  if (asked && mine === "downloading" && Date.now() - d.seen_at < STALE_MS) return screen(
+    head("refresh", "Atualizando o sensor", `Ele está baixando a versão ${asked.update}. Leva cerca de um minuto.`) +
+    hint("Deixe a porta fechada. Se ela abrir, o sensor para e tenta de novo depois.", "warn", "warn"));
+  if (asked) return screen(
+    head("timer", "Esperando o sensor acordar", "Ele dorme para poupar pilha e o app não consegue acordá-lo.") +
+    card("door", "Para começar agora", "Abra ou feche a porta, ou aperte o botão do sensor") +
+    hint("Sem fazer nada, ele confere sozinho em até 12 horas, com a porta fechada. Pode sair desta tela."), foot("Cancelar atualização", "updateCancel"));
+  if (!latest) return screen(head("refresh", "Procurando versão nova", `O sensor está na versão ${d.fw}.`) + local);
+  if (latest.error) return screen(head("warn", "Não consegui ver se há versão nova", "Confira a internet do celular.", "orange") + local, foot("Tentar de novo", "latest"));
+  if (latest.version > d.fw) return screen(
+    head("upload", "Versão nova disponível", `Versão ${latest.version} · o sensor está na versão ${d.fw}`) +
+    (latest.notes ? card("info", "O que muda", esc(latest.notes)) : "") +
+    hint("O sensor baixa sozinho quando acordar. Os ajustes são mantidos.") + local, foot(ic("upload") + "Atualizar sensor", "update"));
+  return screen(done + local, foot("Pronto", "back"));
+}
+// grava (ou apaga, com null) o pedido; a tela muda na hora, sem esperar o banco devolver
+async function askUpdate(update, update_id) {
+  await Cloud.settings(store.cloud.id, {update, update_id});
+  const w = Object.assign({}, store.cloud.ajustes, {update, update_id});
+  if (update === null) { delete w.update; delete w.update_id; }
+  store.cloud.ajustes = w;
+  persist();
+}
+
 /* ---- tela do sensor pelo Firebase: a hora fica sempre à vista, para um aviso antigo não parecer atual ---- */
 function cloudSensor() {
   const c = seenCloud(), door = c ? cloudDoor(c) : "unknown";
   const off = c && c.air_off
     ? item("air", "Último desligamento", (c.air_off === "ok" ? "Ar desligado" : "Não consegui desligar o ar") + " · " + when(c.air_off_at), "", "", c.air_off === "ok" ? "sky" : "orange")
     : item("air", "Último desligamento", "Nenhum registrado", "", "", "sky");
-  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? "Mudou " + when(c.porta_em || c.seen_at) : "O sensor ainda não avisou"}</p></div>
+  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? "Mudou " + when(c.door_at || c.seen_at) : "O sensor ainda não avisou"}</p></div>
 <div class="card row" style="padding:15px 5px">${[["battery", battery(), "Bateria"], ["wifi", signal(store.last.rssi), "Wi-Fi"], ["open", "—", "Aberturas hoje"]].map(([k, v, t]) => `<div class="stat">${ic(k, 23)}<b>${v}</b>${t}</div>`).join("")}</div>
 ${group(off + (airOk() ? item("air", "Ar-condicionado", airText(), "go", AIR, "sky") : ""))}
 ${airOk() ? "" : hint("Falta escolher o ar-condicionado.", "warn", "warn")}
@@ -413,8 +465,9 @@ function go(i) {
   if (i === SETTINGS && from !== AIR) S.draft = Object.assign({}, store.sensor);
   if (i === EDIT && !EDITOR.includes(from) && from !== AIR) { editFrom = from; S.draft = ruleDraft(); }
   if (i === AIR && from !== AIR) S.airFrom = from;
-  Object.assign(S, {i, err: "", busy: "", test: "", progress: -1, sent: false});
+  Object.assign(S, {i, err: "", busy: "", test: "", progress: -1, sent: false, manual: false});
   render();
+  if (i === UPDATE) ACTIONS.latest();
   if (i === SENSOR) poll();
   watchCloud();
   if (i === AIR && !S.airs.length) ACTIONS.scanAir();
@@ -574,7 +627,7 @@ async function saveCfg(patch) {
     await sendCfg(Object.assign({}, cfg(), patch));
     return "";
   }
-  const next = Object.assign({}, cfg(), patch), was = wanted();
+  const next = Object.assign({}, cfg(), patch), was = wanted(), before = store.cloud.ajustes || null;
   const values = {version: Math.max(Math.floor(Date.now() / 1000), was ? was.version + 1 : 0)};
   for (const k of CLOUD_KEYS) if (next[k]) values[k] = next[k];
   let direct = false;
@@ -582,14 +635,14 @@ async function saveCfg(patch) {
   if (fresh() || S.i === FINISH || !applies()) {
     try { await sendCfg(next); direct = true; } catch (e) { /* dormiu: fica pela nuvem */ }
   }
-  store.cloud.ajustes = values; // a escuta confirma; assim a tela já mostra o que foi pedido
+  store.cloud.ajustes = Object.assign({}, before, values); // a escuta confirma; assim a tela já mostra o que foi pedido
   if (direct) store.cloud.feito = values.version;
   persist();
   try { await Cloud.settings(store.cloud.id, values); }
   catch (e) {
     if (e.code === "offline") { if (!direct) return "Sem internet. O ajuste segue quando a conexão voltar, com o app aberto."; }
     else {
-      store.cloud.ajustes = was; persist();
+      store.cloud.ajustes = before; persist();
       if (!direct) throw e.code === "denied" ? {code: "settings_denied"} : e;
     }
   }
@@ -974,6 +1027,17 @@ const ACTIONS = {
     });
   },
   /* atualização */
+  manual() { S.manual = true; render(); },
+  latest() {
+    S.latest = null; render();
+    Cloud.latestFirmware().then(v => { S.latest = v; }, () => { S.latest = {error: true}; }).then(() => { if (S.i === UPDATE) render(); });
+  },
+  update() {
+    const v = Math.max(S.latest && S.latest.version || 0, (store.cloud.ajustes || {}).update || 0);
+    if (v) run("update", () => askUpdate(v, Math.floor(Date.now() / 1000)));
+  },
+  updateCancel() { run("update", () => askUpdate(null, null)); },
+  updateDone() { run("update", async still => { await askUpdate(null, null); if (still()) go(SETTINGS); }); },
   firm() {
     run("pick", async () => {
       const f = await Native.call("pickFirmware");

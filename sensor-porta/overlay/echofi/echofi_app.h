@@ -27,6 +27,7 @@
 #include "echofi_storage.h"
 #include "echofi_sync.h"
 #include "echofi_text.h"
+#include "echofi_update.h"
 #if ECHOFI_BLE
 #include "echofi_ble.h"
 #endif
@@ -71,6 +72,9 @@ byte *ef_cert_read(void); /* the caller frees it */
 byte *ef_key_read(void);
 int ef_cert_present(void);
 int ef_key_present(void);
+/* Writes the built-in air conditioner key to the files, if they are missing: an update from the
+ * internet has none built in. 0 = the files are there (or there is nothing built in). */
+int ef_cred_keep(void);
 
 /* ---- echofi_discovery.c ---- */
 int ef_discover(echofi_found_t *out, int max, const char *want_di);

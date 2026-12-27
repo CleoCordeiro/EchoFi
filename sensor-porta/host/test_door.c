@@ -206,6 +206,11 @@ int main(void)
     in.keep_awake = 1;
     CHECK(run(50) == 51);
 
+    /* porta fechada, acordou pelo relógio de 12 h: não manda nada e volta a dormir */
+    fresh(0);
+    boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0 && flash.tries == 0);
+
     /* sem configurar: dorme sem timer (só ímã ou botão) e não manda nada */
     fresh(1);
     boot(ECHOFI_WAKE_MAGNET, 0);

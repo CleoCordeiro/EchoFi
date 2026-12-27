@@ -36,7 +36,9 @@ class Firebase {
   settings(sensor, values) {
     const s = this.db.sensors[sensor];
     if (this.denySettings || !s || !this.account || s.owner !== this.account.uid) throw "denied";
-    this.db.settings[sensor] = values;
+    const merged = Object.assign({}, this.db.settings[sensor], values); // updateChildren: null apaga
+    for (const k in merged) if (merged[k] === null) delete merged[k];
+    this.db.settings[sensor] = merged;
     setTimeout(() => this.sendSettings(), 20);
     return null;
   }

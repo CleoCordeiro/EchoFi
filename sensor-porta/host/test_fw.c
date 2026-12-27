@@ -117,6 +117,7 @@ static void poststr(http_request_t *r, const char *s)
     (void) s;
 }
 static void CFG_IncrementOTACount(void) {}
+static void OTA_ResetProgress(void) {}
 
 #include "../overlay/echofi/echofi_ota_hal.inc"
 #include "../overlay/echofi/echofi_ota_post.inc"
@@ -135,6 +136,7 @@ int main(int argc, char **argv)
 {
     size_t n, kn, cut = 0, declared = 0;
     int busy = 0;
+    unsigned need = 0; /* ota=N: the download made by the sensor, asking for version N */
     if (argc < 3) die("uso");
     if (strcmp(argv[1], "-")) {
         g_key = load(argv[1], &kn);
@@ -150,6 +152,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "len=", 4)) declared = x;
         else if (!strncmp(argv[i], "level=", 6)) g_level = x;
         else if (!strncmp(argv[i], "trial=", 6)) g_trial = x;
+        else if (!strncmp(argv[i], "ota=", 4)) need = x;
         else if (!strncmp(argv[i], "bad=", 4)) g_bad = x;
         else if (!strncmp(argv[i], "busy=", 5)) busy = x;
         else if (!strncmp(argv[i], "drop=", 5)) g_drop = x;
@@ -173,7 +176,16 @@ int main(int argc, char **argv)
     net_pos = first;
     if (busy && !init_ota(OTA_START)) die("begin");
     if (busy) memcpy(before, flash, FLASH);
-    http_rest_post_flash(&r, OTA_START, LFS_BLOCKS_END);
+    if (need) {
+        if (echofi_ota_begin((uint32_t) n, need) != 0) die("begin");
+        for (size_t off = 0; off < net_len; off += 4096)
+            echofi_ota_data(net + off, (uint32_t) (net_len - off < 4096 ? net_len - off : 4096));
+        int why = echofi_ota_end();
+        if (why) status = 403, reason = echofi_fw_reason((echofi_fw_err) why);
+        else snprintf(body, sizeof(body), "assinatura\":\"ok\"");
+    } else {
+        http_rest_post_flash(&r, OTA_START, LFS_BLOCKS_END);
+    }
 
     int applied = !memcmp(flash + OTA_START, "RBL\0", 4) && memcmp(flash + OTA_START, before + OTA_START, 96);
     int fs = !memcmp(flash + 0x1D8000, before + 0x1D8000, FLASH - 0x1D8000) && !memcmp(flash, before, OTA_START);

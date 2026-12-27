@@ -94,6 +94,29 @@ void close_ota()
     g_fw_sector = 0;
 }
 
+/* Download made by the sensor itself (echofi_cloud_task.c): same check, plus the version asked for. */
+int echofi_ota_begin(uint32_t total, uint32_t version)
+{
+    if (!fw_start(START_ADR_OF_BK_PARTITION_OTA, total)) return -1;
+    g_fw.need_version = version;
+    return 0;
+}
+
+void echofi_ota_data(const uint8_t *d, uint32_t n)
+{
+    if (g_fw_sector) echofi_fw_data(&g_fw, d, n);
+}
+
+/* 0 = the new firmware is in place for the bootloader; otherwise the echofi_fw_err. */
+int echofi_ota_end(void)
+{
+    close_ota();
+    OTA_ResetProgress(); /* otherwise the sensor never sleeps again */
+    if (g_fw_result != ECHOFI_FW_OK) return (int) g_fw_result;
+    CFG_IncrementOTACount();
+    return 0;
+}
+
 /* did the update count? (in a trial, a refused .rbl is applied too) */
 static int fw_applied(void)
 {

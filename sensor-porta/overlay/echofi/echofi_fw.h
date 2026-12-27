@@ -29,7 +29,8 @@ typedef enum {
     ECHOFI_FW_ELEVEL, /* old version blocked */
     ECHOFI_FW_ESIGNATURE, /* signature doesn't match */
     ECHOFI_FW_EFLASH, /* what was read from flash is not what was written */
-    ECHOFI_FW_EMEMORY
+    ECHOFI_FW_EMEMORY,
+    ECHOFI_FW_EVERSION /* not the version that was asked for */
 } echofi_fw_err;
 
 typedef struct {
@@ -38,6 +39,8 @@ typedef struct {
     uint8_t head[ECHOFI_FW_HEAD];
     uint8_t *sector; /* ECHOFI_FW_SECTOR bytes, from the caller */
     int failed;
+    uint32_t need_version; /* set after begin: the signed "EFV1" mark must say this. Then a key is
+                            * required and nothing is applied on failure, trial or not. 0 = any */
 } echofi_fw;
 
 /* total = file size (0 = unknown); limit = end of the OTA area. Erases the first sector: nothing

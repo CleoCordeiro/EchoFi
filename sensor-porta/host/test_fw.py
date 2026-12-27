@@ -126,6 +126,17 @@ def main():
         case("sem chave no firmware: aceita como antes", rbl, "200 nao verificada applied=1 fs=ok flash=ok", k=None)
         case("sem chave no firmware: conexão caiu", rbl, refused(403, "envio incompleto"), "cut=5000", k=None)
 
+        # baixado pelo próprio sensor: a marca "EFV1" assinada tem de dizer a versão pedida
+        marked = signed(path("v.rbl", rbl + b"EFV1" + struct.pack("<I", 7)), key, pub, "v-ok.rbl")
+        wrong = "versao diferente da pedida"
+        case("versão: a pedida (e o envio pela página aceita a marca)", marked, yes, "ota=7")
+        case("versão: envio pela página ignora a marca", marked, yes)
+        case("versão: outra", marked, refused(403, wrong), "ota=8")
+        case("versão: arquivo sem a marca", good, refused(403, wrong), "ota=7")
+        case("versão: no ensaio também não aplica", marked, refused(403, wrong), "ota=8", "trial=1")
+        case("versão: sem chave no firmware não aplica", marked, refused(403, sig), "ota=7", k=None)
+        case("versão: download cortado", marked, refused(403, "envio incompleto"), "ota=7", "cut=%d" % (len(marked) // 2))
+
         def signer_refuses(label, *args):
             nonlocal fails
             r = subprocess.run([sys.executable, SIGNER, "assinar", *args], capture_output=True)

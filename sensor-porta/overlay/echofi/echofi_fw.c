@@ -115,7 +115,13 @@ static echofi_fw_err verify(echofi_fw *f, const uint8_t *key, uint32_t min_level
     mbedtls_ecp_point_free(&q);
     mbedtls_ecp_group_free(&grp);
     if (ret == MBEDTLS_ERR_MPI_ALLOC_FAILED || ret == MBEDTLS_ERR_ECP_ALLOC_FAILED) return ECHOFI_FW_EMEMORY;
-    return ret ? ECHOFI_FW_ESIGNATURE : ECHOFI_FW_OK;
+    if (ret) return ECHOFI_FW_ESIGNATURE;
+    if (f->need_version) {
+        uint8_t v[8];
+        get(f, len - sizeof(v), v, sizeof(v));
+        if (memcmp(v, "EFV1", 4) || le32(v + 4) != f->need_version) return ECHOFI_FW_EVERSION;
+    }
+    return ECHOFI_FW_OK;
 }
 
 static int write_head(echofi_fw *f);
@@ -133,7 +139,8 @@ echofi_fw_err echofi_fw_end(echofi_fw *f, const uint8_t *key, uint32_t min_level
     if (memcmp(f->head, "RBL\0", 4)) return ECHOFI_FW_EFORMAT;
 
     if (key) e = verify(f, key, min_level);
-    if (e != ECHOFI_FW_OK && !trial) return e;
+    else if (f->need_version) e = ECHOFI_FW_ESIGNATURE;
+    if (e != ECHOFI_FW_OK && (!trial || f->need_version)) return e;
 
     return write_head(f) ? e : ECHOFI_FW_EFLASH;
 }
@@ -168,6 +175,7 @@ const char *echofi_fw_reason(echofi_fw_err e)
     case ECHOFI_FW_ELEVEL: return "versao antiga bloqueada";
     case ECHOFI_FW_ESIGNATURE: return "assinatura nao confere";
     case ECHOFI_FW_EFLASH: return "falha na memoria";
+    case ECHOFI_FW_EVERSION: return "versao diferente da pedida";
     default: return "falta de memoria";
     }
 }

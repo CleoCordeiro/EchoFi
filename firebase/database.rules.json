@@ -49,6 +49,18 @@
         "applied_at": {
           ".validate": "newData.isNumber()"
         },
+        "fw": {
+          ".validate": "newData.isNumber()"
+        },
+        "fw_req": {
+          ".validate": "newData.isNumber()"
+        },
+        "fw_state": {
+          ".validate": "newData.isString() && newData.val().length <= 16"
+        },
+        "fw_err": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
         "$other": {
           ".validate": false
         }
@@ -141,7 +153,10 @@
           ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
         },
         "update": {
-          ".validate": "newData.isBoolean()"
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000"
+        },
+        "update_id": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4294967295"
         },
         "$other": {
           ".validate": false

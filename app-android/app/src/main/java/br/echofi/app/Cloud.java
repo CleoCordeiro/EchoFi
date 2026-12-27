@@ -240,10 +240,11 @@ final class Cloud {
         Map<String, Object> map = new HashMap<>();
         for (Iterator<String> i = values.keys(); i.hasNext(); ) {
             String k = i.next();
-            map.put(k, values.get(k));
+            map.put(k, values.isNull(k) ? null : values.get(k)); // null apaga o campo
         }
         db.goOnline();
-        db.getReference("settings").child(sensor).setValue(map, (e, ref) -> {
+        // só os campos mandados: salvar um ajuste não pode apagar um pedido de atualização, e vice-versa
+        db.getReference("settings").child(sensor).updateChildren(map, (e, ref) -> {
             if (e == null) r.ok(null);
             else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
         });
@@ -413,9 +414,9 @@ final class Cloud {
             @Override
             public void onDataChange(DataSnapshot s) {
                 Object v = s.getValue();
-                if (!(v instanceof Map)) return;
                 try {
-                    events.accept("cloudSettings", new JSONObject().put("id", sensor).put("data", new JSONObject((Map<?, ?>) v)));
+                    events.accept("cloudSettings", new JSONObject().put("id", sensor)
+                            .put("data", v instanceof Map ? new JSONObject((Map<?, ?>) v) : new JSONObject()));
                 } catch (JSONException e) {
                     // não acontece: só texto e número
                 }

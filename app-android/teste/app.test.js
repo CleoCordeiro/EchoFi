@@ -21,7 +21,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
 
   const sensor = new SensorHttp(), fb = new Firebase((n, v) => event(n, v));
-  let sim = null, semRede, ima, onLan = false, calado = "", answers = {}, bleLog = "";
+  let latest = null, sim = null, semRede, ima, onLan = false, calado = "", answers = {}, bleLog = "";
   const event = (n, v) => page.evaluate(([n, v]) => Native.event(n, v), [n, v]).catch(() => {});
   const HANDLERS = {
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "Ecofy-SIM1", rssi: -50}), 100); return null; },
@@ -30,6 +30,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     cloudAccount: () => fb.account,
     cloudEnter: a => fb.enter(a), cloudGoogle: () => fb.google(), cloudReset: a => fb.reset(a.email), cloudSignOut: () => fb.signOut(), cloudRegister: a => fb.register(a.sensor),
     cloudWatch: a => fb.watch(a.sensor),
+    firmwareLatest: () => { if (!latest) throw "offline"; return latest; },
     cloudHome: () => fb.home(), cloudSave: a => fb.save(a.values),
     cloudSettings: a => fb.settings(a.sensor, a.values),
     airs: () => ({found: [ // a busca do celular: só di, endereço e porta
@@ -229,6 +230,29 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await see("Aberta"); await see("há 3 h"); await see("Ar desligado"); await see("40%"); await foto("sensor-nuvem"); // chega sozinho
   await page.waitForTimeout(4500);
   assert.equal(sensor.log.length, asked, "no dia a dia o app não consulta o sensor");
+  // atualização pela internet: o app deixa o pedido e acompanha o que o sensor avisa
+  const tela = async () => { await tap("Ajustes do sensor"); await tap(/^Firmware/); };
+  latest = {version: 2, notes: "Correções <b>"};
+  fb.set({fw: 1, seen_at: Date.now()});
+  await tela(); await see("Versão nova disponível"); await see("Correções <b>"); await foto("versao-nova");
+  await tap("Atualizar sensor"); await see("Esperando o sensor acordar"); await foto("esperando");
+  const req = () => fb.db.settings.SENSOR1;
+  assert.equal(req().update, 2); assert.ok(req().update_id > 0);
+  const id = req().update_id;
+  fb.set({fw_req: id, fw_state: "downloading", seen_at: Date.now()}); await see("Atualizando o sensor"); await foto("baixando");
+  fb.set({seen_at: Date.now() - 3600000}); await see("Esperando o sensor acordar"); // sem notícia: dormiu
+  fb.set({fw_state: "battery"}); await see("Pilhas fracas");
+  fb.set({fw_state: "failed", fw_err: "rede"}); await see("A internet caiu durante o download"); await foto("falhou");
+  await page.waitForTimeout(1100);
+  await tap("Tentar de novo"); await see("Esperando o sensor acordar"); assert.ok(req().update_id > id, "pedido novo");
+  await tap("Cancelar atualização"); await see("Versão nova disponível"); assert.equal("update" in req(), false);
+  await tap("Atualizar sensor"); await see("Esperando o sensor acordar");
+  fb.set({fw: 2, fw_state: "", fw_req: 0}); await see("Ele está na versão 2."); await foto("atualizado");
+  await tap("Pronto"); await see("Salvar ajustes"); assert.equal("update" in req(), false);
+  latest = null; await tap(/^Firmware/); await see("Não consegui ver se há versão nova");
+  await tap("Enviar um arquivo pela rede local"); await see("Escolher arquivo");
+  await back(); await back();
+  delete fb.db.sensors.SENSOR1.fw; fb.set({door: "open"}); await see("Aberta");
   // ajuste com o sensor dormindo: vai para o Firebase e fica pendente até o sensor confirmar
   // firmware que não lê a nuvem (não manda despertares): nada de prometer, e o ar que vale fica à vista
   onLan = false;
