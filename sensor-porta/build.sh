@@ -4,6 +4,9 @@
 #   ./build.sh full [bk7238|bk7231n]   OpenBeken padrão, sem mudanças, só para comparar tamanho
 # Chip padrão: bk7238 (o T1-U-HL do sensor). bk7231n = CB3S, só como referência.
 # Saída: sensor-porta/out/<chip>-<modo>/ (.bin, .map) e tamanho.txt.
+# Chave do ar embutida (opcional, só no seu PC): ECHOFI_CERT_DIR=<pasta fora do repo com client.pem e
+# client.key> ./build.sh lean. Saída em out/bk7238-lean-com-chave/: esses arquivos contêm a chave,
+# NÃO publique nem anexe em lugar nenhum. Sem a variável, o firmware sai sem chave.
 # Precisa de: git, make, wget, python3 e, só para bk7231n em Linux de 64 bits, as
 # bibliotecas de 32 bits (o compilador daquele SDK é 32-bit): apt install libc6:i386.
 set -euo pipefail
@@ -17,6 +20,24 @@ SRC="${OBK_WORK:-$HERE/work}/OpenBK7231T_App"
 OUT="$HERE/out/$CHIP-$MODE"
 case "$MODE" in lean) VARIANT=11 ;; full) VARIANT=0 ;; *) echo "modo: lean|full" >&2; exit 2 ;; esac
 case "$CHIP" in bk7238|bk7231n) ;; *) echo "chip: bk7238|bk7231n" >&2; exit 2 ;; esac
+
+CERT_DIR="${ECHOFI_CERT_DIR:-}"
+if [ -n "$CERT_DIR" ]; then
+  die() { echo "ECHOFI_CERT_DIR: $*" >&2; exit 2; }
+  [ "$CHIP-$MODE" = bk7238-lean ] || die "só vale para lean bk7238"
+  [ -z "${CI:-}" ] || die "a chave não pode ser usada na CI"
+  CERT_DIR="$(cd "$CERT_DIR" && pwd -P)"
+  case "$CERT_DIR/" in "$(cd "$HERE/.." && pwd -P)"/*) die "a pasta tem de ficar fora do repositório" ;; esac
+  OUT="$OUT-com-chave"
+  umask 077
+  # a chave fica só em $OUT: apaga o cabeçalho gerado e os intermediários, mesmo se o build falhar
+  scrub() {
+    rm -rf "$SRC/src/driver/echofi/echofi_cred.h" "$SRC/output/$MODE" \
+      "$SRC/sdk/beken_freertos_sdk/out"
+  }
+  trap scrub EXIT
+  trap 'exit 1' HUP INT TERM
+fi
 
 mkdir -p "$(dirname "$SRC")" "$OUT"
 if [ ! -d "$SRC/.git" ]; then
@@ -90,6 +111,8 @@ if [ "$MODE" = lean ]; then
   cp "$HERE/overlay/echofi.mk" "$SRC/echofi.mk"
   if [ "$BLE" = 0 ]; then rm -f "$SRC"/src/driver/echofi/echofi_ble*; fi
   rm -rf "$SRC/src/driver/echofi/web"
+  # sempre gerado (vazio sem ECHOFI_CERT_DIR): não sobra chave de um build anterior
+  python3 -I "$HERE/tools/gen_cred.py" "$CERT_DIR" "$SRC/src/driver/echofi/echofi_cred.h"
   # a página vira um vetor de bytes em C (echofi_web.h)
   python3 - "$HERE/overlay/echofi/web/index.html" "$SRC/src/driver/echofi/echofi_web.h" <<'PY'
 import sys
