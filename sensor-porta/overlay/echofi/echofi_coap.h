@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 #define ECHOFI_COAP_TOKEN_LEN 4
+#define ECHOFI_COAP_PORT 5683    /* no security: discovery and /oic/d */
+#define ECHOFI_DTLS_PORT 49154   /* usual secure port of the air conditioner */
 #define ECHOFI_CBOR_CT 60 /* application/cbor */
 
 /* Builds a confirmable GET (CON) of the given path (separate segments), Accept CBOR. Returns the

@@ -44,6 +44,8 @@
 #define BATT_EVERY_S 60
 #endif
 
+#define EF_ERR_NO_SPACE "sem espaço na memória do sensor" /* shown to the user */
+
 /* ---- echofi_net.c ---- */
 uint32_t ef_millis(void);
 int ef_net_send(void *ctx, const unsigned char *buf, size_t len);
@@ -116,6 +118,7 @@ commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *arg
 #endif
 
 /* ---- echofi_cloud_task.c ---- */
+enum { EF_OFF_NONE = 0, EF_OFF_DONE = 1, EF_OFF_FAILED = 2 }; /* stored and sent as is */
 void ef_cloud_load(void);
 int ef_cloud_second(int raw, int door_open, int quiet_recheck);
 void ef_cloud_abort(void);

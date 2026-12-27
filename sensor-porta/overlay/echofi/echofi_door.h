@@ -7,6 +7,12 @@
 
 #include "echofi_logic.h"
 
+/* g_rebootReason, as OpenBeken reports it (the other values are crashes and resets). */
+#define ECHOFI_REASON_POWER_ON 0
+#define ECHOFI_REASON_RESTART 1 /* restart requested by software */
+#define ECHOFI_REASON_PIN 3     /* woken from deep sleep by the magnet or the button */
+#define ECHOFI_REASON_TIMER 4   /* woken from deep sleep by the timer */
+
 #define ECHOFI_BOOT_S 120    /* awake after power-on */
 #define ECHOFI_WINDOW_S 300  /* awake after using the page */
 #define ECHOFI_WIFI_MAX_S 30 /* wait for Wi-Fi before counting as a failure */
@@ -58,7 +64,7 @@ typedef struct {
     uint32_t counting; /* WAIT: the rule time the count started with */
 } echofi_door_t;
 
-/* Wake-up reason for the rule. reason = g_rebootReason (3 = pin, 4 = timer). moved = the door
+/* Wake-up reason for the rule. reason = g_rebootReason (ECHOFI_REASON_*). moved = the door
  * changed between the decision to sleep and the sleep, and the sensor set 1 s on the timer only to
  * reevaluate: counts as a magnet change, never as an expired deadline. */
 echofi_wake_t echofi_door_wake(int reason, int moved);

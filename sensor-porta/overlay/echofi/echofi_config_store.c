@@ -46,7 +46,7 @@ int ef_settings_update(ef_settings_edit_t edit, const void *ctx)
     echofi_settings_t s = g_set;
     int r = EF_SETTINGS_EINVAL;
     if (edit(&s, ctx) == 0) {
-        char j[200];
+        char j[ECHOFI_SETTINGS_JSON_MAX];
         int n = echofi_settings_to_json(&s, j, sizeof j);
         r = EF_SETTINGS_EWRITE;
         if (n > 0 && echofi_storage_write(EF_CONFIG_FILE, j, n) == 0) {

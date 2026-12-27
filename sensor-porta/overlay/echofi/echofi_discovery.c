@@ -63,7 +63,7 @@ int ef_discover(echofi_found_t *out, int max, const char *want_di)
 
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
-    struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(5683)};
+    struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(ECHOFI_COAP_PORT)};
     dst.sin_addr.s_addr = inet_addr("224.0.1.187");
     sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
 
@@ -99,7 +99,7 @@ static int only_ac(echofi_found_t *f, int n)
     if (len) req[0] = (uint8_t) ((req[0] & 0xCF) | 0x10); /* NON, like the app */
     for (int t = 0; rsp && sock >= 0 && len && t < KIND_TRIES && answered < n; t++) {
         for (int i = 0; i < n; i++) {
-            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(5683)};
+            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(ECHOFI_COAP_PORT)};
             a.sin_addr.s_addr = inet_addr(f[i].ip);
             if (!kind[i]) sendto(sock, req, len, 0, (struct sockaddr *) &a, sizeof a);
         }

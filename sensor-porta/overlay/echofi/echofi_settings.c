@@ -4,10 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "echofi_coap.h"
+
 void echofi_settings_defaults(echofi_settings_t *s)
 {
     memset(s, 0, sizeof *s);
-    s->port = 49154;
+    s->port = ECHOFI_DTLS_PORT;
     echofi_cfg_defaults(&s->rule);
 }
 

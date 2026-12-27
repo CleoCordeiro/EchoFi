@@ -8,6 +8,8 @@
 
 #include "echofi_logic.h"
 
+#define ECHOFI_SETTINGS_JSON_MAX 200 /* largest settings JSON, with the final 0 */
+
 typedef struct {
     char di[37];       /* air conditioner identifier (empty = none chosen) */
     char ip[16];       /* last known IP (just a hint; the di rules) */

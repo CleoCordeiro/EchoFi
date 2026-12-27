@@ -8,7 +8,7 @@
 #include "../../littlefs/our_lfs.h"
 
 static char g_test_text[112];
-static volatile int g_test_state; /* 0 idle, 1 running, 2 done */
+static volatile enum { TEST_IDLE, TEST_RUNNING, TEST_DONE } g_test_state;
 static volatile int g_busy;
 static char g_last[40];
 static volatile int g_air_result = ECHOFI_AIR_NONE;
@@ -146,7 +146,7 @@ out:
     free(key);
     err_save();
     ef_heap_note();
-    g_test_state = 2;
+    g_test_state = TEST_DONE;
     g_busy = 0;
     rtos_delete_thread(NULL);
 }
@@ -157,13 +157,13 @@ int ef_air_start_read(const char *ip, int port, const char *di)
     snprintf(g_req.ip, sizeof g_req.ip, "%s", ip);
     snprintf(g_req.di, sizeof g_req.di, "%s", di);
     g_req.port = port;
-    g_test_state = 1;
+    g_test_state = TEST_RUNNING;
     g_test_text[0] = 0;
     beken_thread_t th;
     if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiAir",
                            (beken_thread_function_t) air_read_task, 8192, 0) != kNoErr) {
         g_busy = 0;
-        g_test_state = 0;
+        g_test_state = TEST_IDLE;
         return -1;
     }
     return 0;
@@ -302,7 +302,7 @@ int ef_air_periodic(void) { return g_periodic; }
 const char *ef_air_last(void) { return g_last; }
 const char *ef_air_error(void) { return g_err; }
 const char *ef_air_test_text(void) { return g_test_text; }
-const char *ef_air_test_state(void) { return g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"); }
+const char *ef_air_test_state(void) { return g_test_state == TEST_RUNNING ? "running" : (g_test_state == TEST_DONE ? "done" : "idle"); }
 
 void ef_air_error_load(void)
 {

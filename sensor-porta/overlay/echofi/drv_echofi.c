@@ -90,13 +90,14 @@ static void door_init(void)
     int moved = ef_file_exists(MOVED_FILE);
     if (moved) {
         lfs_remove(&lfs, MOVED_FILE);
-        if (g_rebootReason == 4) g_rebootReason = 3; /* for everyone else, it was the magnet */
+        if (g_rebootReason == ECHOFI_REASON_TIMER) g_rebootReason = ECHOFI_REASON_PIN; /* for everyone else, it was the magnet */
     }
-    if (g_rebootReason == 4) g_recheck_wake = g_saved.recheck;
+    if (g_rebootReason == ECHOFI_REASON_TIMER) g_recheck_wake = g_saved.recheck;
     echofi_wake_t wake = echofi_door_wake(g_rebootReason, moved);
     echofi_cfg_t rule = ef_settings_get().rule;
     /* power-on or requested restart: stay awake for a while to be configured; after a crash, don't */
-    echofi_door_start(&g_door, &rule, &g_saved, wake, g_rebootReason == 0 || g_rebootReason == 1);
+    echofi_door_start(&g_door, &rule, &g_saved, wake, g_rebootReason == ECHOFI_REASON_POWER_ON ||
+                                                       g_rebootReason == ECHOFI_REASON_RESTART);
 }
 
 static void door_second(void)
@@ -110,13 +111,14 @@ static void door_second(void)
     if (result != ECHOFI_AIR_NONE) {
         /* goes with the next upload: only when it actually turned off, or failed outside the
          * periodic checks (otherwise it would repeat every 10 min) */
-        int news = result == ECHOFI_AIR_OK ? (ef_air_sent() ? 1 : 0) : (ef_air_periodic() ? 0 : 2);
+        int news = result == ECHOFI_AIR_OK ? (ef_air_sent() ? EF_OFF_DONE : EF_OFF_NONE)
+                                           : (ef_air_periodic() ? EF_OFF_NONE : EF_OFF_FAILED);
         if (result == ECHOFI_AIR_OK && ef_air_sent()) g_turned_off = 1;
-        if (g_recheck_wake || g_rebootReason == 4) {
-            g_checks.off += news == 1;
+        if (g_recheck_wake || g_rebootReason == ECHOFI_REASON_TIMER) {
+            g_checks.off += news == EF_OFF_DONE;
             g_checks.fail += result != ECHOFI_AIR_OK;
         }
-        if (news) ef_cloud_report_off(news);
+        if (news != EF_OFF_NONE) ef_cloud_report_off(news);
     }
     int raw = ef_door_read();
     int cloud_hold = ef_cloud_second(raw, g_door.open, g_recheck_wake > 1 && !g_turned_off);
@@ -154,7 +156,7 @@ static void door_second(void)
         HAL_FlashVars_SaveBootComplete();
         g_diag.awake_s = ef_millis() / 1000;
         echofi_storage_write(DIAG_FILE, &g_diag, sizeof g_diag);
-        if (g_rebootReason == 4) {
+        if (g_rebootReason == ECHOFI_REASON_TIMER) {
             uint32_t ms = ef_millis();
             g_checks.n++;
             g_checks.total_ms += ms;
@@ -184,7 +186,7 @@ static commandResult_t CMD_AirRead(const void *context, const char *cmd, const c
 {
     Tokenizer_TokenizeString(args, 0);
     if (Tokenizer_CheckArgsCountAndPrintWarning(cmd, 1)) return CMD_RES_NOT_ENOUGH_ARGUMENTS;
-    int port = Tokenizer_GetArgsCount() > 1 ? Tokenizer_GetArgInteger(1) : 49154;
+    int port = Tokenizer_GetArgsCount() > 1 ? Tokenizer_GetArgInteger(1) : ECHOFI_DTLS_PORT;
     return ef_air_start_read(Tokenizer_GetArg(0), port, "") == 0 ? CMD_RES_OK : CMD_RES_ERROR;
 }
 
@@ -198,7 +200,7 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
 void EchoFi_Init(void)
 {
     ef_store_init();
-    if (g_rebootReason != 3 && g_rebootReason != 4) { /* not on every wake-up, to spare the flash */
+    if (g_rebootReason != ECHOFI_REASON_PIN && g_rebootReason != ECHOFI_REASON_TIMER) { /* not on every wake-up, to spare the flash */
         ef_shrink_file(EF_CONFIG_FILE);
         ef_shrink_file(ECHOFI_NAMES_FILE);
     }

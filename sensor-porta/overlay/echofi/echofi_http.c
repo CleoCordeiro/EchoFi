@@ -34,7 +34,7 @@ static int api_state(http_request_t *r)
 {
     char *j = malloc(STATE_MAX);
     if (!j) return json_reply(r, 500, "{}");
-    char cfgj[200], ssid[200];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], ssid[200];
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
@@ -122,7 +122,7 @@ int EchoFi_FileRequest(http_request_t *r, int write)
     }
     memset(body, 0, ECHOFI_UPLOAD_MAX + 1); /* may be the key */
     free(body);
-    return json_reply(r, code, code == 500 ? "{\"err\":\"sem espaço na memória do sensor\"}" : "{}");
+    return json_reply(r, code, code == 500 ? "{\"err\":\"" EF_ERR_NO_SPACE "\"}" : "{}");
 }
 
 int echofi_http(http_request_t *r)
@@ -141,7 +141,7 @@ int echofi_http(http_request_t *r)
             int saved = has < 0 ? EF_SETTINGS_EINVAL : ef_settings_update(ef_edit_json, body);
             if (saved == EF_SETTINGS_EINVAL) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
             if (saved != EF_SETTINGS_OK || (has && ef_cloud_owner_set(owner) != 0))
-                return json_reply(r, 500, "{\"err\":\"sem espaço na memória do sensor\"}");
+                return json_reply(r, 500, "{\"err\":\"" EF_ERR_NO_SPACE "\"}");
             ef_led_confirm();
             return json_reply(r, 200, "{}");
         }

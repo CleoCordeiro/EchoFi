@@ -23,8 +23,8 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
 
 echofi_wake_t echofi_door_wake(int reason, int moved)
 {
-    if (reason == 3 || (reason == 4 && moved)) return ECHOFI_WAKE_MAGNET;
-    return reason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
+    if (reason == ECHOFI_REASON_PIN || (reason == ECHOFI_REASON_TIMER && moved)) return ECHOFI_WAKE_MAGNET;
+    return reason == ECHOFI_REASON_TIMER ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
 }
 
 static void apply(echofi_door_t *d, echofi_decision_t dec)

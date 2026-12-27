@@ -12,7 +12,8 @@ extern int bk_rand(void);
 static char g_wifi_ssid[33], g_wifi_pass[64]; /* held until SAVE */
 static int g_wifi_staged;
 static int g_held_pin = -1;   /* pin with no role that the person held to open Bluetooth */
-static int g_btn_busy; /* button pressed, or restart requested by it: don't sleep */
+/* button pressed, or restart requested by it: don't sleep */
+static enum { BTN_IDLE, BTN_HELD, BTN_RESTARTING } g_btn_busy;
 
 /* Levels of all pins: the app compares readings while the person moves the magnet or the button.
  * Pins with no role become inputs with the requested pull (a restart undoes it). */
@@ -28,7 +29,7 @@ static int ble_pins(void *ctx, int pull, char *out, size_t max)
 static int ble_get_state(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    char cfgj[200], ssid[72], test[81];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], ssid[72], test[81];
     echofi_pins_t pins = ef_pins_get();
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
@@ -165,7 +166,7 @@ static void ble_from_button(void)
     if (!EchoFiBle_Used()) { ble_start(); return; }
     byte one = 1;
     if (echofi_storage_write(BLE_NEXT_FILE, &one, 1) != 0) return;
-    g_btn_busy = 2;
+    g_btn_busy = BTN_RESTARTING;
     RESET_ScheduleModuleReset(1);
 }
 
@@ -176,8 +177,8 @@ void ef_ble_button_second(void)
 {
     static echofi_hold_t hold;
     static int held;
-    if (g_btn_busy == 2) return; /* restarting */
-    g_btn_busy = 0;
+    if (g_btn_busy == BTN_RESTARTING) return;
+    g_btn_busy = BTN_IDLE;
     if (EchoFiBle_Active()) {
         memset(&hold, 0, sizeof hold);
         held = 0;
@@ -186,16 +187,16 @@ void ef_ble_button_second(void)
     int down = ef_button_pressed();
     if (down >= 0) {
         static int stale = -1;
-        down = echofi_hold_filter(&stale, g_rebootReason == 4, down);
+        down = echofi_hold_filter(&stale, g_rebootReason == ECHOFI_REASON_TIMER, down);
         held = down ? held + 1 : 0;
-        g_btn_busy = down && held <= ECHOFI_HOLD_S; /* stuck: doesn't keep the sensor awake */
+        g_btn_busy = down && held <= ECHOFI_HOLD_S ? BTN_HELD : BTN_IDLE; /* stuck: doesn't keep awake */
         if (held == ECHOFI_HOLD_S) ble_from_button();
         return;
     }
     ef_pins_pull(1);
     uint32_t level = ef_pins_level();
     int pin = echofi_hold_step(&hold, ef_pins_free(), level);
-    g_btn_busy = hold.pending;
+    g_btn_busy = hold.pending ? BTN_HELD : BTN_IDLE;
     if (pin < 0) return;
     if (!((level >> pin) & 1)) { /* the Button role is "pressed = low" */
         g_held_pin = pin;
@@ -222,7 +223,7 @@ void ef_ble_auto(void)
                   !ef_key_present();
     int asked = ef_file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* valid for one boot only */
-    if ((g_rebootReason == 0 || g_rebootReason == 1) && (missing || asked)) ble_start();
+    if ((g_rebootReason == ECHOFI_REASON_POWER_ON || g_rebootReason == ECHOFI_REASON_RESTART) && (missing || asked)) ble_start();
 }
 
 commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *args, int flags)
@@ -238,6 +239,6 @@ commandResult_t ef_cmd_ble(const void *context, const char *cmd, const char *arg
     return CMD_RES_OK;
 }
 
-int ef_ble_button_busy(void) { return g_btn_busy; }
+int ef_ble_button_busy(void) { return g_btn_busy != BTN_IDLE; }
 
 #endif

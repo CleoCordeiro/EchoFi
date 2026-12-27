@@ -122,7 +122,8 @@ void ef_battery_second(int sleeping)
 static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
                                  IOR_DoorSensorWithDeepSleep_pd}; /* in the order of echofi_pins_t.pull */
 
-static int g_pull;            /* current pull of the pins with no role: 0 = as boot left them, 1 up, 2 down */
+enum { PULL_BOOT, PULL_UP, PULL_DOWN }; /* current pull of the pins with no role */
+static int g_pull = PULL_BOOT;
 
 echofi_pins_t ef_pins_get(void)
 {
@@ -150,7 +151,7 @@ void ef_pins_apply(const echofi_pins_t *p)
     if (p->door >= 0) PIN_SetPinRoleForPinIndex(p->door, DOOR_ROLES[p->pull]);
     if (p->btn >= 0 && p->btn != old.btn) PIN_SetPinRoleForPinIndex(p->btn, IOR_Button);
     CFG_Save_SetupTimer();
-    g_pull = 0;
+    g_pull = PULL_BOOT;
     g_pin = -1;
     ef_door_pin_setup();
 }
@@ -173,7 +174,7 @@ void ef_pins_pull(int pull)
     uint32_t m = ef_pins_free();
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         if (!((m >> i) & 1)) continue;
-        if (pull == 2) HAL_PIN_Setup_Input_Pulldown(i);
+        if (pull == PULL_DOWN) HAL_PIN_Setup_Input_Pulldown(i);
         else HAL_PIN_Setup_Input_Pullup(i);
     }
     g_pull = pull;
@@ -212,8 +213,8 @@ static void led_tick(void *arg)
 
 void ef_led_init(void)
 {
-    /* 3 = woken by a pin (magnet or button): the change already happened, the readings can't show it */
-    if (g_rebootReason == 3) echofi_led_blink(&g_led);
+    /* woken by a pin (magnet or button): the change already happened, the readings can't show it */
+    if (g_rebootReason == ECHOFI_REASON_PIN) echofi_led_blink(&g_led);
     led_tick(NULL);
     if (rtos_init_timer(&g_led_timer, ECHOFI_LED_TICK_MS, led_tick, NULL) == kNoErr) rtos_start_timer(&g_led_timer);
 }
@@ -224,7 +225,7 @@ void ef_led_wifi_second(void)
     static int done;
     if (done || !Main_HasWiFiConnected()) return;
     done = 1;
-    if (g_rebootReason == 0 || g_rebootReason == 1) echofi_led_confirm(&g_led);
+    if (g_rebootReason == ECHOFI_REASON_POWER_ON || g_rebootReason == ECHOFI_REASON_RESTART) echofi_led_confirm(&g_led);
 }
 
 int ef_door_pin(void) { return g_pin; }
