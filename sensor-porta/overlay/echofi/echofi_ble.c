@@ -71,6 +71,7 @@ static uint32_t now_s(void) { return (uint32_t) (xTaskGetTickCount() * portTICK_
 
 const char *EchoFiBle_Id(void) { return g_id; }
 int EchoFiBle_Active(void) { return g_active; }
+int EchoFiBle_Used(void) { return g_ever; }
 
 unsigned EchoFiBle_SecondsLeft(void)
 {

@@ -28,6 +28,7 @@
 #include "echofi_air.h"
 #include "echofi_coap.h"
 #include "echofi_door.h"
+#include "echofi_hold.h"
 #include "echofi_settings.h"
 #if ECHOFI_BLE
 #include "echofi_ble.h"
@@ -287,6 +288,7 @@ static echofi_saved_t g_saved;
 static int g_pin = -1;
 static int g_sleeping;
 static volatile int g_touched;
+static int g_btn_busy; /* botão apertado, ou reinício pedido por ele: não dormir */
 static volatile int g_air_result = ECHOFI_AIR_NONE;
 static volatile int g_new_ip; /* t_ip/t_port acharam o ar em outro endereço */
 
@@ -417,7 +419,7 @@ static void door_second(void)
                            .keep_awake = g_busy || OTA_GetProgress() != -1,
                            .touched = touched, .air_result = result};
 #if ECHOFI_BLE
-    if (EchoFiBle_Active()) in.keep_awake = 1;
+    if (EchoFiBle_Active() || g_btn_busy) in.keep_awake = 1;
 #endif
     g_door.rule = g_set.rule;
     echofi_door_out_t out = echofi_door_second(&g_door, &in);
@@ -529,7 +531,7 @@ static int echofi_http(http_request_t *r)
 
 /* ---- Bluetooth LE de configuração (protocolo em echofi_ble_proto.c) ---- */
 #if ECHOFI_BLE
-#define BTN_HOLD_S 5
+#define BLE_NEXT_FILE "echofi_ble_next" /* o botão pediu o Bluetooth: abrir no próximo boot */
 #define BLE_PASS_FILE "echofi_ble_pass" /* senha do Bluetooth; sem o arquivo vale a de fábrica */
 static char g_wifi_ssid[33], g_wifi_pass[64]; /* guardado até o SAVE */
 static int g_wifi_staged;
@@ -538,6 +540,9 @@ static int g_wifi_staged;
 #define PIN_MASK 0x15F3C3C3u /* 0,1,6-9,14-17,20-24,26,28 */
 static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
                                  IOR_DoorSensorWithDeepSleep_pd}; /* na ordem de echofi_pins_t.pull */
+
+static int g_pull;            /* puxada atual dos pinos sem função: 0 = como o boot deixou, 1 cima, 2 baixo */
+static int g_held_pin = -1;   /* pino sem função que a pessoa segurou para abrir o Bluetooth */
 
 static int is_button(int role)
 {
@@ -570,8 +575,39 @@ static void pins_apply(const echofi_pins_t *p)
     if (p->door >= 0) PIN_SetPinRoleForPinIndex(p->door, DOOR_ROLES[p->pull]);
     if (p->btn >= 0 && p->btn != old.btn) PIN_SetPinRoleForPinIndex(p->btn, IOR_Button);
     CFG_Save_SetupTimer();
+    g_pull = 0;
     g_pin = -1;
     door_pin_setup();
+}
+
+/* Pinos sem função (os que o botão ou o ímã ainda não identificados podem usar). */
+static uint32_t pins_free(void)
+{
+    uint32_t m = 0;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
+        if (((PIN_MASK >> i) & 1) && PIN_GetPinRoleForPinIndex(i) == IOR_None) m |= 1u << i;
+    return m;
+}
+
+static void pins_pull(int pull)
+{
+    if (g_pull == pull) return;
+    uint32_t m = pins_free();
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        if (!((m >> i) & 1)) continue;
+        if (pull == 2) HAL_PIN_Setup_Input_Pulldown(i);
+        else HAL_PIN_Setup_Input_Pullup(i);
+    }
+    g_pull = pull;
+    rtos_delay_milliseconds(10);
+}
+
+static uint32_t pins_level(void)
+{
+    uint32_t level = 0;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
+        if (((PIN_MASK >> i) & 1) && HAL_PIN_ReadDigitalInput(i)) level |= 1u << i;
+    return level;
 }
 
 /* Níveis de todos os pinos: o app compara leituras enquanto a pessoa mexe no ímã ou no botão.
@@ -579,19 +615,8 @@ static void pins_apply(const echofi_pins_t *p)
 static int ble_pins(void *ctx, int pull, char *out, size_t max)
 {
     (void) ctx;
-    static int cur;
-    uint32_t level = 0;
-    if (cur != pull) {
-        for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
-            if (!((PIN_MASK >> i) & 1) || PIN_GetPinRoleForPinIndex(i) != IOR_None) continue;
-            if (pull == 2) HAL_PIN_Setup_Input_Pulldown(i);
-            else HAL_PIN_Setup_Input_Pullup(i);
-        }
-        cur = pull;
-        rtos_delay_milliseconds(10);
-    }
-    for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
-        if (((PIN_MASK >> i) & 1) && HAL_PIN_ReadDigitalInput(i)) level |= 1u << i;
+    pins_pull(pull);
+    uint32_t level = pins_level();
     int n = snprintf(out, max, "{\"ok\":true,\"mask\":%u,\"level\":%u,\"pull\":%d}", (unsigned) PIN_MASK, (unsigned) level, pull);
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
@@ -655,6 +680,8 @@ static int ble_set_cfg(void *ctx, const char *json)
     (void) ctx;
     echofi_pins_t pins = pins_get();
     if (echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
+    /* o app não achou o botão, mas ele foi usado para abrir esta sessão */
+    if (pins.btn < 0 && pins.door >= 0 && pins.door != g_held_pin) pins.btn = g_held_pin;
     if (echofi_settings_from_json(&g_set, json) != 0 || !settings_save()) return -1;
     pins_apply(&pins);
     return 0;
@@ -722,23 +749,72 @@ static void ble_start(void)
                 r == 0 ? "ligado" : (r == 1 ? "já estava ligado" : "não ligou (memória, ou já houve uma sessão neste boot: reinicie)"));
 }
 
+/* Aperto longo. A pilha só abre uma vez por boot: se já abriu, deixa um recado e reinicia. */
+static void ble_from_button(void)
+{
+    if (!EchoFiBle_Used()) { ble_start(); return; }
+    byte one = 1;
+    init_lfs(1);
+    if (LFS_WriteFile(BLE_NEXT_FILE, &one, 1, false) < 0) return;
+    g_btn_busy = 2;
+    RESET_ScheduleModuleReset(1);
+}
+
 extern bool BTN_ShouldInvert(int index); /* new_pins.c */
 
-/* botão (pino com função Button): segurado BTN_HOLD_S segundos seguidos liga o Bluetooth */
+/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
 static int button_pressed(void)
 {
+    int found = -1;
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int role = PIN_GetPinRoleForPinIndex(i);
         if (is_button(role)) {
             int v = HAL_PIN_ReadDigitalInput(i);
             if (BTN_ShouldInvert(i) ? v : !v) return 1;
+            found = 0;
         }
     }
-    return 0;
+    return found;
 }
 
-/* Abre o Bluetooth sozinho, uma vez por boot: sempre que a pilha é posta (é o jeito de voltar a
- * configurar sem depender do botão) e, depois de um reinício pedido, só se ainda falta configurar.
+/* Segurar o botão ECHOFI_HOLD_S segundos liga o Bluetooth. Sem pino conhecido, vale qualquer pino
+ * sem função que saia do repouso por esse tempo (o ímã ainda não configurado também conta). */
+static void button_second(void)
+{
+    static echofi_hold_t hold;
+    static int held;
+    if (g_btn_busy == 2) return; /* reiniciando */
+    g_btn_busy = 0;
+    if (EchoFiBle_Active()) {
+        memset(&hold, 0, sizeof hold);
+        held = 0;
+        return;
+    }
+    int down = button_pressed();
+    if (down >= 0) {
+        held = down ? held + 1 : 0;
+        g_btn_busy = down && held <= ECHOFI_HOLD_S; /* preso não segura o sensor acordado */
+        if (held == ECHOFI_HOLD_S) ble_from_button();
+        return;
+    }
+    pins_pull(1);
+    uint32_t level = pins_level();
+    int pin = echofi_hold_step(&hold, pins_free(), level);
+    g_btn_busy = hold.pending;
+    if (pin < 0) return;
+    if (!((level >> pin) & 1)) { /* a função Button é "apertado = baixo" */
+        g_held_pin = pin;
+        echofi_pins_t p = pins_get();
+        if (p.door >= 0) { /* o ímã já é conhecido, então este é o botão */
+            p.btn = pin;
+            pins_apply(&p);
+        }
+    }
+    ble_from_button();
+}
+
+/* Abre o Bluetooth sozinho, uma vez por boot: sempre que a pilha é posta e, depois de um reinício
+ * pedido, se o botão pediu ou se ainda falta configurar.
  * Travamento e deep sleep (ímã, relógio) nunca abrem. Aos 8 s e não depois dos 30 s: se o Bluetooth
  * derrubar a placa, o OpenBeken conta boots curtos e, após alguns, sobe no modo de segurança. */
 #define BLE_AUTO_S 8
@@ -748,7 +824,9 @@ static void ble_auto(void)
     if (s >= BLE_AUTO_S || ++s < BLE_AUTO_S) return;
     int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !file_exists("echofi/client.pem") ||
                   !file_exists("echofi/client.key");
-    if (g_rebootReason == 0 || (g_rebootReason == 1 && missing)) ble_start();
+    int asked = file_exists(BLE_NEXT_FILE);
+    if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* vale para um boot só */
+    if (g_rebootReason == 0 || (g_rebootReason == 1 && (missing || asked))) ble_start();
 }
 
 static commandResult_t CMD_Ble(const void *context, const char *cmd, const char *args, int flags)
@@ -796,18 +874,13 @@ void EchoFi_Init(void)
 void EchoFi_OnEverySecond(void)
 {
     heap_note();
-    door_second();
 #if ECHOFI_BLE
-    static int held;
-    ble_auto();
-    if (EchoFiBle_Active()) {
-        held = 0;
-    } else if (button_pressed()) {
-        if (++held == BTN_HOLD_S) ble_start();
-    } else {
-        held = 0;
+    if (!g_sleeping) {
+        ble_auto();
+        button_second(); /* antes da porta: botão apertado segura o sono */
     }
 #endif
+    door_second();
 }
 
 #endif

@@ -14,6 +14,7 @@
 int EchoFiBle_Start(const efb_host_t *app);
 void EchoFiBle_Stop(void);
 int EchoFiBle_Active(void);
+int EchoFiBle_Used(void); /* já houve sessão neste boot: só outro boot abre de novo */
 unsigned EchoFiBle_SecondsLeft(void);
 const char *EchoFiBle_Id(void); /* "AB12" (final do MAC): vai no nome EchoFi-AB12 */
 

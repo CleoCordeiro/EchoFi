@@ -243,6 +243,15 @@ def default_flags(s):
     return s.replace(a, a + "\tCFG_SetFlag(OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT, true);\n", 1)
 patch(root + "/src/new_cfg.c", default_flags)
 
+def button_wake(s):
+    # segurar o botão também acorda do deep sleep (para abrir o Bluetooth sem tirar as pilhas)
+    a = "\t\tif (g_cfg.pins.roles[i] == IOR_DoorSensorWithDeepSleep\n\t\t\t|| g_cfg.pins.roles[i] == IOR_DoorSensorWithDeepSleep_NoPup\n"
+    f = s.index("void PINS_BeginDeepSleepWithPinWakeUp(")
+    assert s.count(a, f) == 1, "new_pins.c mudou: pinos que acordam do deep sleep"
+    b = "\t\t\t|| g_cfg.pins.roles[i] == IOR_Button\n"
+    return s[:f] + s[f:].replace(a, a + b, 1)
+patch(root + "/src/new_pins.c", button_wake)
+
 if sys.argv[2] == "bk7231n":
     patch(root + "/components.mk", lambda s: s + "\nECHOFI_ROOT := $(OBK_DIR)\n-include $(ECHOFI_ROOT)/echofi.mk\n")
 else:
