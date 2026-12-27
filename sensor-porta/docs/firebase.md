@@ -68,8 +68,15 @@ da que ele aplicou por último, valida com os limites do `CFG` e aplica só `di`
 próxima vez que a porta abrir ou fechar". Um tempo de espera que chega com a porta já aberta vale nessa
 mesma abertura.
 
-A leitura tem prazo de 5 s e nunca atrasa o desligamento do ar. Se falhar, fica para a próxima mudança da
-porta. **Publique as regras antes de gravar o firmware**: sem `aplicado_em` nelas, a confirmação é recusada
+O sensor também lê `ajustes/<id>` quando o tempo vence, antes de desligar o ar, inclusive em cada nova
+tentativa e em cada conferência de 10 min: age sempre no ar e nos tempos mais recentes. Espera no máximo
+`ECHOFI_FETCH_MAX_S` (15 s); sem internet ou sem resposta, desliga com os ajustes gravados. Se o tempo novo
+for maior do que o já passado, dorme a diferença e busca de novo. Se a porta fechar durante a busca, não
+desliga. Depois de uma mudança da porta, a leitura que vai junto do envio tem prazo de 5 s; se falhar, fica
+para a próxima.
+
+`versao` evita reaplicar o que não mudou. O sensor sempre baixa o conjunto (menos de 200 bytes): pedir só
+`versao` antes custaria um segundo pedido quando ela muda, e o gasto está no Wi-Fi e no TLS, não nos bytes. **Publique as regras antes de gravar o firmware**: sem `aplicado_em` nelas, a confirmação é recusada
 e o app continua mostrando o ajuste como pendente.
 
 ## O que falta do desenho

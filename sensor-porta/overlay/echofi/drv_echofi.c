@@ -12,7 +12,8 @@
  * De fábrica (BK7238): ímã no P22 com puxada para cima e botão no P14.
  * O único POST ao ar é o de desligar, em air_off_task.
  * Nuvem: com um dono configurado, cada abertura/fechamento e cada desligamento vão ao Firebase
- * (echofi_cloud.h, docs/firebase.md). É sempre secundário: o ar nunca espera por isso. */
+ * (echofi_cloud.h, docs/firebase.md). Antes de desligar o ar, o sensor busca a automação mais
+ * nova; sem resposta em ECHOFI_FETCH_MAX_S, age com a gravada. O resto da nuvem é secundário. */
 #include "../../new_common.h"
 #include "../../new_pins.h"
 #include "../../new_cfg.h"
@@ -684,7 +685,7 @@ static void door_init(void)
     b = LFS_ReadFile(DOOR_FILE);
     if (b) { /* 3 bytes; o firmware anterior gravava 2 */
         g_saved.tries = b[0];
-        g_saved.in_air = b[1] == 1;
+        g_saved.in_air = b[1] <= 2 ? b[1] : 0;
         lfs_file_t f;
         memset(&f, 0, sizeof f);
         if (lfs_file_open(&lfs, &f, DOOR_FILE, LFS_O_RDONLY) >= 0) {
@@ -719,6 +720,8 @@ static struct { uint32_t version, reported; } g_applied = {0, 1};
 static echofi_event_t g_event;
 static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
 static int g_cloud_fd = -1;
+static int g_fetch;   /* busca antes do desligamento: 0 nada, 1 pedida, 2 em curso */
+static int g_fetched; /* terminou: avisar a regra da porta */
 
 static int auth_ready(void);
 static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
@@ -860,16 +863,9 @@ static void cloud_task(beken_thread_arg_t arg)
     rtos_delete_thread(NULL);
 }
 
-static int cloud_start(int door)
+/* Roda g_event na tarefa de rede. */
+static int cloud_spawn(void)
 {
-    if (!auth_ready()) return -1;
-    snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
-    snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
-    g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
-                                .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
-                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1],
-                                .wakes = g_diag.wakes, .awake_s = g_diag.awake_s, .reason = g_rebootReason,
-                                .applied = g_applied.reported ? 0 : g_applied.version};
     g_cloud_abort = 0;
     g_cloud_done = 0;
     g_cloud_busy = 1;
@@ -880,6 +876,19 @@ static int cloud_start(int door)
         return -1;
     }
     return 0;
+}
+
+static int cloud_start(int door)
+{
+    if (!auth_ready()) return -1;
+    snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
+    snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
+    g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
+                                .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
+                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1],
+                                .wakes = g_diag.wakes, .awake_s = g_diag.awake_s, .reason = g_rebootReason,
+                                .applied = g_applied.reported ? 0 : g_applied.version};
+    return cloud_spawn();
 }
 
 /* Aplica os ajustes que vieram na resposta. 0 = nada a aplicar ou ainda não dá. */
@@ -905,6 +914,16 @@ static int remote_apply(void)
     return 1;
 }
 
+/* Começa a busca pedida, assim que a rede da nuvem estiver livre. */
+static void fetch_step(void)
+{
+    if (g_fetch != 1 || g_cloud_busy) return;
+    g_event = (echofi_event_t) {.fetch_only = 1};
+    snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
+    if (auth_ready() && cloud_spawn() == 0) g_fetch = 2;
+    else { g_fetch = 0; g_fetched = 1; }
+}
+
 /* Um passo por segundo. Devolve 1 enquanto vale a pena continuar acordado por causa da nuvem.
  * Falhou: desiste até a porta mudar de novo ou o sensor acordar outra vez (fica pendente). */
 static int cloud_second(int raw)
@@ -912,7 +931,10 @@ static int cloud_second(int raw)
     static int waited, gave_up, fresh, seen = -100;
     if (g_cloud_done) {
         if (g_res.auth_changed) auth_save();
-        if (g_cloud_done > 0) {
+        if (g_event.fetch_only) { /* não mexe no que está pendente de envio */
+            if (g_cloud_done > 0) fresh = 1;
+            if (g_fetch == 2) { g_fetch = 0; g_fetched = 1; }
+        } else if (g_cloud_done > 0) {
             if (g_event.door >= 0) g_sent[0] = (uint8_t) g_event.door;
             if (g_sent[1] == g_event.air) g_sent[1] = 0;
             if (strcmp(g_event_owner, g_owner)) g_sent[0] = 255;
@@ -938,9 +960,12 @@ static int cloud_second(int raw)
             g_reconfigure = 1;
         }
     }
+    fetch_step();
+    /* não começa um envio que o desligamento, logo em seguida, iria cortar */
+    if (g_fetch || g_fetched) return 1;
     if (!g_owner[0]) return g_cloud_busy;
     /* conferência periódica sem novidade: nada vai à nuvem. Pendência antiga só a cada 1 h. */
-    if (!g_cloud_busy && g_recheck_wake > 1 && raw == 1 && !g_turned_off) return 0;
+    if (!g_cloud_busy && g_recheck_wake > 1 && raw == 1 && !g_turned_off && g_applied.reported) return 0;
     int what = raw * 4 + g_sent[1];
     if (what != seen) { /* novidade (porta ou desligamento): tenta outra vez */
         seen = what;
@@ -971,15 +996,6 @@ static void door_second(void)
     }
     int touched = g_touched;
     g_touched = 0;
-    if (g_reconfigure) {
-        g_reconfigure = 0;
-        configured = 0;
-        check = 0;
-    }
-    if (touched || (!configured && --check <= 0)) {
-        check = CONFIG_CHECK_S;
-        configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
-    }
     int result = g_air_result;
     if (result != ECHOFI_AIR_NONE) {
         g_air_result = ECHOFI_AIR_NONE;
@@ -998,17 +1014,37 @@ static void door_second(void)
     }
     int raw = door_read();
     int cloud_hold = cloud_second(raw);
+    int fetched = g_fetched;
+    g_fetched = 0;
+    if (g_reconfigure) {
+        g_reconfigure = 0;
+        configured = 0;
+        check = 0;
+    }
+    if (touched || (!configured && --check <= 0)) {
+        check = CONFIG_CHECK_S;
+        configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
+    }
     echofi_door_in_t in = {.open = raw, .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !g_busy,
                            .keep_awake = g_busy || cloud_hold || OTA_GetProgress() != -1,
-                           .touched = touched, .air_result = result};
+                           .touched = touched, .air_result = result, .fetched = fetched};
 #if ECHOFI_BLE
     if (EchoFiBle_Active() || g_btn_busy) in.keep_awake = 1;
 #endif
     g_door.rule = g_set.rule;
     echofi_door_out_t out = echofi_door_second(&g_door, &in);
+    if (g_door.open == 0) g_fetch = g_fetched = 0;
     door_save(); /* antes de falar com o ar ou dormir */
-    if (out.what == ECHOFI_DO_AIR_OFF) {
+    if (out.what == ECHOFI_DO_FETCH) {
+        if (g_owner[0]) {
+            g_fetch = 1;
+            fetch_step();
+        } else {
+            g_fetched = 1; /* sem conta: vale a automação gravada */
+        }
+    } else if (out.what == ECHOFI_DO_AIR_OFF) {
+        g_fetch = g_fetched = 0;
         start_air_off();
     } else if (out.what == ECHOFI_DO_SLEEP) {
         g_sleeping = 1;

@@ -311,6 +311,14 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
     return 0;
 }
 
+/* Guarda em res o corpo de uma resposta de ajustes/<id> ("null" = não há). */
+static void take_remote(const tls_t *t, echofi_cloud_res_t *res)
+{
+    const char *body = strstr(t->rsp, "\r\n\r\n");
+    if (body && body[4] == '{' && strlen(body + 4) < sizeof res->remote && body[strlen(body) - 1] == '}')
+        strcpy(res->remote, body + 4);
+}
+
 /* Depois do evento, sem estragar o resultado dele: confirma os ajustes aplicados e lê os atuais. */
 static void extras(const echofi_net_t *net, tls_t *t, const echofi_auth_t *a, const echofi_event_t *e,
                    echofi_cloud_res_t *res)
@@ -331,9 +339,7 @@ static void extras(const echofi_net_t *net, tls_t *t, const echofi_auth_t *a, co
     }
     n = request(t, "GET", ECHOFI_FB_DB_HOST, "/ajustes/%s.json?auth=%s", a->uid, a->id_token, NULL, NULL, 0);
     if (!n || https(net, t, ECHOFI_FB_DB_HOST, n, 0, &step, &code, &info) != 200) return;
-    const char *body = strstr(t->rsp, "\r\n\r\n");
-    if (body && body[4] == '{' && strlen(body + 4) < sizeof res->remote && body[strlen(body) - 1] == '}')
-        strcpy(res->remote, body + 4);
+    take_remote(t, res);
 }
 
 int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e,
@@ -352,13 +358,17 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
         renewed = 1;
     }
     for (;;) {
-        size_t n = request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid,
-                           a->id_token, "application/json", body, 1);
+        size_t n = e->fetch_only
+                       ? request(t, "GET", ECHOFI_FB_DB_HOST, "/ajustes/%s.json?auth=%s", a->uid, a->id_token, NULL,
+                                 NULL, 0)
+                       : request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid,
+                                 a->id_token, "application/json", body, 1);
         if (!n) { step = "montar pedido"; goto out; }
-        int status = https(net, t, ECHOFI_FB_DB_HOST, n, 1, &step, &code, &info);
+        int status = https(net, t, ECHOFI_FB_DB_HOST, n, !e->fetch_only, &step, &code, &info);
         if (status == 200 || status == 204) {
             ret = 0;
-            extras(net, t, a, e, res);
+            if (e->fetch_only) take_remote(t, res);
+            else extras(net, t, a, e, res);
             break;
         }
         if (status == 401 && !renewed) { /* token vencido */
@@ -366,7 +376,7 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
             renewed = 1;
             continue;
         }
-        if (status >= 0) { step = "gravar"; code = status; }
+        if (status >= 0) { step = e->fetch_only ? "ler ajustes" : "gravar"; code = status; }
         break;
     }
 out:
