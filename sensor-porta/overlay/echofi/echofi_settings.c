@@ -158,3 +158,121 @@ int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask)
     *p = t;
     return 0;
 }
+
+static int hex4(const char *s)
+{
+    int v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = s[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return -1;
+        v = v << 4 | d;
+    }
+    return v;
+}
+
+size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t max)
+{
+    if (!max) return 0;
+    out[0] = 0;
+    if (!json || !di || strlen(di) != 36) return 0;
+    for (const char *p = json; (p = strstr(p, di)) != NULL; p += 36) {
+        if (p == json || p[-1] != '"' || p[36] != '"') continue;
+        const char *s = p + 37;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+        if (*s++ != ':') continue;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+        if (*s++ != '"') continue;
+        size_t n = 0;
+        int full = 0;
+        while (*s && *s != '"') {
+            char u[4];
+            size_t k = 1;
+            unsigned char ch = (unsigned char) *s;
+            if (ch == '\\') {
+                s++;
+                if (*s == 'u') {
+                    int v = hex4(s + 1);
+                    if (v < 0) break;
+                    s += 5;
+                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000)) continue; /* controle e emoji em par: fora */
+                    if (v < 0x80) u[0] = (char) v;
+                    else if (v < 0x800) { u[0] = (char) (0xC0 | v >> 6); u[1] = (char) (0x80 | (v & 63)); k = 2; }
+                    else { u[0] = (char) (0xE0 | v >> 12); u[1] = (char) (0x80 | (v >> 6 & 63)); u[2] = (char) (0x80 | (v & 63)); k = 3; }
+                } else if (*s == '"' || *s == '\\' || *s == '/') u[0] = *s++;
+                else if (*s) { s++; continue; }
+                else break;
+            } else {
+                k = ch < 0x80 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : (ch & 0xF8) == 0xF0 ? 4 : 0;
+                size_t j = 0;
+                for (; j < k && (j == 0 || ((unsigned char) s[j] & 0xC0) == 0x80); j++) u[j] = s[j];
+                if (!k || j < k || ch < 0x20) { s++; continue; } /* byte solto */
+                s += k;
+            }
+            if (full || n + k >= max) { full = 1; continue; }
+            memcpy(out + n, u, k);
+            n += k;
+        }
+        if (*s != '"') n = 0; /* arquivo cortado */
+        out[n] = 0;
+        return n;
+    }
+    return 0;
+}
+
+/* Nome guardado para o di, cortado em ECHOFI_NAME_CHARS e já escapado para JSON. */
+static void json_name(const char *names, const char *di, char *out, size_t max)
+{
+    char raw[ECHOFI_NAME_CHARS * 4 + 1];
+    size_t n = echofi_name_from_json(names, di, raw, sizeof raw), o = 0;
+    for (size_t i = 0, chars = 0; i < n && o + 6 < max; i++) {
+        if (((unsigned char) raw[i] & 0xC0) != 0x80 && ++chars > ECHOFI_NAME_CHARS) break;
+        if (raw[i] == '"' || raw[i] == '\\') out[o++] = '\\';
+        out[o++] = raw[i];
+    }
+    out[o] = 0;
+}
+
+int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head,
+                         char *out, size_t max)
+{
+    static const char fmt[] = "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"%s\"}";
+    int len = snprintf(out, max, "%s\"found\":[", head);
+    if (len < 0 || (size_t) len + 3 > max) return -1;
+    size_t later = 0; /* o que os próximos ocupam com o nome genérico */
+    for (int i = 1; i < n; i++)
+        later += (size_t) snprintf(NULL, 0, fmt, ",", f[i].di, f[i].ip, (unsigned) f[i].port, ECHOFI_GENERIC_NAME);
+    for (int i = 0; i < n; i++) {
+        char name[ECHOFI_NAME_CHARS * 6 + 1];
+        const char *sep = i ? "," : "";
+        json_name(names_json, f[i].di, name, sizeof name);
+        const char *use = name[0] ? name : ECHOFI_GENERIC_NAME;
+        size_t need = (size_t) snprintf(NULL, 0, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+        if ((size_t) len + need + later + 3 > max) {
+            use = ECHOFI_GENERIC_NAME;
+            need = (size_t) snprintf(NULL, 0, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+            if ((size_t) len + need + 3 > max) break;
+        }
+        len += snprintf(out + len, max - (size_t) len, fmt, sep, f[i].di, f[i].ip, (unsigned) f[i].port, use);
+        if (i + 1 < n)
+            later -= (size_t) snprintf(NULL, 0, fmt, ",", f[i + 1].di, f[i + 1].ip, (unsigned) f[i + 1].port,
+                                       ECHOFI_GENERIC_NAME);
+    }
+    len += snprintf(out + len, max - (size_t) len, "]}");
+    return len;
+}
+
+int echofi_battery_mv(int raw, int cal_1v, int cal_2v)
+{
+    if (raw <= 0 || cal_2v <= cal_1v) return -1;
+    int mv = 2 * (1000 + (raw - cal_1v) * 1000 / (cal_2v - cal_1v));
+    return mv > 0 ? mv : -1;
+}
+
+int echofi_battery_pct(int mv)
+{
+    if (mv < 0) return -1;
+    if (mv <= 2400) return 0;
+    if (mv >= 3000) return 100;
+    return 100 - (3000 - mv) * 100 / 600;
+}

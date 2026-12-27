@@ -52,11 +52,18 @@ int echofi_parse_power(const uint8_t *p, size_t n);
 size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
                                     const uint8_t token[ECHOFI_COAP_TOKEN_LEN], int on);
 
-/* Descoberta OCF: GET /oic/res?rt=oic.r.doxm, NON, token de 8 bytes. */
-size_t echofi_ocf_build_discovery(uint8_t *buf, size_t max, uint16_t mid, const uint8_t token[8]);
+/* Descoberta OCF: GET /oic/res?rt=<rt>, NON, token de 8 bytes. 0 se não couber.
+ * RT_AC: só ar-condicionado responde, mas sem a porta. RT_DOXM: qualquer aparelho, com a porta. */
+#define ECHOFI_RT_AC "oic.d.airconditioner"
+#define ECHOFI_RT_DOXM "oic.r.doxm"
+size_t echofi_ocf_build_discovery(uint8_t *buf, size_t max, uint16_t mid, const uint8_t token[8],
+                                  const char *rt);
 
-/* Resposta de descoberta (qualquer token): extrai di e porta segura.
+/* Resposta de descoberta (qualquer token): extrai di e porta segura (0 = veio sem porta).
  * 0 = ok, -1 = não é uma resposta de aparelho. */
 int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t *port);
+
+/* 1 se a resposta CBOR de GET /oic/d declara o tipo "oic.d.airconditioner". */
+int echofi_oic_is_ac(const uint8_t *payload, size_t n);
 
 #endif

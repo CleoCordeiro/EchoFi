@@ -52,6 +52,7 @@ final class Bridge {
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Ble ble;
     private final Net net;
+    private final Cloud cloud;
     private byte[] firmware;
 
     private int nextCode = 1;
@@ -69,9 +70,11 @@ final class Bridge {
         web = w;
         ble = new Ble(a, main, this::event);
         net = new Net(a);
+        cloud = new Cloud(a, this::event);
     }
 
     void close() {
+        cloud.watch(null);
         ble.scanStop();
         ble.close();
         pool.shutdownNow();
@@ -164,6 +167,23 @@ final class Bridge {
                 work(r, () -> net.http(ip, verb, path, body, timeout, null));
                 break;
             }
+            case "cloudAccount":
+                r.ok(cloud.account());
+                break;
+            case "cloudEnter":
+                cloud.enter(a.getBoolean("create"), a.getString("email"), a.getString("password"), r);
+                break;
+            case "cloudSignOut":
+                cloud.signOut();
+                r.ok(null);
+                break;
+            case "cloudRegister":
+                cloud.register(a.getString("sensor"), r);
+                break;
+            case "cloudWatch":
+                cloud.watch(a.isNull("sensor") ? null : a.getString("sensor"));
+                r.ok(null);
+                break;
             case "find": {
                 String last = a.getString("lastIp");
                 work(r, () -> net.find(last));

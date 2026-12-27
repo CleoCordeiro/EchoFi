@@ -1,7 +1,7 @@
-/* mbedTLS 2.28.5 para o EchoFi: SÓ cliente DTLS 1.2, uma suíte
- * (ECDHE-ECDSA-AES128-GCM-SHA256), curva P-256. RSA fica ligado só para o
- * certificado de cliente do ar (RSA 2048). Não verificamos a cadeia do ar,
- * então não há CA nem checagem de data. */
+/* mbedTLS 2.28.5 para o EchoFi: SÓ cliente, DTLS 1.2 (ar) e TLS 1.2 (Firebase),
+ * AES128-GCM-SHA256 (o ar só com ECDHE-ECDSA), curva P-256. RSA: certificado de
+ * cliente do ar (RSA 2048) e assinaturas da cadeia do Google. A cadeia do ar não
+ * é verificada; a do Firebase é (raiz em echofi_cloud_cfg.h), sem checar data. */
 #ifndef ECHOFI_MBEDTLS_CONFIG_H
 #define ECHOFI_MBEDTLS_CONFIG_H
 
@@ -19,10 +19,10 @@
 #define MBEDTLS_MPI_WINDOW_SIZE            1
 #define MBEDTLS_MPI_MAX_SIZE             512
 #define MBEDTLS_ECP_WINDOW_SIZE            2
-#define MBEDTLS_SSL_IN_CONTENT_LEN      4096
+#define MBEDTLS_SSL_IN_CONTENT_LEN      8192 /* a cadeia do Google não cabe em 4 KB */
 #define MBEDTLS_SSL_OUT_CONTENT_LEN     1536
 
-/* Protocolo: só cliente, só DTLS 1.2 */
+/* Protocolo: só cliente, só a versão 1.2 */
 #define MBEDTLS_SSL_CLI_C
 #undef  MBEDTLS_SSL_SRV_C
 #undef  MBEDTLS_SSL_PROTO_SSL3
@@ -38,7 +38,7 @@
 #undef  MBEDTLS_SSL_CACHE_C
 #undef  MBEDTLS_SSL_TICKET_C
 #undef  MBEDTLS_SSL_SESSION_TICKETS
-#undef  MBEDTLS_SSL_SERVER_NAME_INDICATION
+#define MBEDTLS_SSL_SERVER_NAME_INDICATION /* o Google escolhe o certificado pelo nome */
 #undef  MBEDTLS_SSL_ALPN
 #undef  MBEDTLS_SSL_RENEGOTIATION
 #undef  MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
@@ -52,7 +52,7 @@
 #define MBEDTLS_SHA256_C
 #define MBEDTLS_SHA256_SMALLER
 #define MBEDTLS_SHA1_C
-#undef  MBEDTLS_SHA512_C
+#define MBEDTLS_SHA512_C               /* a raiz do Google se assina com SHA-384 */
 #undef  MBEDTLS_MD5_C
 #undef  MBEDTLS_ARC4_C
 #undef  MBEDTLS_BLOWFISH_C
@@ -92,7 +92,8 @@
 #undef  MBEDTLS_ECP_DP_CURVE25519_ENABLED
 #undef  MBEDTLS_ECP_DP_CURVE448_ENABLED
 
-/* Troca de chaves: só ECDHE-ECDSA; assinatura do cliente com RSA (v1.5) */
+/* Troca de chaves: ECDHE-ECDSA (ar e login) e ECDHE-RSA (banco do Firebase);
+ * assinaturas RSA v1.5 */
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
@@ -109,7 +110,7 @@
 #undef  MBEDTLS_KEY_EXCHANGE_RSA_PSK_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED
-#undef  MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
+#define MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED

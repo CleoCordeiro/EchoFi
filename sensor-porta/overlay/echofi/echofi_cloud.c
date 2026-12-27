@@ -1,0 +1,293 @@
+#include "echofi_cloud.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/entropy.h"
+#include "mbedtls/x509_crt.h"
+
+#include "echofi_cloud_cfg.h"
+
+#define REQ_MAX 2560
+#define RSP_MAX 6144
+#define DEADLINE_MS 15000 /* por pedido */
+#define STEP_MS 250       /* de quanto em quanto tempo olha stop() */
+
+static int append(char *out, size_t max, size_t *n, const char *s)
+{
+    size_t len = strlen(s);
+    if (*n + len >= max) return -1;
+    memcpy(out + *n, s, len + 1);
+    *n += len;
+    return 0;
+}
+
+int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
+{
+    static const char *const now = "{\".sv\":\"timestamp\"}"; /* hora do servidor */
+    char part[192];
+    size_t n = 0;
+    int bad = 0;
+    snprintf(part, sizeof part, "{\"v\":1,\"dono\":\"%s\",\"visto_em\":%s", e->owner, now);
+    bad |= append(out, max, &n, part);
+    if (e->door >= 0) {
+        snprintf(part, sizeof part, ",\"porta\":\"%s\"", e->door ? "aberta" : "fechada");
+        bad |= append(out, max, &n, part);
+        if (e->door_changed) {
+            snprintf(part, sizeof part, ",\"porta_em\":%s", now);
+            bad |= append(out, max, &n, part);
+        }
+    }
+    if (e->battery_mv >= 0) {
+        snprintf(part, sizeof part, ",\"bateria_mv\":%d,\"bateria_pct\":%d", e->battery_mv, e->battery_pct);
+        bad |= append(out, max, &n, part);
+    }
+    if (e->air) {
+        snprintf(part, sizeof part, ",\"desligou\":\"%s\",\"desligou_em\":%s", e->air == 1 ? "ok" : "falhou", now);
+        bad |= append(out, max, &n, part);
+    }
+    if (e->ip && e->ip[0]) {
+        snprintf(part, sizeof part, ",\"ip\":\"%.15s\"", e->ip);
+        bad |= append(out, max, &n, part);
+    }
+    bad |= append(out, max, &n, "}");
+    return bad ? -1 : (int) n;
+}
+
+/* Começo do valor de "key", depois dos dois-pontos; NULL se não houver. */
+static const char *json_value(const char *json, const char *key)
+{
+    size_t k = strlen(key);
+    for (const char *p = json; (p = strchr(p, '"')) != NULL; p++) {
+        if (strncmp(p + 1, key, k) || p[1 + k] != '"') continue;
+        const char *v = p + k + 2;
+        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') v++;
+        if (*v != ':') continue;
+        v++;
+        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') v++;
+        return v;
+    }
+    return NULL;
+}
+
+int echofi_json_str(const char *json, const char *key, char *out, size_t max)
+{
+    const char *v = json_value(json, key);
+    if (!v || *v != '"') return -1;
+    v++;
+    const char *end = strchr(v, '"');
+    if (!end || (size_t) (end - v) >= max || memchr(v, '\\', (size_t) (end - v))) return -1;
+    memcpy(out, v, (size_t) (end - v));
+    out[end - v] = 0;
+    return 0;
+}
+
+int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX])
+{
+    if (!json_value(json, "owner")) return 0;
+    char tmp[ECHOFI_UID_MAX];
+    if (echofi_json_str(json, "owner", tmp, sizeof tmp) != 0) return -1;
+    for (const char *p = tmp; *p; p++) /* uid do Firebase: letras e números */
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'))) return -1;
+    strcpy(out, tmp);
+    return 1;
+}
+
+/* ---- TLS ---- */
+typedef struct {
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_x509_crt ca;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    char req[REQ_MAX];
+    char rsp[RSP_MAX];
+} tls_t;
+
+/* Os servidores de login têm certificado ECDSA; o do banco (firebaseio.com) só RSA. */
+static const int SUITES[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+                             MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 0};
+
+/* Repete enquanto for só espera. 0 = pode continuar. */
+static int again(const echofi_net_t *net, int r, uint32_t t0)
+{
+    if (net->stop && net->stop(net->ctx)) return -1;
+    if (net->millis() - t0 > DEADLINE_MS) return -1;
+    return r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_TIMEOUT ? 0 : -1;
+}
+
+/* Manda t->req (já montado, req_len bytes) e deixa a resposta inteira em t->rsp.
+ * Devolve o status HTTP ou < 0; *step = passo que falhou, *code = erro do mbedTLS,
+ * *info = número do alerta do servidor ou o motivo da recusa do certificado (0 = nenhum). */
+static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req_len, const char **step, int *code,
+                 unsigned *info)
+{
+    uint32_t t0 = net->millis();
+    int r, status = -1;
+    size_t got = 0;
+    *code = 0;
+    *info = 0;
+    *step = "rede";
+    if (net->stop && net->stop(net->ctx)) return -1;
+    if (net->open(net->ctx, host) != 0) return -1;
+
+    mbedtls_ssl_init(&t->ssl);
+    mbedtls_ssl_config_init(&t->conf);
+    mbedtls_x509_crt_init(&t->ca);
+    mbedtls_entropy_init(&t->entropy);
+    mbedtls_ctr_drbg_init(&t->drbg);
+
+    *step = "preparar TLS";
+    if ((r = mbedtls_ctr_drbg_seed(&t->drbg, mbedtls_entropy_func, &t->entropy, NULL, 0)) != 0 ||
+        (r = mbedtls_x509_crt_parse(&t->ca, (const unsigned char *) echofi_fb_root_ca, sizeof echofi_fb_root_ca)) != 0 ||
+        (r = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                         MBEDTLS_SSL_PRESET_DEFAULT)) != 0)
+        goto fail;
+    mbedtls_ssl_conf_rng(&t->conf, mbedtls_ctr_drbg_random, &t->drbg);
+    mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&t->conf, &t->ca, NULL);
+    mbedtls_ssl_conf_ciphersuites(&t->conf, SUITES);
+    mbedtls_ssl_conf_min_version(&t->conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_read_timeout(&t->conf, STEP_MS);
+    if ((r = mbedtls_ssl_setup(&t->ssl, &t->conf)) != 0 || (r = mbedtls_ssl_set_hostname(&t->ssl, host)) != 0) goto fail;
+    mbedtls_ssl_set_bio(&t->ssl, net->ctx, net->send, NULL, net->recv);
+
+    *step = "handshake TLS";
+    while ((r = mbedtls_ssl_handshake(&t->ssl)) != 0)
+        if (again(net, r, t0)) {
+            if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) *info = t->ssl.in_msg[1];
+            else if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) *info = (unsigned) mbedtls_ssl_get_verify_result(&t->ssl);
+            goto fail;
+        }
+
+    *step = "enviar";
+    for (size_t off = 0; off < req_len; off += (size_t) (r > 0 ? r : 0)) {
+        r = mbedtls_ssl_write(&t->ssl, (const unsigned char *) t->req + off, req_len - off);
+        if (r <= 0 && again(net, r, t0)) goto fail;
+    }
+
+    *step = "resposta"; /* HTTP/1.0: o servidor fecha no fim */
+    for (;;) {
+        r = mbedtls_ssl_read(&t->ssl, (unsigned char *) t->rsp + got, RSP_MAX - 1 - got);
+        if (r > 0) {
+            got += (size_t) r;
+            t->rsp[got] = 0;
+            const char *h = strstr(t->rsp, "\r\n\r\n");
+            const char *cl = strstr(t->rsp, "Content-Length:");
+            if (!cl) cl = strstr(t->rsp, "content-length:");
+            if (h && cl && cl < h && got - (size_t) (h + 4 - t->rsp) >= strtoul(cl + 15, NULL, 10)) break;
+            if (got == RSP_MAX - 1) break;
+            continue;
+        }
+        if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || r == MBEDTLS_ERR_SSL_CONN_EOF) break;
+        if (again(net, r, t0)) goto fail;
+    }
+    t->rsp[got] = 0;
+    r = 0;
+    if (got > 12 && !strncmp(t->rsp, "HTTP/1.", 7)) status = atoi(t->rsp + 9);
+fail:
+    *code = r < 0 ? r : 0;
+    mbedtls_ssl_free(&t->ssl);
+    mbedtls_ssl_config_free(&t->conf);
+    mbedtls_x509_crt_free(&t->ca);
+    mbedtls_ctr_drbg_free(&t->drbg);
+    mbedtls_entropy_free(&t->entropy);
+    net->close(net->ctx);
+    return status;
+}
+
+static size_t request(tls_t *t, const char *method, const char *host, const char *path_fmt,
+                      const char *a, const char *b, const char *type, const char *body)
+{
+    int n = snprintf(t->req, REQ_MAX, "%s ", method);
+    n += snprintf(t->req + n, REQ_MAX - n, path_fmt, a, b);
+    if (n >= REQ_MAX) return 0;
+    n += snprintf(t->req + n, REQ_MAX - n,
+                  " HTTP/1.0\r\nHost: %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s",
+                  host, type, (unsigned) strlen(body), body);
+    return n < REQ_MAX ? (size_t) n : 0;
+}
+
+/* Conta nova (refresh vazio) ou token novo. 0 = ok. */
+static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *changed, const char **step, int *code,
+                unsigned *info)
+{
+    const int fresh = !a->refresh[0];
+    const char *host = fresh ? ECHOFI_FB_SIGNUP_HOST : ECHOFI_FB_TOKEN_HOST;
+    size_t n;
+    if (fresh) {
+        n = request(t, "POST", host, "/v1/accounts:signUp?key=%s%s", ECHOFI_FB_API_KEY, "",
+                    "application/json", "{\"returnSecureToken\":true}");
+    } else {
+        char *body = malloc(ECHOFI_REFRESH_MAX + 48);
+        if (!body) return -1;
+        snprintf(body, ECHOFI_REFRESH_MAX + 48, "grant_type=refresh_token&refresh_token=%s", a->refresh);
+        n = request(t, "POST", host, "/v1/token?key=%s%s", ECHOFI_FB_API_KEY, "",
+                    "application/x-www-form-urlencoded", body);
+        free(body);
+    }
+    if (!n) return -1;
+    int status = https(net, t, host, n, step, code, info);
+    if (status < 0) return -1;
+    if (status != 200) {
+        /* conta apagada ou token revogado: da próxima vez cria outra */
+        if (!fresh && (strstr(t->rsp, "USER_NOT_FOUND") || strstr(t->rsp, "USER_DISABLED") ||
+                       strstr(t->rsp, "INVALID_REFRESH_TOKEN"))) {
+            memset(a, 0, sizeof *a);
+            *changed = 1;
+        }
+        *step = fresh ? "criar conta" : "renovar token";
+        *code = status;
+        return -1;
+    }
+    if (echofi_json_str(t->rsp, fresh ? "idToken" : "id_token", a->id_token, sizeof a->id_token) != 0 ||
+        echofi_json_str(t->rsp, fresh ? "refreshToken" : "refresh_token", a->refresh, sizeof a->refresh) != 0 ||
+        echofi_json_str(t->rsp, fresh ? "localId" : "user_id", a->uid, sizeof a->uid) != 0) {
+        *step = "ler o token";
+        return -1;
+    }
+    *changed = 1;
+    return 0;
+}
+
+int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e,
+                      int *auth_changed, char *err, size_t err_max)
+{
+    const char *step = "memória";
+    int code = 0, ret = -1, renewed = 0;
+    unsigned info = 0;
+    char body[384];
+    *auth_changed = 0;
+    tls_t *t = malloc(sizeof *t);
+    if (!t || echofi_cloud_body(body, sizeof body, e) < 0) goto out;
+    if (!a->refresh[0] || !a->id_token[0]) {
+        if (auth(net, t, a, auth_changed, &step, &code, &info) != 0) goto out;
+        renewed = 1;
+    }
+    for (;;) {
+        size_t n = request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid,
+                           a->id_token, "application/json", body);
+        if (!n) { step = "montar pedido"; goto out; }
+        int status = https(net, t, ECHOFI_FB_DB_HOST, n, &step, &code, &info);
+        if (status == 200 || status == 204) { ret = 0; break; }
+        if (status == 401 && !renewed) { /* token vencido */
+            if (auth(net, t, a, auth_changed, &step, &code, &info) != 0) goto out;
+            renewed = 1;
+            continue;
+        }
+        if (status >= 0) { step = "gravar"; code = status; }
+        break;
+    }
+out:
+    free(t);
+    if (ret == 0) err[0] = 0;
+    else if (code == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
+        snprintf(err, err_max, "%s -0x%04x alerta %u", step, (unsigned) -code, info);
+    else if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
+        snprintf(err, err_max, "%s -0x%04x cert 0x%x", step, (unsigned) -code, info);
+    else if (code < 0) snprintf(err, err_max, "%s -0x%04x", step, (unsigned) -code);
+    else snprintf(err, err_max, "%s %d", step, code);
+    return ret;
+}

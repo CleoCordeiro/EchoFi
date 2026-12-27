@@ -6,8 +6,12 @@
 
 #define MAX_PKT 512
 
-static void log_(const echofi_air_t *a, const char *m, int c)
+#define REPLY_MS 4000 /* espera da resposta a cada envio */
+
+static void log_(echofi_air_t *a, const char *m, int c)
 {
+    a->step = m;
+    a->code = c;
     if (a->cfg && a->cfg->log) a->cfg->log(m, c);
 }
 
@@ -86,7 +90,7 @@ int echofi_air_open(echofi_air_t *a, const echofi_air_cfg_t *cfg)
     mbedtls_ssl_conf_min_version(&a->conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_max_version(&a->conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_handshake_timeout(&a->conf, 1000, 8000);
-    mbedtls_ssl_conf_read_timeout(&a->conf, 4000);
+    mbedtls_ssl_conf_read_timeout(&a->conf, REPLY_MS);
 
     if ((ret = mbedtls_ssl_setup(&a->ssl, &a->conf)) != 0) {
         log_(a, "setup", ret);
@@ -110,20 +114,25 @@ fail:
 }
 
 /* Envia req e espera a resposta com o nosso token. tries = envios (GET: 3;
- * POST: 1, para nunca repetir um comando). */
+ * POST: 1, para nunca repetir um comando). Datagrama de outro pedido e WANT_READ (retransmissão
+ * do ar, registro repetido) não contam como erro: continua lendo até o prazo. */
 static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t mid,
                     const uint8_t *token, int tries, uint8_t *out, size_t out_max, int *code)
 {
     uint8_t rsp[MAX_PKT];
     for (int t = 0; t < tries; t++) {
-        if (mbedtls_ssl_write(&a->ssl, req, rlen) < 0) return -1;
-        for (int w = 0; w < 2; w++) { /* até 2 leituras de 4 s por envio (resposta separada) */
-            int n = mbedtls_ssl_read(&a->ssl, rsp, sizeof rsp);
+        int n = mbedtls_ssl_write(&a->ssl, req, rlen);
+        if (n < 0) { log_(a, "envio", n); return -1; }
+        uint32_t t0 = a->timer.millis();
+        int acked = 0;
+        while (a->timer.millis() - t0 < REPLY_MS) {
+            n = mbedtls_ssl_read(&a->ssl, rsp, sizeof rsp);
             if (n == MBEDTLS_ERR_SSL_TIMEOUT) break;
-            if (n < 0) return -1;
+            if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (n <= 0) { log_(a, "leitura", n); return -1; }
             echofi_rsp_t r;
             echofi_rsp_kind_t k = echofi_coap_parse(rsp, (size_t) n, mid, token, &r);
-            if (k == ECHOFI_RSP_EMPTY_ACK) { w = -1; continue; } /* resposta vem a seguir */
+            if (k == ECHOFI_RSP_EMPTY_ACK && !acked) { acked = 1; t0 = a->timer.millis(); } /* vem a seguir */
             if (k != ECHOFI_RSP_DATA) continue;
             if (r.needs_ack) {
                 uint8_t ack[4];
@@ -136,6 +145,7 @@ static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t m
             return (int) pl;
         }
     }
+    log_(a, "sem resposta", 0);
     return -1;
 }
 
@@ -160,7 +170,9 @@ int echofi_air_set_power(echofi_air_t *a, int on)
     if (rlen == 0) return -1;
     int n = exchange(a, req, rlen, mid, token, 1, body, sizeof body, &code);
     if (n < 0) return -1;
-    return (code == 204 || code == 205) ? 0 : -1; /* 2.04 Changed (ou 2.05) */
+    if (code == 204 || code == 205) return 0; /* 2.04 Changed (ou 2.05) */
+    log_(a, "comando recusado", code);
+    return -1;
 }
 
 int echofi_air_read_info(echofi_air_t *a, char di[37], char *name, size_t name_max)
@@ -183,8 +195,10 @@ int echofi_air_read_power(echofi_air_t *a)
     uint8_t body[256];
     int code = 0;
     int n = echofi_air_get(a, path, 3, body, sizeof body, &code);
-    if (n < 0 || code != 205) return -1;
-    return echofi_parse_power(body, (size_t) n);
+    if (n < 0) return -1;
+    int p = code == 205 ? echofi_parse_power(body, (size_t) n) : -1;
+    if (p < 0) log_(a, "estado ilegivel", code);
+    return p;
 }
 
 int echofi_air_turn_off(echofi_air_t *a)
@@ -192,6 +206,17 @@ int echofi_air_turn_off(echofi_air_t *a)
     int p = echofi_air_read_power(a);
     if (p < 0) return -1;
     if (p == 0) return 0; /* já desligado: não manda nada */
-    if (echofi_air_set_power(a, 0) != 0) return -1;
-    return echofi_air_read_power(a) == 0 ? 0 : -1; /* confere */
+    /* a resposta pode se perder e o ar ainda dizer "On" logo depois: quem decide é a leitura */
+    int sent = echofi_air_set_power(a, 0);
+    const char *step = a->step;
+    int code = a->code;
+    for (int i = 0, mute = 0; i < ECHOFI_CONFIRM_TRIES && mute < 2; i++) { /* 2 falhas: conversa perdida */
+        if (i && a->cfg->sleep_ms) a->cfg->sleep_ms(500u * (unsigned) i);
+        p = echofi_air_read_power(a);
+        if (p == 0) return 0;
+        mute = p < 0 ? mute + 1 : 0;
+    }
+    if (sent != 0) { a->step = step; a->code = code; } /* a causa primeira é o comando */
+    else if (p == 1) log_(a, "ar continua ligado", 0);
+    return -1;
 }

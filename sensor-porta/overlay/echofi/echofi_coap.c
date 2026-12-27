@@ -118,6 +118,14 @@ int echofi_parse_power(const uint8_t *p, size_t n)
     return -1;
 }
 
+int echofi_oic_is_ac(const uint8_t *p, size_t n)
+{
+    static const char t[] = "\x74" ECHOFI_RT_AC; /* texto CBOR de 20 bytes */
+    for (size_t i = 0; i + sizeof t - 1 <= n; i++)
+        if (memcmp(p + i, t, sizeof t - 1) == 0) return 1;
+    return 0;
+}
+
 size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
                                     const uint8_t token[ECHOFI_COAP_TOKEN_LEN], int on)
 {
@@ -151,9 +159,11 @@ size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
     return n + bl;
 }
 
-size_t echofi_ocf_build_discovery(uint8_t *b, size_t max, uint16_t mid, const uint8_t token[8])
+size_t echofi_ocf_build_discovery(uint8_t *b, size_t max, uint16_t mid, const uint8_t token[8],
+                                  const char *rt)
 {
-    if (max < 4 + 8 + 4 + 4 + 15 + 2) return 0;
+    size_t q = 3 + strlen(rt);
+    if (q < 13 || q > 13 + 255 || max < 4 + 8 + 4 + 4 + 2 + q + 2) return 0;
     size_t n = 0;
     b[n++] = 0x58; /* ver 1, NON, TKL 8 */
     b[n++] = 0x01;
@@ -162,7 +172,8 @@ size_t echofi_ocf_build_discovery(uint8_t *b, size_t max, uint16_t mid, const ui
     memcpy(b + n, token, 8); n += 8;
     b[n++] = 0xb3; memcpy(b + n, "oic", 3); n += 3;  /* Uri-Path oic */
     b[n++] = 0x03; memcpy(b + n, "res", 3); n += 3;  /* Uri-Path res */
-    b[n++] = 0x4d; b[n++] = 0x00; memcpy(b + n, "rt=oic.r.doxm", 13); n += 13; /* Uri-Query (13 + 0) */
+    b[n++] = 0x4d; b[n++] = (uint8_t) (q - 13);      /* Uri-Query, tamanho estendido */
+    memcpy(b + n, "rt=", 3); memcpy(b + n + 3, rt, q - 3); n += q;
     b[n++] = 0x21; b[n++] = 0x3c; /* Accept CBOR */
     return n;
 }
@@ -197,5 +208,6 @@ int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t
             else if (p[k + 5] == 0x18) { *port = p[k + 6]; have_port = 1; }
         }
     }
-    return (have_di && have_port) ? 0 : -1;
+    if (!have_port) *port = 0;
+    return have_di ? 0 : -1;
 }

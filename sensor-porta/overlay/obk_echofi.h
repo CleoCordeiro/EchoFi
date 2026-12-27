@@ -2,7 +2,7 @@
  * de obk_config.h pelo build.sh. Fica só o que o sensor de porta usa: Wi-Fi,
  * servidor HTTP de configuração, LittleFS (certificado do ar), o driver
  * DoorSensor (deep sleep) e o nosso driver EchoFi (DTLS/CoAP).
- * Fora: MQTT, Home Assistant, LED, medidor de energia, displays, IR,
+ * Fora: MQTT, Home Assistant, lâmpadas LED, medidor de energia, displays, IR,
  * sensores, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP. */
 #ifndef OBK_ECHOFI_H
 #define OBK_ECHOFI_H

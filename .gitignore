@@ -27,3 +27,7 @@ app-android/app/build/
 app-android/local.properties
 *.jks
 app-android/teste/node_modules/
+
+# Sensor de porta: fontes baixados e saídas (as -com-chave contêm a chave do ar)
+sensor-porta/work/
+sensor-porta/out/
