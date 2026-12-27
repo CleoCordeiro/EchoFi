@@ -30,6 +30,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     cloudAccount: () => fb.account,
     cloudEnter: a => fb.enter(a), cloudSignOut: () => fb.signOut(), cloudRegister: a => fb.register(a.sensor),
     cloudWatch: a => fb.watch(a.sensor),
+    cloudSettings: a => fb.settings(a.sensor, a.values),
     openLocation: () => null, bars: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
@@ -205,6 +206,16 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await see("Aberta"); await see("há 3 h"); await see("Ar desligado"); await see("40%"); await foto("sensor-nuvem"); // chega sozinho
   await page.waitForTimeout(4500);
   assert.equal(sensor.log.length, asked, "no dia a dia o app não consulta o sensor");
+  // ajuste com o sensor dormindo: vai para o Firebase e fica pendente até o sensor confirmar
+  await back(); await tap(/^Casa$/); await tap("Automações"); await tap("Porta aberta, desliga o ar");
+  await tap("Aumentar tentativas"); await tap("Salvar automação"); await see("Será aplicado na próxima vez que a porta abrir ou fechar.");
+  await see("Aguardando o sensor"); await foto("ajuste-pendente");
+  const pedido = fb.db.ajustes.SENSOR1;
+  assert.ok(pedido.versao > 1700000000 && pedido.max_tries >= 2 && pedido.wait_s >= 30 && pedido.di.length === 36);
+  assert.ok(Object.keys(pedido).every(k => ["versao", "di", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
+  assert.equal(sensor.log.length, asked, "salvar não fala com o sensor");
+  fb.set({aplicado: pedido.versao, aplicado_em: Date.now()}); await see("Ajuste aplicado"); await see("guardada no sensor"); await foto("ajuste-aplicado");
+  await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Ajuste aplicado");
   fb.link(false); await see("Sem conexão"); await see("há 3 h");
   fb.link(true); await page.getByText("Sem conexão").waitFor({state: "detached"});
   await page.evaluate(() => Native.visible(false));

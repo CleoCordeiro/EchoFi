@@ -180,6 +180,9 @@ final class Bridge {
             case "cloudRegister":
                 cloud.register(a.getString("sensor"), r);
                 break;
+            case "cloudSettings":
+                cloud.settings(a.getString("sensor"), a.getJSONObject("values"), r);
+                break;
             case "cloudWatch":
                 cloud.watch(a.isNull("sensor") ? null : a.getString("sensor"));
                 r.ok(null);

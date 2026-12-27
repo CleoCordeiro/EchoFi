@@ -147,6 +147,26 @@ int main(void)
     fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
     for (int k = 0; k < 20; k++) { in.open = k & 1; CHECK(sec() == ECHOFI_DO_NOTHING); }
 
+    /* ajuste chega com a porta já aberta e a contagem em curso: vale nesta mesma abertura */
+    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
+    in.keep_awake = 1;
+    CHECK(run(10) == 11);
+    d.rule.wait_s = 60;
+    in.keep_awake = 0;
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > 40 && out.sleep_s < 60);
+    in.keep_awake = 1;
+    d.rule.wait_s = 600;
+    CHECK(sec() == ECHOFI_DO_NOTHING);
+    in.keep_awake = 0;
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > 570 && out.sleep_s < 600);
+    in.keep_awake = 1;
+    d.rule.wait_s = 30; /* já passou de metade: nunca vira 0 (0 = dormir sem timer) */
+    for (int k = 0; k < 40 && d.left > 5; k++) sec();
+    d.rule.wait_s = 600;
+    sec();
+    d.rule.wait_s = 30;
+    CHECK(sec() == ECHOFI_DO_NOTHING && d.left >= 1);
+
     printf(fails ? "test_door: %d falha(s)\n" : "test_door: ok\n", fails);
     return fails != 0;
 }

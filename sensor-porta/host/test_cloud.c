@@ -28,6 +28,11 @@ int main(void)
     assert(echofi_owner_from_json("{\"owner\":\"\"}", s) == 1 && !s[0]);
     assert(echofi_owner_from_json("{\"owner\":\"a/b\"}", s) == -1);
     assert(echofi_owner_from_json("{\"owner\":5}", s) == -1);
+    assert(echofi_version_from_json("{\"di\":\"\",\"versao\":1798800000}") == 1798800000u);
+    assert(echofi_version_from_json("{\"versao\": 7 }") == 7);
+    assert(echofi_version_from_json("null") == 0);
+    assert(echofi_version_from_json("{\"versao\":99999999999}") == 0);
+    assert(echofi_version_from_json("{\"versao\":1.5e9}") == 0);
     puts("test_cloud: ok");
     return 0;
 }

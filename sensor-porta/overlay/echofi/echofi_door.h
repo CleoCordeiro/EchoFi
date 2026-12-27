@@ -47,6 +47,7 @@ typedef struct {
     uint32_t left;   /* WAIT: segundos que faltam (0 = nada marcado); WIFI/AIR: limite */
     uint32_t window; /* segundos que ainda fica acordado para configurar */
     uint32_t door_s; /* há quanto tempo está assim (estimado depois de dormir) */
+    uint32_t counting; /* WAIT: o tempo da regra com que a contagem começou */
 } echofi_door_t;
 
 /* window: 1 = ligou ou reiniciou por pedido, fica acordado ECHOFI_BOOT_S. */

@@ -20,6 +20,8 @@ import com.google.firebase.database.ValueEventListener;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -35,6 +37,7 @@ final class Cloud {
     private final BiConsumer<String, Object> events;
     private DatabaseReference watched;
     private ValueEventListener sensorListener;
+    private ValueEventListener settingsListener;
     private ValueEventListener linkListener;
 
     Cloud(Context c, BiConsumer<String, Object> events) {
@@ -99,11 +102,31 @@ final class Cloud {
         main.postDelayed(() -> r.fail("offline"), 10000); // só vale se a resposta não veio antes
     }
 
+    /** Grava ajustes/<id>, que o sensor lê quando a porta mudar. Sem rede a biblioteca guarda e envia depois. */
+    void settings(String sensor, JSONObject values, Bridge.Reply r) throws JSONException {
+        if (auth.getCurrentUser() == null) {
+            r.fail("signed_out");
+            return;
+        }
+        Map<String, Object> map = new HashMap<>();
+        for (Iterator<String> i = values.keys(); i.hasNext(); ) {
+            String k = i.next();
+            map.put(k, values.get(k));
+        }
+        db.goOnline();
+        db.getReference("ajustes").child(sensor).setValue(map, (e, ref) -> {
+            if (e == null) r.ok(null);
+            else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
+        });
+        main.postDelayed(() -> r.fail("offline"), 10000); // só vale se a resposta não veio antes
+    }
+
     /** Escuta o estado do sensor; null desconecta (app em segundo plano ou sem conta). Repetir não faz nada. */
     void watch(String sensor) {
         if (sensor != null && watched != null && sensor.equals(watched.getKey())) return;
         if (watched != null) {
             watched.removeEventListener(sensorListener);
+            db.getReference("ajustes").child(watched.getKey()).removeEventListener(settingsListener);
             db.getReference(".info/connected").removeEventListener(linkListener);
             watched = null;
         }
@@ -136,11 +159,30 @@ final class Cloud {
                 // a escuta acabou; as telas pedem de novo depois de um tempo
                 if (watched != null && sensor.equals(watched.getKey())) watched = null;
                 db.getReference(".info/connected").removeEventListener(linkListener);
+                db.getReference("ajustes").child(sensor).removeEventListener(settingsListener);
                 send(sensor, JSONObject.NULL, e.getCode() == DatabaseError.PERMISSION_DENIED);
+            }
+        };
+        settingsListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(DataSnapshot s) {
+                Object v = s.getValue();
+                if (!(v instanceof Map)) return;
+                try {
+                    events.accept("cloudSettings", new JSONObject().put("id", sensor).put("data", new JSONObject((Map<?, ?>) v)));
+                } catch (JSONException e) {
+                    // não acontece: só texto e número
+                }
+            }
+
+            @Override
+            public void onCancelled(DatabaseError e) {
+                // sem dono no banco ainda: a escuta do estado já cuida de tentar de novo
             }
         };
         db.getReference(".info/connected").addValueEventListener(linkListener);
         watched.addValueEventListener(sensorListener);
+        db.getReference("ajustes").child(sensor).addValueEventListener(settingsListener);
     }
 
     private void send(String sensor, Object data, boolean denied) {

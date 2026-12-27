@@ -99,6 +99,14 @@ int main(void)
     CHECK(echofi_battery_pct(-1) == -1 && echofi_battery_pct(2400) == 0 && echofi_battery_pct(3000) == 100);
     CHECK(echofi_battery_pct(2700) == 50);
 
+    echofi_settings_t remote = s, kept;
+    CHECK(echofi_settings_from_remote(&remote, "{\"versao\":5,\"wait_s\":90,\"ip\":\"10.0.0.9\",\"door_inv\":1}") == 0);
+    CHECK(remote.rule.wait_s == 90 && !strcmp(remote.ip, s.ip) && remote.door_inv == s.door_inv); /* só os quatro campos */
+    CHECK(echofi_settings_from_remote(&remote, "{\"di\":\"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22\",\"versao\":6}") == 0);
+    CHECK(!remote.ip[0] && remote.port == 49154 && remote.rule.wait_s == 90);
+    kept = remote;
+    CHECK(echofi_settings_from_remote(&remote, "{\"wait_s\":5}") == -1 && !memcmp(&remote, &kept, sizeof remote));
+
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;
 }

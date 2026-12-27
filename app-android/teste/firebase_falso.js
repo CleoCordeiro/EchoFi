@@ -4,7 +4,7 @@
 class Firebase {
   constructor(event) {
     this.event = event;
-    this.users = {}; this.db = {sensores: {}, usuarios: {}};
+    this.users = {}; this.db = {sensores: {}, usuarios: {}, ajustes: {}};
     this.account = null; this.watching = null;
   }
   enter({create, email, password}) {
@@ -20,10 +20,21 @@ class Firebase {
     u.sensores[sensor] = true;
     return null;
   }
+  settings(sensor, values) {
+    const s = this.db.sensores[sensor];
+    if (!s || !this.account || s.dono !== this.account.uid) throw "denied";
+    this.db.ajustes[sensor] = values;
+    setTimeout(() => this.sendSettings(), 20);
+    return null;
+  }
+  sendSettings() {
+    const id = this.watching;
+    if (id && this.db.ajustes[id]) this.event("cloudSettings", {id, data: this.db.ajustes[id]});
+  }
   watch(sensor) {
     if (sensor !== this.watching) {
       this.watching = sensor;
-      if (sensor) setTimeout(() => this.send(), 20);
+      if (sensor) setTimeout(() => { this.send(); this.sendSettings(); }, 20);
     }
     return null;
   }

@@ -11,6 +11,7 @@ const Cloud = (() => {
     async signUp(email, password) { account = await Native.call("cloudEnter", {create: true, email, password}); },
     async signOut() { account = null; await Native.call("cloudSignOut"); },
     register: sensor => Native.call("cloudRegister", {sensor}),
+    settings: (sensor, values) => Native.call("cloudSettings", {sensor, values}),
     watch(sensor) { Native.call("cloudWatch", {sensor}).catch(() => {}); } // null = desconectar
   };
 })();
