@@ -11,7 +11,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 - **Pelo botão, sem tirar as pilhas:** segurar o botão por **5 s seguidos**.
   - Pino do botão já conhecido (função `Button` no OpenBeken): o aperto também acorda o sensor do deep sleep; continue segurando até completar 5 s acordado.
   - Pino ainda desconhecido: com o sensor acordado, vale qualquer pino sem função que saia do repouso por 5 s. Se o pino do ímã já estiver configurado, o firmware grava o pino achado como `Button`. Enquanto o ímã não estiver configurado, abrir ou fechar a porta por 5 s também abre o Bluetooth.
-  - Não há LED de retorno. Um botão já apertado na primeira leitura depois do boot conta como repouso: solte e aperte de novo (só com o pino desconhecido).
+  - O LED só pisca depois que o Bluetooth abre. Um botão já apertado na primeira leitura depois do boot conta como repouso: solte e aperte de novo (só com o pino desconhecido).
   - Enquanto o sensor dorme contando o tempo de porta aberta, o botão não o acorda (o chip não tem como ler quanto falta, e acordar recomeçaria a contagem). Feche a porta, ou espere a contagem acabar, e segure de novo.
 - Também liga com o comando `EchoFiBle` (console/UART).
 - **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
