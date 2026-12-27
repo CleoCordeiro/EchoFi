@@ -26,7 +26,7 @@ jobs:
         run: |
           O="$(mktemp -d)"; A="$ANDROID_HOME/platforms/android-35/android.jar"
           curl -fsSLo "$O/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
-          javac --release 8 -encoding UTF-8 -cp "$O/json.jar:$A" -d "$O" app/src/main/java/br/echofi/app/Net.java teste/java/br/echofi/app/NetTest.java
+          javac --release 8 -encoding UTF-8 -cp "$A" -d "$O" app/src/main/java/br/echofi/app/Net.java teste/java/br/echofi/app/NetTest.java
           java -cp "$O:$O/json.jar:$A" br.echofi.app.NetTest
       - uses: actions/upload-artifact@v4
         with:
