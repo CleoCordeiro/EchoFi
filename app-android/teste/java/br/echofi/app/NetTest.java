@@ -1,7 +1,10 @@
 package br.echofi.app;
 
 import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Arrays;
@@ -40,6 +43,30 @@ public final class NetTest {
         }
     }
 
+    /** Aparelho de mentira que responde de outra porta, como os da Samsung. */
+    private static String kind(String cbor) throws Exception {
+        InetAddress me = InetAddress.getByName("127.0.0.1");
+        try (DatagramSocket dev = new DatagramSocket(0, me); DatagramSocket out = new DatagramSocket(0, me); DatagramSocket app = new DatagramSocket(0, me)) {
+            Thread t = new Thread(() -> {
+                try {
+                    DatagramPacket p = new DatagramPacket(new byte[64], 64);
+                    dev.receive(p);
+                    byte[] q = p.getData();
+                    if (cbor == null || p.getLength() != 12 || q[1] != 1) return;
+                    byte[] r = new byte[9 + cbor.length() / 2];
+                    r[0] = 0x52; r[1] = 0x45; r[2] = 9; r[3] = 9; r[4] = q[4]; r[5] = q[5]; r[6] = (byte) 0xc1; r[7] = 0x3c; r[8] = (byte) 0xff;
+                    for (int i = 9; i < r.length; i++) r[i] = (byte) Integer.parseInt(cbor.substring(2 * i - 18, 2 * i - 16), 16);
+                    out.send(new DatagramPacket(r, r.length, p.getSocketAddress()));
+                } catch (Exception e) {
+                    // fechou
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+            return Net.askKind(app, new InetSocketAddress(me, dev.getLocalPort()), 300);
+        }
+    }
+
     private static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);
         System.out.println("ok " + what);
@@ -64,6 +91,11 @@ public final class NetTest {
             last[0] = p;
         });
         check(total == fw.length && Arrays.equals(got, fw) && last[0] == 100, "arquivo de 600 KB chega inteiro");
+
+        // respostas reais ao /oic/d, com o identificador trocado
+        check(kind("bf62727482686f69632e776b2e64746f69632e642e616972636f6e646974696f6e6572626966826f").equals("oic.d.airconditioner"), "reconhece ar-condicionado");
+        check(kind("bf62727482686f69632e776b2e646c6f69632e642e776173686572626966826f").equals("oic.d.washer"), "reconhece lavadora");
+        check(kind(null).isEmpty(), "aparelho calado não vira ar-condicionado");
 
         try {
             talk("GET", "/", null, "", true, null);

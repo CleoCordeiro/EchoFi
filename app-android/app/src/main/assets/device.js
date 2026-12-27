@@ -31,7 +31,7 @@ const Sensor = {
     return r.body;
   },
   async json(...a) { return JSON.parse(await this.http(...a)); },
-  state(ip) { return this.json(ip, "GET", "/echofi/api/state"); },
+  state(ip) { return this.json(ip, "GET", "/echofi/api/state", undefined, 4000); },
   scanAir(ip) { return this.json(ip, "GET", "/echofi/api/air/scan", undefined, 40000); },
   config(ip, cfg) { return this.http(ip, "POST", "/echofi/api/config", JSON.stringify(cfg)); },
   testAir(ip) { return this.http(ip, "POST", "/echofi/api/air/test", ""); },

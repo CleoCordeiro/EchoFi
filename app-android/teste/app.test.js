@@ -20,11 +20,12 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
 
   const sensor = new SensorHttp();
-  let sim = null, semRede, ima, onLan = false, answers = {}, bleLog = "";
+  let sim = null, semRede, ima, onLan = false, calado = "", answers = {}, bleLog = "";
   const event = (n, v) => page.evaluate(([n, v]) => Native.event(n, v), [n, v]).catch(() => {});
   const HANDLERS = {
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
+    kind: ({ip}) => ip === "192.168.1.248" ? "oic.d.washer" : calado === ip ? "" : "oic.d.airconditioner",
     openLocation: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
@@ -112,16 +113,32 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   assert.equal(sensor.log.at(-1), "POST /echofi/api/save");
 
   // voltar outro dia: o app lembra, procura e troca o Wi-Fi
-  await page.reload(); await fast(); await see("Desligar: Escritório");
+  await page.reload(); await fast(); await see("Conectado"); await see("Porta aberta"); // sensor acordado: abre direto no estado da porta
+  onLan = false; await page.reload(); await fast(); await see("Desligar: Escritório");
   await tap("Conectar para ajustar"); await foto("acordar");
   onLan = false; await tap("Procurar o sensor"); await see("Não achei o sensor"); onLan = true;
   sensor.door = "closed";
   await tap("Procurar o sensor"); await see("Porta fechada"); await foto("conectado-fechada");
+  // a tela acompanha o ímã sem toque nenhum e, sem conexão, não mostra a última posição como se fosse a de agora
+  sensor.door = "open"; await see("Porta aberta"); sensor.door = "closed"; await see("Porta fechada");
+  onLan = false; await page.getByText("Sem leitura").waitFor({timeout: 11000}); await foto("sem-leitura");
+  assert.equal(await page.getByText("Porta fechada").count(), 0, "leitura velha não aparece como atual");
+  sensor.door = "open"; onLan = true; await see("Porta aberta"); sensor.door = "closed"; await see("Porta fechada");
   await tap(/^Wi-Fi/); await see("Sinal bom"); await foto("wifi");
   await tap("Digitar o nome"); await page.fill("#resp", "Outra & rede"); await tap("Pronto");
   await page.locator("footer").getByRole("button").click(); await see("8 a 63 caracteres");
   await page.fill("#pw", "abc def&12"); await page.locator("footer").getByRole("button").click();
   await see("Outra & rede");
+
+  // a lavadora salva por engano é recusada, e quem não responde não entra na lista
+  await page.evaluate(() => { S.cfg.di = "b8436cc3-0000-0000-0000-000000004b4a"; S.cfg.ip = "192.168.1.248"; });
+  calado = "192.168.1.106";
+  await tap("Ar-condicionado"); await see("não é um ar-condicionado"); await foto("lavadora");
+  assert.equal(await page.getByText("192.168.1.248").count() + await page.getByText("Quarto do casal").count(), 0);
+  await tap("Terminar depois"); await tap("Salvar no sensor"); await see("Escolha um ar-condicionado antes de salvar");
+  assert.notEqual(sensor.cfg.di.slice(-4), "4b4a");
+  await tap("Ar-condicionado"); await tap("Escritório"); await tap("Procurar ar-condicionado"); await see("não confirmou ser ar-condicionado");
+  calado = ""; await tap("Pronto");
 
   // atualização
   await tap("Atualizar o sensor");
@@ -142,7 +159,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   assert.deepEqual([sensor.wifi, sensor.pass], ["Outra & rede", "abc def&12"]);
   assert.equal(await page.evaluate(() => Native.back()), false);
   await tap("Conectar para ajustar"); await tap("Procurar o sensor"); await see("Porta fechada");
-  onLan = false; await see("Sem resposta"); await page.getByText("Ele pode ter dormido").waitFor({timeout: 15000});
+  onLan = false; await page.getByText("Sem resposta").waitFor({timeout: 11000}); await page.getByText("Ele pode ter dormido").waitFor({timeout: 15000});
 
   assert.deepEqual(errors, []);
   assert.ok(!sensor.log.some(l => /power|off/.test(l)), "nenhum comando ao ar");

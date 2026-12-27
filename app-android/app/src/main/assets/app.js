@@ -19,14 +19,22 @@ const persist = () => localStorage.setItem("echofi", JSON.stringify(store));
 
 const S = {i: HOME, busy: "", err: "", ip: "", live: null, cfg: null, wifi: null, airs: [], nets: null, net: "",
            found: [], pick: null, ble: null, door: null, button: null, firm: null, progress: -1, test: ""};
-let misses = 0;
+let misses = 0, liveAt = 0; // consultas seguidas sem resposta e hora da última leitura do sensor
+const stale = () => !S.busy && Date.now() - liveAt > 7000; // leitura velha não vale como estado da porta
 
 const btn = (html, act, cls = "primary", v = "", off = false) =>
   `<button class="${cls}" data-a="${act}" data-v="${esc(v)}" ${off ? "disabled" : ""}>${html}</button>`;
 async function findAirs() {
   const me = await Native.call("myIp").catch(() => ""); // o celular Samsung também responde à busca
-  S.airs = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me);
+  const all = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me);
+  // a busca do sensor traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
+  await Promise.all(all.map(async a => { a.kind = await Native.call("kind", {ip: a.ip}).catch(() => ""); }));
+  S.airs = all.filter(a => a.kind === "oic.d.airconditioner");
+  const silent = all.filter(a => !a.kind).length, saved = all.find(a => a.di === S.cfg.di);
+  S.wrong = saved && saved.kind && !S.airs.includes(saved) ? saved.di : "";
   learnNames(S.airs);
+  if (S.wrong) S.err = "O aparelho salvo no sensor não é um ar-condicionado. Escolha o certo na lista.";
+  else if (silent) S.err = (silent > 1 ? silent + " aparelhos não confirmaram" : "Um aparelho não confirmou") + " ser ar-condicionado e ficou de fora. Procure de novo se faltar algum.";
 }
 // nome que o próprio ar informou; genérico ou repetido não ajuda a distinguir
 function learnNames(airs) {
@@ -35,6 +43,7 @@ function learnNames(airs) {
   }
   persist();
 }
+const airOk = () => !!S.cfg.di && S.cfg.di !== S.wrong; // S.wrong: alvo salvo que não é ar-condicionado (lavadora, por exemplo)
 const airName = di => store.names[di] || store.seen[di] || "Ar-condicionado sem nome";
 const spinner = (w = 18) => ic("refresh", w, "spin");
 const problem = () => S.err ? `<p class="fine bad center" role="alert">${esc(S.err)}</p>` : "";
@@ -44,7 +53,7 @@ const choice = (on, act, v, i, title, sub) =>
 
 function bar() {
   if (S.i === HOME) return `<div class="bar">${brand}${store.last ? `<span class="badge sleep">${ic("moon", 16)}Dormindo</span>` : ""}</div>`;
-  if (S.i === LIVE) return `<div class="bar">${brand}<span class="badge" ${misses ? 'style="background:#4a3422;color:#ffd090"' : ""}><i></i>${misses ? "Sem resposta" : "Conectado"}</span></div>`;
+  if (S.i === LIVE) return `<div class="bar">${brand}<span class="badge" ${stale() ? 'style="background:#4a3422;color:#ffd090"' : ""}><i></i>${stale() ? (misses ? "Sem resposta" : "Lendo…") : "Conectado"}</span></div>`;
   return `<div class="bar"><button class="back" aria-label="Voltar" data-a="back">${ic("back")}</button><h2>${TITLES[S.i]}</h2><div style="width:44px"></div></div>`;
 }
 
@@ -66,7 +75,7 @@ ${S.locationOff ? `<div style="margin-top:12px">${btn(ic("next", 18) + "Ligar a 
 const VIEWS = {
   [HOME]() {
     const l = store.last;
-    return `<div class="art">${scene()}</div><div class="center"><h1>${l ? "Monitoramento ativo" : "Vamos começar"}</h1><p style="margin:11px 10px 30px">${l ? "O sensor dorme para poupar as pilhas e acorda assim que a porta abre." : "Coloque o sensor na porta e configure uma vez. Depois ele trabalha sozinho."}</p></div>
+    return `<div class="art">${scene()}</div><div class="center"><h1>${l ? "Monitoramento ativo" : "Vamos começar"}</h1><p style="margin:11px 10px 30px">${l ? "O sensor dorme para poupar as pilhas e acorda quando a porta abre. Conecte para ver se ela está aberta ou fechada." : "Coloque o sensor na porta e configure uma vez. Depois ele trabalha sozinho."}</p></div>
 ${l ? `<div class="card"><div class="label" style="margin-bottom:14px">Regra automática</div><div class="row">${icon("air")}<div><p>Porta aberta por ${fmt(l.wait_s)}</p><h3 class="mint">Desligar: ${esc(l.di ? airName(l.di) : "nenhum ar escolhido")}</h3></div></div></div>` : ""}
 <footer>${l ? `<p>${ic("clock", 16)} Última conexão: ${when(l.at)}</p>${btn("Conectar para ajustar " + ic("arrow"), "go", "primary", WAKE)}` : btn("Configurar o sensor " + ic("arrow"), "pairScreen") + btn("Já está configurado", "go", "link", WAKE)}</footer>`;
   },
@@ -76,10 +85,10 @@ ${steps([["Segure o botão do sensor", "Conte 5 segundos e solte. O sensor fica 
 <footer>${problem()}${btn(S.busy ? spinner() + "Procurando…" : ic("search") + "Procurar o sensor", "find", "primary", "", !!S.busy)}<div class="fine muted">Primeira vez aqui? ${btn("Configurar o sensor", "pairScreen", "link", "", !!S.busy)}</div></footer>`;
   },
   [LIVE]() {
-    const l = S.live, c = S.cfg, open = l.door === "open", left = c.wait_s - l.door_s;
-    const missing = [l.door === "unknown" && "reconhecer o ímã (Primeira configuração)", !c.di && "escolher o ar", !(l.cert.pem && l.cert.key) && "enviar a chave de acesso do ar"].filter(Boolean);
-    const rows = [["timer", "Tempo de espera", fmt(c.wait_s), WAIT], ["air", "Ar-condicionado", c.di ? airName(c.di) : "Escolher", AIR], ["wifi", "Wi-Fi", S.wifi ? S.wifi.ssid : l.wifi.ssid, WIFI], ["upload", "Atualizar o sensor", "", UPDATE]];
-    return `<div class="row" style="margin:21px 0 13px;gap:0">${scene(open).replace(/width="\d+" height="\d+"/, 'width="184" height="184"')}<div><h3 style="color:${open ? "#ffca88" : "#6ff2cd"}">${open ? "Porta aberta" : l.door === "closed" ? "Porta fechada" : "Porta"}</h3><h1 style="margin:5px 0 9px;font-size:${open ? 30 : 24}px">${open ? fmt(l.door_s) : l.door === "closed" ? "Tudo certo" : "Sem leitura"}</h1><p>${open ? (left > 0 ? "O ar desliga após " + fmt(c.wait_s) + "." : "Tempo de espera atingido.") : l.door === "closed" ? "O ar só desliga com a porta aberta." : "O ímã ainda não foi reconhecido."}</p></div></div>
+    const old = stale(), l = old ? Object.assign({}, S.live, {door: "old"}) : S.live, c = S.cfg, open = l.door === "open", left = c.wait_s - l.door_s;
+    const missing = [l.door === "unknown" && "reconhecer o ímã (Primeira configuração)", !airOk() && "escolher o ar", !(l.cert.pem && l.cert.key) && "enviar a chave de acesso do ar"].filter(Boolean);
+    const rows = [["timer", "Tempo de espera", fmt(c.wait_s), WAIT], ["air", "Ar-condicionado", airOk() ? airName(c.di) : "Escolher", AIR], ["wifi", "Wi-Fi", S.wifi ? S.wifi.ssid : l.wifi.ssid, WIFI], ["upload", "Atualizar o sensor", "", UPDATE]];
+    return `<div class="row" style="margin:21px 0 13px;gap:0"><div style="line-height:0${old ? ";opacity:.3" : ""}">${scene(open).replace(/width="\d+" height="\d+"/, 'width="184" height="184"')}</div><div><h3 style="color:${open ? "#ffca88" : "#6ff2cd"}">${open ? "Porta aberta" : l.door === "closed" ? "Porta fechada" : "Porta"}</h3><h1 style="margin:5px 0 9px;font-size:${open ? 30 : 24}px">${open ? fmt(l.door_s) : l.door === "closed" ? "Tudo certo" : "Sem leitura"}</h1><p>${open ? (left > 0 ? "O ar desliga após " + fmt(c.wait_s) + "." : "Tempo de espera atingido.") : l.door === "closed" ? "O ar só desliga com a porta aberta." : old ? (misses ? "O sensor não respondeu. Tentando de novo…" : "Lendo o sensor…") : "O ímã ainda não foi reconhecido."}</p><p class="fine" style="margin-top:6px">Última leitura: ${new Date(liveAt).toLocaleTimeString("pt-BR")}</p></div></div>
 ${open ? `<div class="track"><div style="width:${Math.min(100, 100 * l.door_s / c.wait_s)}%"></div></div>` : ""}
 ${missing.length ? `<div class="row warn" style="margin-top:18px;align-items:flex-start;gap:10px">${ic("warn")}<b>Falta ${missing.join(", ")}.</b></div>` : ""}
 <div class="label" style="margin:28px 0 12px">Ajustes do sensor</div><div class="card settings">${rows.map(([k, t, v, to]) => btn(icon(k) + `<span>${t}</span><small>${esc(v)}</small>` + ic("next", 16), "go", "line", to)).join("")}</div>
@@ -97,13 +106,13 @@ ${l.last ? `<p class="fine" style="margin-top:14px">Último evento: ${esc(l.last
   },
   [AIR]() {
     const c = S.cfg, list = S.airs.slice(), keys = S.live.cert.pem && S.live.cert.key;
-    if (c.di && !list.some(a => a.di === c.di)) list.unshift({di: c.di, ip: c.ip, port: c.port});
+    if (airOk() && !list.some(a => a.di === c.di)) list.unshift({di: c.di, ip: c.ip, port: c.port});
     return `<div class="intro"><h2>Qual ar você quer desligar?</h2><p>O sensor continua achando o aparelho, mesmo se o endereço IP mudar.</p></div>
 ${list.map(a => choice(a.di === c.di, "air", a.di, "air", airName(a.di), (a.ip || "sem endereço") + (store.names[a.di] || store.seen[a.di] ? "" : " · final " + a.di.slice(-4)))).join("") || '<p class="center" style="padding:14px 0">Nenhum ar escolhido ainda.</p>'}
-<div class="between">${btn(S.busy === "air" ? spinner(16) + "Procurando…" : ic("refresh", 16) + "Procurar ar-condicionado", "scanAir", "link", "", !!S.busy)}${c.di ? btn(ic("pen", 15) + "Dar nome", "nameAir", "link") : ""}</div>
+<div class="between">${btn(S.busy === "air" ? spinner(16) + "Procurando…" : ic("refresh", 16) + "Procurar ar-condicionado", "scanAir", "link", "", !!S.busy)}${airOk() ? btn(ic("pen", 15) + "Dar nome", "nameAir", "link") : ""}</div>
 ${keys ? '<div style="height:18px"></div>' : `<div class="card" style="margin:18px 0 20px"><div class="between"><h3>Chave de acesso</h3><span class="fine warn">Falta enviar</span></div><p class="fine" style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : "Escolher arquivos"), "keys", "link", "", !!S.busy)}</div>`}
-${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conexão com o ar", "test", "secondary", "", !!S.busy || !c.di)}<p class="fine center" role="status" style="margin-top:10px">${esc(S.test || "O teste não liga nem desliga o aparelho.")}</p>
-<footer>${problem()}${btn(c.di && keys ? "Pronto" : "Terminar depois", "go", c.di && keys ? "primary" : "secondary", LIVE)}</footer>`;
+${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conexão com o ar", "test", "secondary", "", !!S.busy || !airOk())}<p class="fine center" role="status" style="margin-top:10px">${esc(S.test || "O teste não liga nem desliga o aparelho.")}</p>
+<footer>${problem()}${btn(airOk() && keys ? "Pronto" : "Terminar depois", "go", airOk() && keys ? "primary" : "secondary", LIVE)}</footer>`;
   },
   [WIFI]() {
     return `<div class="intro"><h2>Escolha a rede</h2><p>O sensor usa apenas redes de 2,4 GHz.</p></div>${netList()}<p class="fine">Deixe em branco para manter a senha atual.</p><footer>${problem()}${btn("Pronto", "wifiDone")}</footer>`;
@@ -150,6 +159,7 @@ function go(i) {
   Object.assign(S, {i, err: "", busy: "", test: "", progress: -1});
   render();
   scrollTo(0, 0);
+  if (i === LIVE) poll();
 }
 let toastTimer;
 function toast(msg) {
@@ -196,22 +206,32 @@ function remember() {
   persist();
 }
 function adopt(ip, state) {
-  Object.assign(S, {ip, live: state, wifi: null, cfg: Object.fromEntries(CFG_KEYS.map(k => [k, state.cfg[k]]))});
-  misses = 0;
+  Object.assign(S, {ip, live: state, wifi: null, wrong: "", cfg: Object.fromEntries(CFG_KEYS.map(k => [k, state.cfg[k]]))});
+  liveAt = Date.now(); misses = 0;
   remember();
 }
-let hidden = false;
-async function poll() { // só com a tela aberta: cada consulta mantém o sensor acordado
-  if (hidden || S.i !== LIVE || S.busy) return;
-  try {
-    const l = await Sensor.state(S.ip);
-    if (S.i !== LIVE || S.busy) return;
-    S.live = l; misses = 0;
-  } catch (e) {
-    if (S.i !== LIVE || S.busy) return;
-    if (++misses >= 4) { go(WAKE); S.err = MSG.connect; }
+// Ao abrir o app com o sensor já acordado, vai direto ao estado da porta, sem passar por "Conectar".
+async function peek() {
+  const ip = S.i === HOME && store.last && store.last.ip;
+  for (let k = 0; ip && k < 3 && S.i === HOME && !hidden; k++) {
+    const l = await Sensor.state(ip).catch(() => null);
+    if (l && l.door && l.cfg && S.i === HOME && !hidden) { adopt(ip, l); return go(LIVE); }
+    await sleep(1500);
   }
-  render();
+}
+let hidden = false, asking = false;
+// Uma consulta de cada vez (o sensor atende um pedido por vez), só com a tela aberta: cada uma mantém o sensor acordado.
+async function poll() {
+  if (asking || hidden || S.i !== LIVE || S.busy) return;
+  asking = true;
+  const ip = S.ip, on = () => S.i === LIVE && !S.busy && S.ip === ip;
+  try {
+    const l = await Sensor.state(ip);
+    if (on()) { S.live = l; liveAt = Date.now(); misses = 0; }
+  } catch (e) {
+    if (on() && ++misses >= 6) { go(WAKE); S.err = MSG.connect; }
+  } finally { asking = false; }
+  if (S.i === LIVE || S.i === WAKE && S.err) render();
 }
 setInterval(poll, 2000);
 // o sensor fecha o Bluetooth após 5 min sem conversa: não deixa cair enquanto a pessoa digita a senha
@@ -287,6 +307,7 @@ const ACTIONS = {
   step(v) { const [k, d] = v.split(":"), [a, b] = LIMITS[k]; S.cfg[k] = Math.min(b, Math.max(a, S.cfg[k] + +d)); render(); },
   preset(v) { S.cfg.wait_s = +v; render(); },
   save() {
+    if (S.cfg.di && !airOk()) { S.err = "Escolha um ar-condicionado antes de salvar."; return render(); }
     run("save", async still => {
       await Sensor.config(S.ip, S.cfg);
       remember();
@@ -296,7 +317,7 @@ const ACTIONS = {
     });
   },
   air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); if (!store.names[di] && !store.seen[di]) ACTIONS.nameAir(); },
-  scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
+  scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length && !S.err) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
   async nameAir() {
     const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: "Por exemplo, o cômodo onde ele fica. O app guarda.", value: store.names[di] || store.seen[di] || "", max: 24});
     if (n) { store.names[di] = n; persist(); }
@@ -447,7 +468,9 @@ const App = {
   visible(on) {
     hidden = !on;
     if (!on) return;
+    if (S.i === LIVE) render(); // o que estava na tela já pode estar velho
     poll();
+    peek();
     if (S.locationOff && !S.busy && (S.i === FIRST || S.i === WIFI)) ACTIONS.scanNets(); // voltou de ligar a localização
   }
 };
@@ -465,3 +488,4 @@ document.addEventListener("click", e => {
   if (b && !b.disabled) ACTIONS[b.dataset.a](b.dataset.v);
 });
 render();
+peek();

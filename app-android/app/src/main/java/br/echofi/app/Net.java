@@ -14,7 +14,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.concurrent.CompletionService;
@@ -119,6 +122,48 @@ final class Net {
         LinkAddress a = address(wifi());
         if (a == null) throw new Problem("no_wifi");
         return a.getAddress().getHostAddress();
+    }
+
+    /** Tipo que o aparelho declara na rede, como "oic.d.airconditioner" ou "oic.d.washer"; "" se não respondeu. Só lê. */
+    String kind(String ip) throws IOException, Problem {
+        try (DatagramSocket s = new DatagramSocket()) {
+            wifi().bindSocket(s);
+            return askKind(s, new InetSocketAddress(InetAddress.getByName(ip), 5683), 1500);
+        }
+    }
+
+    /** CoAP GET /oic/d sem segurança. A resposta pode sair de outra porta do mesmo aparelho. */
+    static String askKind(DatagramSocket s, InetSocketAddress to, int waitMs) throws IOException {
+        byte[] buf = new byte[1500];
+        for (int k = 1; k <= 3; k++) {
+            byte[] ask = {0x52, 0x01, 0x45, (byte) k, 0x45, 0x46, (byte) 0xb3, 'o', 'i', 'c', 0x01, 'd'};
+            s.send(new DatagramPacket(ask, ask.length, to));
+            long end = System.nanoTime() + waitMs * 1000000L;
+            for (long left; (left = (end - System.nanoTime()) / 1000000L) > 0; ) {
+                DatagramPacket p = new DatagramPacket(buf, buf.length);
+                s.setSoTimeout((int) left);
+                try {
+                    s.receive(p);
+                } catch (java.net.SocketTimeoutException e) {
+                    break;
+                }
+                if (!p.getAddress().equals(to.getAddress()) || p.getLength() < 6 || (buf[0] & 0xCF) != 0x42
+                        || buf[1] != 0x45 || buf[4] != 0x45 || buf[5] != 0x46) continue;
+                String kind = deviceType(new String(buf, 0, p.getLength(), "ISO-8859-1"));
+                if (!kind.isEmpty()) return kind;
+            }
+        }
+        return "";
+    }
+
+    /** Acha "oic.d.xxx" no CBOR: o byte anterior a um texto curto diz o tamanho dele (0x60 + n, ou 0x78 e n). */
+    private static String deviceType(String t) {
+        int i = t.indexOf("oic.d.");
+        if (i < 1) return "";
+        int n = t.charAt(i - 1);
+        if (n > 0x60 && n < 0x78) n -= 0x60;
+        else if (i < 2 || t.charAt(i - 2) != 0x78) return "";
+        return i + n <= t.length() ? t.substring(i, i + n) : "";
     }
 
     /** O sensor não se anuncia na rede: tenta o último endereço e depois todos os da rede do Wi-Fi. */

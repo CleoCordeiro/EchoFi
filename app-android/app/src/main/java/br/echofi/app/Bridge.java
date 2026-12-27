@@ -163,6 +163,11 @@ final class Bridge {
                 work(r, () -> net.find(last));
                 break;
             }
+            case "kind": {
+                String ip = a.getString("ip");
+                work(r, () -> net.kind(ip));
+                break;
+            }
             case "myIp":
                 work(r, net::myIp);
                 break;
