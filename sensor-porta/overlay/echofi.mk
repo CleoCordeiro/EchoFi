@@ -25,9 +25,9 @@ CCFLAGS += -Wno-misleading-indentation
 INCLUDES := -I$(MBEDTLS_DIR)/include -I$(OBK_DIR)/driver/echofi $(INCLUDES)
 APP_C += $(ECHOFI_MBED)
 # o SDK injeta -DMBEDTLS_CONFIG_FILE=tls_config.h depois do nosso: nos objetos do mbedTLS 2.28 o nosso vence
-ECHOFI_OBJS = $(foreach f,$(ECHOFI_MBED) drv_echofi.c echofi_air.c echofi_coap.c echofi_logic.c echofi_settings.c,%/$(notdir $(basename $(f))).app.o)
+ECHOFI_OBJS = $(foreach f,$(ECHOFI_MBED) drv_echofi.c echofi_air.c echofi_coap.c echofi_door.c echofi_logic.c echofi_settings.c,%/$(notdir $(basename $(f))).app.o)
 $(ECHOFI_OBJS): CFLAGS += -UMBEDTLS_CONFIG_FILE $(ECHOFI_DEFS)
-APP_C += $(addprefix $(OBK_DIR)/driver/echofi/, drv_echofi.c echofi_air.c echofi_coap.c echofi_logic.c echofi_settings.c)
+APP_C += $(addprefix $(OBK_DIR)/driver/echofi/, drv_echofi.c echofi_air.c echofi_coap.c echofi_door.c echofi_logic.c echofi_settings.c)
 endif
 
 endif

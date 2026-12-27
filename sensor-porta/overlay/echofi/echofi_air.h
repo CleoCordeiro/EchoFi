@@ -55,8 +55,8 @@ int echofi_air_read_info(echofi_air_t *a, char di[37], char *name, size_t name_m
 int echofi_air_read_power(echofi_air_t *a);
 
 /* ATENÇÃO: manda comando ao ar. POST /power/vs/0 (uma vez só, nunca repete).
- * 0 = ok. Nada do firmware chama isto sozinho nesta fase; o teste de PC só
- * o usa contra o ar falso em 127.0.0.1. */
+ * 0 = ok. O firmware só chega aqui por echofi_air_turn_off, quando a regra da
+ * porta manda; o teste de PC só o usa contra o ar falso em 127.0.0.1. */
 int echofi_air_set_power(echofi_air_t *a, int on);
 
 /* Lê o estado; se ligado, desliga e confere. 0 = desligado (ou já estava),

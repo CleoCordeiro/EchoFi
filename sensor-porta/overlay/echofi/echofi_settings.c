@@ -49,15 +49,15 @@ int echofi_settings_valid(const echofi_settings_t *s)
     return valid_di(s->di) && valid_ip(s->ip) && s->port >= 1 &&
            s->rule.wait_s >= ECHOFI_WAIT_MIN_S && s->rule.wait_s <= ECHOFI_WAIT_MAX_S &&
            s->rule.retry_s >= ECHOFI_RETRY_MIN_S && s->rule.retry_s <= ECHOFI_RETRY_MAX_S &&
-           s->rule.max_tries >= 1 && s->rule.max_tries <= ECHOFI_TRIES_MAX;
+           s->rule.max_tries >= 1 && s->rule.max_tries <= ECHOFI_TRIES_MAX && s->door_inv <= 1;
 }
 
 int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max)
 {
     int n = snprintf(out, max,
-                     "{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"wait_s\":%u,\"retry_s\":%u,\"max_tries\":%u}",
+                     "{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"wait_s\":%u,\"retry_s\":%u,\"max_tries\":%u,\"door_inv\":%u}",
                      s->di, s->ip, (unsigned) s->port, (unsigned) s->rule.wait_s,
-                     (unsigned) s->rule.retry_s, (unsigned) s->rule.max_tries);
+                     (unsigned) s->rule.retry_s, (unsigned) s->rule.max_tries, (unsigned) s->door_inv);
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
@@ -127,6 +127,8 @@ int echofi_settings_from_json(echofi_settings_t *s, const char *json)
     if (f) t.rule.retry_s = u;
     if (get_uint(json, "max_tries", &u, &f) < 0) return -1;
     if (f) { if (u > 255) return -1; t.rule.max_tries = (uint8_t) u; }
+    if (get_uint(json, "door_inv", &u, &f) < 0) return -1;
+    if (f) { if (u > 1) return -1; t.door_inv = (uint8_t) u; }
     if (!echofi_settings_valid(&t)) return -1;
     *s = t;
     return 0;

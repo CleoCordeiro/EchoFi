@@ -214,6 +214,14 @@ def wifi_fast(s):
     return s
 patch(root + "/src/user_main.c", wifi_fast)
 
+def door_driver(s):
+    # com pino do ímã, o OpenBeken inicia o driver DoorSensor, que dorme e publica por conta
+    # própria. Aqui quem cuida da porta é o driver EchoFi: inicia ele no lugar.
+    a = 'DRV_StartDriver("DoorSensor");'
+    assert s.count(a) == 1, "user_main.c mudou: início do DoorSensor"
+    return s.replace(a, 'DRV_StartDriver("EchoFi");')
+patch(root + "/src/user_main.c", door_driver)
+
 def default_flags(s):
     a = "\tstrcpy_safe(g_cfg.mqtt_clientId, g_cfg.shortDeviceName, sizeof(g_cfg.mqtt_clientId));\n"
     assert a in s

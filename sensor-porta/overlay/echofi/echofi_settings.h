@@ -13,6 +13,7 @@ typedef struct {
     char ip[16];       /* último IP conhecido (só uma dica; o di manda) */
     uint16_t port;     /* porta segura do ar (49154) */
     echofi_cfg_t rule; /* espera, intervalo, tentativas */
+    uint8_t door_inv; /* 1 = pino em nível alto com a porta fechada */
 } echofi_settings_t;
 
 #define ECHOFI_WAIT_MIN_S 30

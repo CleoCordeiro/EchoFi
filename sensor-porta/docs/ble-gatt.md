@@ -9,7 +9,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 - **Desligado no dia a dia.** Não sobe no boot: o rádio e a tarefa do BLE só começam quando alguém pede.
 - **Acionado pelo botão:** com o sensor acordado, segurar o botão (pino com função `Button` na configuração de pinos do OpenBeken) por **5 s seguidos**. Também liga com o comando `EchoFiBle` (console/UART).
 - **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
-- Enquanto está ativo, o driver mantém o sensor acordado (`DSTime clear` a cada segundo, se o driver DoorSensor estiver ligado), para o deep sleep não cortar a sessão.
+- Enquanto está ativo, o driver mantém o sensor acordado, para o deep sleep não cortar a sessão.
 - **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Para configurar de novo, reinicie (o deep sleep já reinicia o aparelho).
 - A página Wi-Fi (`/echofi`, modo AP) continua existindo como plano B.
 
@@ -54,9 +54,9 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | op | Nome | Carga do pedido | Resposta (além de `ok`) |
 |---|---|---|---|
 | 0x01 | `HELLO` | 1 byte: versão do app (1) | `proto` (1), `id` ("AB12"), `nonce` (hex, para o `AUTH`), `authed`, `file_max` (3072), `data_max` (400), `left` (segundos até desligar) |
-| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries}`, `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
+| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries,door_inv}`, `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
 | 0x03 | `WIFI` | `ssid` `0x00` `senha` (ssid 1-32 bytes; senha vazia = rede aberta, ou 8-63 bytes) | só guarda; vale no `SAVE` |
-| 0x04 | `CFG` | JSON de até 255 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10) | grava na hora (`echofi_config.json`) |
+| 0x04 | `CFG` | JSON de até 255 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10), `door_inv` (0/1; 1 = pino em nível alto com a porta fechada) | grava na hora (`echofi_config.json`) |
 | 0x05 | `FILE_BEGIN` | `slot`(1 byte: 1 = `client.pem`, 2 = `client.key`) `total`(u16 LE, ≤ 3072) `crc32`(u32 LE, o mesmo do zlib) | prepara |
 | 0x06 | `FILE_DATA` | `offset`(u16 LE, tem que ser sequencial) + até 400 bytes | |
 | 0x07 | `FILE_END` | — | confere tamanho e CRC e grava em `echofi/client.pem` ou `.key` |

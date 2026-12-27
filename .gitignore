@@ -18,3 +18,4 @@ sensor-porta/host/test_ble_proto
 sensor-porta/host/test_logic
 sensor-porta/host/test_settings
 sensor-porta/host/test_post
+sensor-porta/host/test_door

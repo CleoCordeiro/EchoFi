@@ -20,11 +20,12 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` co
 | `overlay/echofi_mbedtls_config.h` | mbedTLS só cliente **DTLS 1.2**, única suíte `ECDHE-ECDSA-AES128-GCM-SHA256`, só P-256; RSA só para o certificado de cliente |
 | `overlay/echofi.mk` | Lista os fontes do mbedTLS que entram no link |
 | `overlay/echofi/echofi_coap.*` | CoAP/CBOR mínimo (sem E/S; testado no PC) |
-| `overlay/echofi/echofi_air.*` | Handshake DTLS + `GET /oic/d` + `GET /power/vs/0` (**só leitura**, sem POST) |
+| `overlay/echofi/echofi_air.*` | Handshake DTLS + `GET /oic/d` + `GET /power/vs/0` e o desligar (`echofi_air_turn_off`: lê, só manda o POST se estiver ligado, confere) |
 | `overlay/echofi/echofi_logic.*` | Decisão pura do sensor: porta aberta 3 min seguidos → desliga o ar; fechar cancela; 3 tentativas se o ar não responder; não repete até a porta fechar e abrir |
+| `overlay/echofi/echofi_door.*` | A cada segundo: confirma o ímã, espera, pede Wi-Fi, manda desligar ou dorme. Sem E/S, testado no PC |
 | `overlay/echofi/web/index.html` | Página de configuração `/echofi` (layout aprovado pelo Cléo em 23/12): estado, Wi-Fi, ar + certificado + teste de leitura, regra. Vira `echofi_web.h` no build |
 | `overlay/echofi/echofi_settings.*` | Configuração em `echofi_config.json` (valida limites, JSON), testada no PC |
-| `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
+| `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: lê o pino do ímã, dorme, desliga o ar; página, Bluetooth e comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
 | `overlay/remove-files.txt` | Arquivos do OpenBeken que só compilam com MQTT ligado |
 
 O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_main.c`, `components.mk`); se uma atualização do OpenBeken quebrar um deles, o script para com erro.
@@ -41,12 +42,12 @@ O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_ma
 | Bluetooth do SDK (`CFG_SUPPORT_BLE`) | **volta por padrão** para a configuração por BLE (veja abaixo); `ECHOFI_BLE=0 ./build.sh lean` tira de novo | sem BLE: −188 KB de flash e −24 KB de RAM estática; **nenhum dos dois testado no aparelho** |
 | Log em RAM de 4 KB → 1 KB e nível de partida em aviso | remendo em `logging.c` | menos RAM e boot mais curto (UART a 115200 leva ~0,1 s por KB). Para depurar no aparelho: `ECHOFI_LOG_LEVEL=3 ./build.sh lean` ou `loglevel 3` |
 
-Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/cmd_tool`, `/startup_command`, `/ota`, LittleFS, o driver DoorSensor (deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
+Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/cmd_tool`, `/startup_command`, `/ota`, LittleFS, os papéis de pino `DoorSensorWithDeepSleep` (acordam do deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
 
 ### Boot e conexão (menos tempo ligado = menos pilha)
 
 - Reconexão rápida ligada por padrão (`OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT`): guarda canal, BSSID e a chave PSK já calculada, então não varre canais nem refaz o PBKDF2 (milhares de SHA-1 a cada boot). Se o roteador mudar de canal ou a senha mudar, a primeira falha apaga o que foi guardado e a tentativa seguinte conecta do jeito normal e guarda de novo. Só vale para configuração nova (depois de `clearConfig` ou primeira gravação); num aparelho já configurado: `SetFlag 51 1`.
-- Com o pino de ímã (DoorSensor) o OpenBeken já conecta no mesmo instante do boot, sem a espera de 5 s.
+- Com o pino de ímã (papel `DoorSensorWithDeepSleep`) o OpenBeken já conecta no mesmo instante do boot, sem a espera de 5 s.
 - IP fixo (pula o DHCP) não foi ligado: a página `/cfg_ip` saiu e o IP do roteador é de cada casa. Dá para usar `StartupCommand` depois, se o tempo de DHCP medido no aparelho justificar.
 - Não mexi nos ~0,75 s fixos de espera da calibração do rádio (SDK) nem na RAM do lwIP (`memp` 24 KB): sem o aparelho não dá para medir o risco.
 
@@ -75,7 +76,17 @@ A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap r
 
 ## Página de configuração
 
-`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `startDriver EchoFi`, depois `http://<ip>/echofi`. Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. Porta e pilhas aparecem como "sem leitura" até ligar o sensor.
+`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver inicia sozinho quando há um pino de ímã; sem ele, `startDriver EchoFi`). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã; as pilhas continuam "sem leitura".
+
+## Porta, sono e ar
+
+1. Em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi nesse caso. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
+2. Porta fechada: dorme até o ímã mudar. Porta aberta: dorme `wait_s` (180 s) e acorda; se ainda estiver aberta, conecta no Wi-Fi e desliga o ar. Se falhar, tenta de novo depois de `retry_s`, até `max_tries`.
+3. O comando só vai para o aparelho cujo `di` é o configurado. Se o endereço mudou, procura pelo `di` e guarda o novo.
+4. Só dorme depois de configurado (ar, certificado e chave). **Sem configurar fica acordado e gasta as pilhas.** Ao ligar ou reiniciar fica 10 minutos acordado para configurar; página ou Bluetooth em uso e atualização por Wi-Fi também seguram o sono.
+5. Não existe aviso antes de desligar: aos 3 minutos o ar é desligado, sem mensagem.
+
+Tentativas e "pedido em andamento" ficam em `echofi_state` (2 bytes na flash, gravados só quando mudam).
 
 ## Teste só-leitura do ar e simulador Windows
 
@@ -87,14 +98,15 @@ Veja [docs/teste-ar-windows.md](docs/teste-ar-windows.md).
 - ✅ DTLS 1.2 + CoAP compilam e linkam no BK7231N.
 - ✅ Handshake e leitura validados no PC contra um "ar falso" local (mesmo código do firmware, mbedTLS 2.28.5).
 - ⏳ Falta no hardware: heap livre medido, handshake real no BK7231N, leitura do ar do escritório.
-- ✅ Fase 1 (parte que não precisa do sensor): decisão do timer de 3 min (`echofi_logic`), POST de desligar (`echofi_air_turn_off`: lê, só desliga se estiver ligado, confere) e descoberta OCF pelo `di`, todos testados no PC contra o ar falso. Nada disso é chamado sozinho pelo firmware ainda.
+- ✅ Fase 1 (parte que não precisa do sensor): decisão do timer de 3 min (`echofi_logic`), POST de desligar (`echofi_air_turn_off`: lê, só desliga se estiver ligado, confere) e descoberta OCF pelo `di`, todos testados no PC contra o ar falso.
 - ✅ Configuração por BLE: protocolo + simulador + ferramenta de PC testados; cola com a pilha do SDK compila e liga, **falta testar no aparelho** (anúncio, conexão, escrita/notificação, desligar, heap).
-- ⏳ Com o sensor: ligar a decisão ao deep sleep/ímã do OpenBeken, guardar `tries` na flash, certificado via página → LittleFS, busca do ar pelo `di` (multicast + varredura) no lwip, medir heap.
+- ✅ Ímã, deep sleep e desligar o ar ligados no driver (regra testada no PC, driver compila), **falta testar no aparelho**.
+- ⏳ Com o sensor: achar o pino e a polaridade do ímã, conferir que acorda do deep sleep pelo ímã e pelo timer, medir heap e consumo.
 
 ## BK7238 (T1-U-HL) — medidas do build (lean 27/12, full 26/12)
 | | app .bin | flash completo (QIO) | RAM estática |
 |---|---|---|---|
-| lean (sem Bluetooth, com os cortes de flash) | 580.116 B | 1.253.376 B | 74.620 B |
+| lean (sem Bluetooth, com os cortes de flash) | 582.712 B | 1.253.376 B | 74.704 B |
 | full | 754.496 B | 1.253.376 B | 92.840 B |
 
 Toolchain 64-bit (gcc 15.2 do próprio SDK, sem libs i386). O SDK injeta `-DMBEDTLS_CONFIG_FILE=tls_config.h`; o `echofi.mk` troca por `echofi_mbedtls_config.h` só nos objetos do mbedTLS 2.28.5 e do EchoFi. Gravação: `docs/gravar-t1-u-hl.md`. Ainda sem teste no aparelho.

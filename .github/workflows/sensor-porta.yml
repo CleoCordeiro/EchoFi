@@ -48,6 +48,7 @@ jobs:
           ./test_coap
           ./test_logic
           ./test_settings
+          ./test_door
           ./test_ble_proto
           printf 'x' > /tmp/p.pem; printf 'y' > /tmp/p.key
           python3 ../tools/echofi_ble.py --sim run hello get 'wifi Casa senha12345' 'cert /tmp/p.pem /tmp/p.key' save

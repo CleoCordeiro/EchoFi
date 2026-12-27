@@ -28,6 +28,14 @@ int main(void)
     /* parcial, com espaços e quebras: só muda o que veio */
     CHECK(echofi_settings_from_json(&r, "{ \"wait_s\" :\n 240, \"max_tries\": 5 }") == 0);
     CHECK(r.rule.wait_s == 240 && r.rule.max_tries == 5 && r.rule.retry_s == 60);
+    { /* polaridade do ímã: vai e volta pelo JSON */
+        echofi_settings_t p = r, q = r;
+        char pj[200];
+        CHECK(p.door_inv == 0);
+        CHECK(echofi_settings_from_json(&p, "{\"door_inv\": 1}") == 0 && p.door_inv == 1);
+        CHECK(echofi_settings_to_json(&p, pj, sizeof pj) > 0);
+        CHECK(echofi_settings_from_json(&q, pj) == 0 && q.door_inv == 1);
+    }
 
     /* inválidos não mudam nada */
     echofi_settings_t before = r;
@@ -35,6 +43,7 @@ int main(void)
     CHECK(echofi_settings_from_json(&r, "{\"wait_s\": 99999}") == -1);
     CHECK(echofi_settings_from_json(&r, "{\"max_tries\": 0}") == -1);
     CHECK(echofi_settings_from_json(&r, "{\"max_tries\": 300}") == -1);
+    CHECK(echofi_settings_from_json(&r, "{\"door_inv\": 2}") == -1);
     CHECK(echofi_settings_from_json(&r, "{\"port\": 70000}") == -1);
     CHECK(echofi_settings_from_json(&r, "{\"di\": \"nao-e-um-di\"}") == -1);
     CHECK(echofi_settings_from_json(&r, "{\"di\": \"E296DE9C-34BF-E69A-6E16-E728C87FEF44\"}") == -1); /* maiúsculas */
