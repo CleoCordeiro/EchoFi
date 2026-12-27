@@ -46,4 +46,5 @@ tem cerca de 560 KB. https://firebase.google.com/docs/hosting/usage-quotas-prici
 ## Testado
 No PC: conferência de versão e assinatura (`host/test_fw.py`), download em pedaços contra um servidor
 TLS local (`host/test_download.py`), regra de quando baixar (`host/test_update`), regras do banco no
-emulador. **Nada rodou na placa**, e a cadeia de certificado de `web.app` ainda não foi conferida.
+emulador. O mesmo código e a mesma configuração do mbedTLS falaram com `ecofy-479d7.web.app` pelo PC (cadeia
+GTS Root R1; resposta 404, pois nada foi publicado). **Nada rodou na placa.**
