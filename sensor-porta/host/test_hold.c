@@ -47,6 +47,15 @@ int main(void)
     CHECK(run(MASK, up & ~P(9), 30, &c) == -1);
     CHECK(run(MASK, up & ~P(9) & ~P(28), 5, &c) == 28);
 
+    /* botão preso: acordou pelo relógio já apertado, só vale depois de soltar */
+    int stale = -1;
+    CHECK(echofi_hold_filter(&stale, 1, 1) == 0 && echofi_hold_filter(&stale, 1, 1) == 0);
+    CHECK(echofi_hold_filter(&stale, 1, 0) == 0 && echofi_hold_filter(&stale, 1, 1) == 1);
+    stale = -1; /* acordou pelo próprio botão (ou ligou) com ele apertado: conta */
+    CHECK(echofi_hold_filter(&stale, 0, 1) == 1);
+    stale = -1; /* apertado depois de acordar pelo relógio: conta */
+    CHECK(echofi_hold_filter(&stale, 1, 0) == 0 && echofi_hold_filter(&stale, 1, 1) == 1);
+
     printf(fails ? "test_hold: %d falha(s)\n" : "test_hold: ok\n", fails);
     return fails != 0;
 }

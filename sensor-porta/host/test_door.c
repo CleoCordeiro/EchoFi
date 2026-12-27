@@ -68,6 +68,16 @@ int main(void)
     boot(ECHOFI_WAKE_MAGNET, 0);
     CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 && flash.recheck == 0);
 
+    /* toque no botão acorda como o ímã: recomeça a espera, não cancela o desligamento */
+    for (int k = 0; k < 2; k++) {
+        boot(ECHOFI_WAKE_MAGNET, 0); /* durante a espera (e, na 2ª volta, nas conferências) */
+        CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180);
+        boot(ECHOFI_WAKE_TIMER, 0);
+        CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF);
+        in.air_result = ECHOFI_AIR_OK;
+        CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == ECHOFI_RECHECK_S);
+    }
+
     /* acordado durante a conferência marcada: o ajuste da espera não mexe nos 10 min */
     boot(ECHOFI_WAKE_TIMER, 0);
     CHECK(run(5) == 2);

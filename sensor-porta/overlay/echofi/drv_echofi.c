@@ -1419,6 +1419,8 @@ static void button_second(void)
     }
     int down = button_pressed();
     if (down >= 0) {
+        static int stale = -1;
+        down = echofi_hold_filter(&stale, g_rebootReason == 4, down);
         held = down ? held + 1 : 0;
         g_btn_busy = down && held <= ECHOFI_HOLD_S; /* preso não segura o sensor acordado */
         if (held == ECHOFI_HOLD_S) ble_from_button();
