@@ -90,7 +90,7 @@ int main(void)
         CHECK(l == -1 || ((size_t) l < m && !strcmp(js + l - 2, "]}")));
     }
 
-    /* pilhas: calibração de fábrica do BK7238 (1 V = 1138, 2 V = 2281); o pino vê metade */
+    /* pilhas: calibração de fábrica do BK7238 (1 V = 1138, 2 V = 2281); o P20 vê metade */
     CHECK(echofi_battery_mv(1138, 1138, 2281) == 2000);
     CHECK(echofi_battery_mv(2281, 1138, 2281) == 4000);
     CHECK(echofi_battery_mv(1709, 1138, 2281) == 2998);

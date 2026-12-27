@@ -37,7 +37,9 @@
 #define DOOR_PIN_FACTORY 22
 #define BTN_PIN_FACTORY 14
 #define BATT_EN_PIN 23  /* em 1 liga o divisor das pilhas */
-#define BATT_ADC_PIN 24 /* ADC2: metade da tensão das pilhas */
+/* P20 (ADC3): metade da tensão das pilhas. O firmware original pede o canal de índice 2, que no
+ * adaptador da Tuya é o canal 3 do conversor, ou seja o P20, e não o P24 (ADC2). */
+#define BATT_ADC_PIN 20
 #include "../../hal/hal_adc.h"
 #include <include.h>
 #include <saradc_pub.h>
@@ -571,17 +573,28 @@ static void battery_read(void)
 #ifdef BATT_EN_PIN
     if (PIN_GetPinRoleForPinIndex(BATT_EN_PIN) != IOR_None || PIN_GetPinRoleForPinIndex(BATT_ADC_PIN) != IOR_None ||
         g_pin == BATT_EN_PIN || g_pin == BATT_ADC_PIN) return;
-    int raw[3];
     HAL_PIN_Setup_Output(BATT_EN_PIN);
     HAL_PIN_SetOutputValue(BATT_EN_PIN, 1);
-    rtos_delay_milliseconds(10);
-    for (int i = 0; i < 3; i++) raw[i] = HAL_ADC_Read(BATT_ADC_PIN);
+    /* como o firmware original: espera o divisor assentar, até 5 leituras seguidas quase iguais
+     * (11 contagens = 10 mV no pino). Sem assentar em 0,5 s, vale a última. */
+    int raw = -1, prev = -1, sum = 0, same = 0;
+    for (int i = 0; i < 25 && same < 5; i++) {
+        rtos_delay_milliseconds(20);
+        raw = HAL_ADC_Read(BATT_ADC_PIN);
+        if (raw > 0 && prev > 0 && raw - prev <= 11 && prev - raw <= 11) {
+            same++;
+            sum += raw;
+        } else {
+            same = raw > 0;
+            sum = same ? raw : 0;
+        }
+        prev = raw;
+    }
     HAL_PIN_SetOutputValue(BATT_EN_PIN, 0);
-    int lo = raw[0] < raw[1] ? raw[0] : raw[1], hi = raw[0] < raw[1] ? raw[1] : raw[0];
-    int mid = raw[2] < lo ? lo : (raw[2] > hi ? hi : raw[2]); /* mediana */
-    int mv = echofi_battery_mv(mid, saradc_val.low, saradc_val.high);
+    if (same == 5) raw = sum / 5;
+    int mv = echofi_battery_mv(raw, saradc_val.low, saradc_val.high);
     if (mv >= 0) g_batt_mv = mv;
-    else ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: pilhas sem leitura (%d)", mid);
+    else ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: pilhas sem leitura (%d)", raw);
 #endif
 }
 
