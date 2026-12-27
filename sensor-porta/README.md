@@ -6,7 +6,7 @@ Base: [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) para **BK7
 
 ```bash
 sudo apt install libc6:i386 libstdc++6:i386 zlib1g:i386   # o compilador do SDK é 32-bit (Linux 64-bit: antes, dpkg --add-architecture i386)
-./build.sh lean [bk7238|bk7231n]   # enxuto do EchoFi -> out/<chip>-lean/ (padrão: bk7238)
+./build.sh lean [bk7238|bk7231n]   # enxuto do Ecofy -> out/<chip>-lean/ (padrão: bk7238)
 ./build.sh full [bk7238|bk7231n]   # OpenBeken padrão (comparação) -> out/<chip>-full/
 ```
 

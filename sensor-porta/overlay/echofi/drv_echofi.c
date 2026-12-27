@@ -95,7 +95,7 @@ static int net_recv(void *ctx, unsigned char *buf, size_t len) { return net_recv
 
 static void air_log(const char *m, int code)
 {
-    ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: %s falhou -0x%04x", m, (unsigned) -code);
+    ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: %s falhou -0x%04x", m, (unsigned) -code);
 }
 
 /* ---- configuração e estado ---- */
@@ -164,7 +164,7 @@ static void shrink_file(const char *name)
     if (!lfs_present() || lfs_stat(&lfs, name, &info) < 0 || info.size <= 16 || info.size > 512) return;
     byte *b = LFS_ReadFile(name);
     if (!b) return;
-    if (save_small(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: não regravou %s", name);
+    if (save_small(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não regravou %s", name);
     free(b);
 }
 
@@ -429,7 +429,7 @@ static void air_read_task(beken_thread_arg_t arg)
     test_set("handshake %u ms · %s · %s", (unsigned) (millis_() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
              p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: %s; heap livre %u -> %u (DTLS usa %u)", g_test_text,
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s; heap livre %u -> %u (DTLS usa %u)", g_test_text,
                 (unsigned) h0, (unsigned) h1, (unsigned) (h0 - h1));
 out:
     free(cert);
@@ -521,13 +521,13 @@ static void door_save(void)
     if (s.tries == g_saved.tries && s.in_air == g_saved.in_air) return;
     byte b[2] = {s.tries, s.in_air};
     if (LFS_WriteFile(DOOR_FILE, b, 2, false) >= 0) g_saved = s;
-    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: não gravou %s", DOOR_FILE);
+    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", DOOR_FILE);
 }
 
 static void last_set(const char *t)
 {
     strncpy(g_last, t, sizeof g_last - 1); /* só textos fixos: vão crus para o JSON */
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: %s", t);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s", t);
 }
 
 /* Desliga o ar configurado. Tenta conectar no endereço guardado e, se não der, procura pelo di.
@@ -602,7 +602,7 @@ static void air_off_task(beken_thread_arg_t arg)
     free(cert);
     free(key);
     if (result == ECHOFI_AIR_OK) err_set(NULL, 0);
-    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: desligar o ar: %s", g_err);
+    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: desligar o ar: %s", g_err);
     err_save();
     heap_note();
     last_set(result == ECHOFI_AIR_OK ? "porta aberta: ar desligado" : "não consegui desligar o ar");
@@ -698,7 +698,7 @@ static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
 static void applied_save(void)
 {
     if (save_small(APPLIED_FILE, &g_applied, sizeof g_applied) != 0)
-        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: não gravou %s", APPLIED_FILE);
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", APPLIED_FILE);
 }
 
 static void cloud_load(void)
@@ -827,7 +827,7 @@ static void cloud_task(beken_thread_arg_t arg)
     (void) arg;
     static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, millis_, cloud_stop};
     int r = echofi_cloud_send(&net, g_auth, &g_event, &g_res, g_cloud_err, sizeof g_cloud_err);
-    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: nuvem: %s", g_cloud_err);
+    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: nuvem: %s", g_cloud_err);
     heap_note();
     g_cloud_done = r == 0 ? 1 : -1;
     rtos_delete_thread(NULL);
@@ -874,7 +874,7 @@ static int remote_apply(void)
     g_applied.reported = 0;
     applied_save();
     echofi_led_confirm(&g_led);
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: ajustes %u aplicados", (unsigned) v);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: ajustes %u aplicados", (unsigned) v);
     return 1;
 }
 
@@ -978,7 +978,7 @@ static void door_second(void)
         HAL_FlashVars_SaveBootComplete();
         g_diag.awake_s = millis_() / 1000;
         save_small(DIAG_FILE, &g_diag, sizeof g_diag);
-        ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: dormindo (%u s; 0 = só o ímã)", (unsigned) out.sleep_s);
+        ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: dormindo (%u s; 0 = só o ímã)", (unsigned) out.sleep_s);
         g_pinDeepSleepWakeUp = out.sleep_s;
         g_bWantPinDeepSleep = true;
     }
@@ -1339,7 +1339,7 @@ static const efb_host_t g_ble_host = {NULL, NULL, NULL, ble_get_state, ble_set_w
 static void ble_start(void)
 {
     int r = EchoFiBle_Start(&g_ble_host);
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: Bluetooth %s",
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: Bluetooth %s",
                 r == 0 ? "ligado" : (r == 1 ? "já estava ligado" : "não ligou (memória, ou já houve uma sessão neste boot: reinicie)"));
 }
 
@@ -1413,7 +1413,7 @@ static commandResult_t CMD_Ble(const void *context, const char *cmd, const char 
     else if (Tokenizer_GetArgsCount() > 0 && !strcmp(Tokenizer_GetArg(0), "resetpass")) {
         init_lfs(1);
         lfs_remove(&lfs, BLE_PASS_FILE); /* volta à senha de fábrica */
-        ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: senha do Bluetooth voltou à de fábrica");
+        ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: senha do Bluetooth voltou à de fábrica");
     }
     else ble_start();
     return CMD_RES_OK;
@@ -1431,7 +1431,7 @@ static commandResult_t CMD_AirRead(const void *context, const char *cmd, const c
 
 static commandResult_t CMD_Heap(const void *context, const char *cmd, const char *args, int flags)
 {
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: heap livre %u (mínimo visto %u)", (unsigned) xPortGetFreeHeapSize(),
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: heap livre %u (mínimo visto %u)", (unsigned) xPortGetFreeHeapSize(),
                 (unsigned) g_heap_min);
     return CMD_RES_OK;
 }

@@ -1,4 +1,4 @@
-# EchoFi
+# Ecofy
 
 Aviso e desligamento automático do ar-condicionado quando a porta do quarto fica aberta. Um sensor magnético de porta Wi-Fi (Tuya TYWI-04, chip BK7231N) roda um firmware nosso, baseado no OpenBeken, e fala direto com o ar Samsung WindFree pela rede local (CoAP sobre DTLS), sem nuvem e sem servidor.
 
@@ -7,7 +7,7 @@ Plano aprovado: https://claude.ai/artifact/EVg5jseWDndeKQVjqKZkQZ
 ## Onde está cada coisa
 
 ```
-sensor-porta/   Firmware do sensor (OpenBeken enxuto + driver EchoFi), build, teste de PC
+sensor-porta/   Firmware do sensor (OpenBeken enxuto + driver Ecofy), build, teste de PC
 .github/        Action que compila o firmware e roda os testes
 ```
 

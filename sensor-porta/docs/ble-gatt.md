@@ -32,7 +32,7 @@ Não há pareamento do BLE; a proteção é uma **senha própria** do sensor, em
 
 ## GATT
 
-Anúncio: nome `EchoFi-XXXX` (XXXX = final do endereço MAC do Wi-Fi) e o UUID do serviço (resposta de varredura). Intervalo de 100 ms. O sensor é periférico, sem pareamento, MTU padrão (23): **todo pacote tem no máximo 20 bytes**; não precisa negociar MTU.
+Anúncio: nome `Ecofy-XXXX` (firmware anterior: `EchoFi-XXXX`; o app aceita os dois) (XXXX = final do endereço MAC do Wi-Fi) e o UUID do serviço (resposta de varredura). Intervalo de 100 ms. O sensor é periférico, sem pareamento, MTU padrão (23): **todo pacote tem no máximo 20 bytes**; não precisa negociar MTU.
 
 | | UUID | Propriedades |
 |---|---|---|
