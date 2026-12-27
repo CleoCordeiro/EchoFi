@@ -8,10 +8,15 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
 
 - **Sozinho ao pôr as pilhas:** ~8 s depois de ligar a energia, sempre. Também depois de um reinício comum, enquanto faltar Wi-Fi, ar, pino do ímã ou certificado. É assim que se faz a primeira configuração: não depende do botão.
 - **Desligado no dia a dia.** Quando o sensor acorda do deep sleep (ímã ou timer), o Bluetooth não sobe.
-- **Pelo botão, depois de descoberto o pino dele:** com o sensor acordado, segurar o botão (pino com função `Button` na configuração de pinos do OpenBeken) por **5 s seguidos**. Também liga com o comando `EchoFiBle` (console/UART).
+- **Pelo botão, sem tirar as pilhas:** segurar o botão por **5 s seguidos**.
+  - Pino do botão já conhecido (função `Button` no OpenBeken): o aperto também acorda o sensor do deep sleep; continue segurando até completar 5 s acordado.
+  - Pino ainda desconhecido: com o sensor acordado, vale qualquer pino sem função que saia do repouso por 5 s. Se o pino do ímã já estiver configurado, o firmware grava o pino achado como `Button`. Enquanto o ímã não estiver configurado, abrir ou fechar a porta por 5 s também abre o Bluetooth.
+  - Não há LED de retorno. Um botão já apertado na primeira leitura depois do boot conta como repouso: solte e aperte de novo (só com o pino desconhecido).
+  - Acordar pelo botão com a porta aberta recomeça a contagem dos 3 min.
+- Também liga com o comando `EchoFiBle` (console/UART).
 - **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
 - Enquanto está ativo, o driver mantém o sensor acordado, para o deep sleep não cortar a sessão.
-- **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Para configurar de novo, reinicie (o deep sleep já reinicia o aparelho).
+- **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Segurar o botão depois de uma sessão encerrada reinicia o sensor sozinho e abre outra; não precisa tirar as pilhas.
 - A página Wi-Fi (`/echofi`, modo AP) continua existindo como plano B.
 
 ## Segurança: senha do Bluetooth
@@ -93,7 +98,7 @@ python3 tools/echofi_ble.py --sim run "get" "pins 1" "wifi Casa senha12345" \
     'cfg {"di":"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22","wait_s":180}' "cert client.pem client.key" "air-scan" "test" "get" "save"
 ```
 
-Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): tire e ponha as pilhas, espere ~10 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta entra sozinha com a senha (`--password`, de fábrica `echofi`; `passwd NOVA` troca; no simulador, `--sim-password` define a inicial). Ela é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.login`/`set_password` a senha e `Client.send_file` o envio de arquivo.
+Com o sensor de verdade (PC com Bluetooth; `pip install bleak`): segure o botão por 5 s, espere ~10 s e rode o mesmo comando sem `--sim`. `python3 tools/echofi_ble.py scan` lista os sensores por perto. A ferramenta entra sozinha com a senha (`--password`, de fábrica `echofi`; `passwd NOVA` troca; no simulador, `--sim-password` define a inicial). Ela é também a referência para o app Android: `to_chunks`/`Assembler` são o formato de pedaços, `Client.login`/`set_password` a senha e `Client.send_file` o envio de arquivo.
 
 ## Custo (build de 23/12/2026, gcc 4.9.3 do SDK)
 
