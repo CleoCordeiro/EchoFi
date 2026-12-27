@@ -13,8 +13,7 @@ static echofi_decision_t sleep_magnet(void)
     return d;
 }
 
-echofi_decision_t echofi_decide(const echofi_cfg_t *c, echofi_state_t *st,
-                                echofi_wake_t wake, int door_open)
+echofi_decision_t echofi_decide(const echofi_cfg_t *c, echofi_state_t *st, echofi_wake_t wake, int door_open)
 {
     if (!door_open) { /* closed: nothing to do, reset the count */
         st->tries = st->recheck = 0;
@@ -29,8 +28,7 @@ echofi_decision_t echofi_decide(const echofi_cfg_t *c, echofi_state_t *st,
     return (echofi_decision_t){ECHOFI_ACT_SLEEP_TIMER, c->wait_s};
 }
 
-echofi_decision_t echofi_after_air(const echofi_cfg_t *c, echofi_state_t *st,
-                                   int air_result, int door_open)
+echofi_decision_t echofi_after_air(const echofi_cfg_t *c, echofi_state_t *st, int air_result, int door_open)
 {
     if (!door_open) {
         st->tries = st->recheck = 0;

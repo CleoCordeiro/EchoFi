@@ -27,7 +27,8 @@ void ef_shrink_file(const char *name)
     if (!lfs_present() || lfs_stat(&lfs, name, &info) < 0 || info.size <= 16 || info.size > 512) return;
     byte *b = LFS_ReadFile(name);
     if (!b) return;
-    if (echofi_storage_write(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not rewrite %s", name);
+    if (echofi_storage_write(name, b, (int) info.size) != 0)
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not rewrite %s", name);
     free(b);
 }
 
@@ -81,10 +82,7 @@ static byte *cred_read(const char *name, const char *built_in)
     return b;
 }
 
-static int cred_has(const char *name, const char *built_in)
-{
-    return built_in[0] || ef_file_exists(name);
-}
+static int cred_has(const char *name, const char *built_in) { return built_in[0] || ef_file_exists(name); }
 
 /* Writes a file that came from the page or Bluetooth (the folder may not exist yet). 0 = written. */
 int ef_upload_write(const char *name, const void *data, int len)

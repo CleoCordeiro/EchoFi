@@ -8,8 +8,8 @@
 #define ECHOFI_HOLD_S 5 /* consecutive seconds */
 
 typedef struct {
-    uint32_t rest;  /* resting levels, from the first reading */
-    uint8_t n[32];  /* consecutive seconds away from rest; stops counting when it fires */
+    uint32_t rest; /* resting levels, from the first reading */
+    uint8_t n[32]; /* consecutive seconds away from rest; stops counting when it fires */
     uint8_t armed;
     uint8_t pending; /* some pin is in the middle of the count */
 } echofi_hold_t;

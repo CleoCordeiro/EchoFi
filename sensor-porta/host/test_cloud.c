@@ -8,9 +8,16 @@
 int main(void)
 {
     char j[512], s[ECHOFI_UID_MAX];
-    echofi_event_t e = {.owner = "Ab12", .ip = "192.168.1.185", .door = 1, .door_changed = 1,
-                        .battery_mv = 2700, .battery_pct = 50, .air = 1,
-                        .wakes = 7, .awake_s = 9, .reason = 3};
+    echofi_event_t e = {.owner = "Ab12",
+                        .ip = "192.168.1.185",
+                        .door = 1,
+                        .door_changed = 1,
+                        .battery_mv = 2700,
+                        .battery_pct = 50,
+                        .air = 1,
+                        .wakes = 7,
+                        .awake_s = 9,
+                        .reason = 3};
     assert(echofi_cloud_body(j, sizeof j, &e) > 0);
     assert(strstr(j, "\"owner\":\"Ab12\"") && strstr(j, "\"door\":\"open\"") && strstr(j, "\"door_at\":{\".sv\""));
     assert(strstr(j, "\"battery_pct\":50") && strstr(j, "\"air_off\":\"ok\"") && j[strlen(j) - 1] == '}');

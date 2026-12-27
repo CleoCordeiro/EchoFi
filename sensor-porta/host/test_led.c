@@ -13,7 +13,10 @@ static void run(echofi_led_t *l, int config, int down, int n, const char *want, 
 {
     char got[64] = "";
     for (int i = 0; i < n; i++) got[i] = echofi_led_step(l, config, down, g_door) ? '#' : '.';
-    if (strcmp(got, want)) { printf("FALHOU %s: %s (esperado %s)\n", name, got, want); fails++; }
+    if (strcmp(got, want)) {
+        printf("FALHOU %s: %s (esperado %s)\n", name, got, want);
+        fails++;
+    }
 }
 
 int main(void)

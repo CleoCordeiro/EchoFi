@@ -4,7 +4,7 @@
 #if ENABLE_DRIVER_ECHOFI
 
 static echofi_led_t g_led; /* the page and Bluetooth request the confirmation blink */
-static int g_pin = -1;     /* magnet pin */
+static int g_pin = -1; /* magnet pin */
 static int g_batt_mv = -1;
 
 int ef_is_button(int role)
@@ -92,7 +92,8 @@ void ef_battery_read(void)
 {
 #ifdef BATT_EN_PIN
     if (PIN_GetPinRoleForPinIndex(BATT_EN_PIN) != IOR_None || PIN_GetPinRoleForPinIndex(BATT_ADC_PIN) != IOR_None ||
-        g_pin == BATT_EN_PIN || g_pin == BATT_ADC_PIN) return;
+        g_pin == BATT_EN_PIN || g_pin == BATT_ADC_PIN)
+        return;
     HAL_PIN_Setup_Output(BATT_EN_PIN);
     HAL_PIN_SetOutputValue(BATT_EN_PIN, 1);
     /* like the original firmware: wait for the divider to settle, up to 5 nearly equal readings in
@@ -140,7 +141,10 @@ echofi_pins_t ef_pins_get(void)
         int role = PIN_GetPinRoleForPinIndex(i);
         if (p.btn < 0 && ef_is_button(role)) p.btn = i;
         int k = door_role(role);
-        if (p.door < 0 && k >= 0) { p.door = i; p.pull = k; }
+        if (p.door < 0 && k >= 0) {
+            p.door = i;
+            p.pull = k;
+        }
     }
     return p;
 }
@@ -152,7 +156,8 @@ void ef_pins_apply(const echofi_pins_t *p)
     /* remove the old roles (from all pins) before setting the new ones: the two may swap places */
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int role = PIN_GetPinRoleForPinIndex(i);
-        if ((door_role(role) >= 0 && (i != p->door || role != DOOR_ROLES[p->pull])) || (ef_is_button(role) && i != p->btn))
+        if ((door_role(role) >= 0 && (i != p->door || role != DOOR_ROLES[p->pull])) ||
+            (ef_is_button(role) && i != p->btn))
             PIN_SetPinRoleForPinIndex(i, IOR_None);
     }
     if (p->door >= 0) PIN_SetPinRoleForPinIndex(p->door, DOOR_ROLES[p->pull]);

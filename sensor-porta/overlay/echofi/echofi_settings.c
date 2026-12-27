@@ -21,8 +21,9 @@ static int valid_di(const char *d)
     if (d[0] == 0) return 1; /* none */
     if (strlen(d) != 36) return 0;
     for (int i = 0; i < 36; i++) {
-        if (i == 8 || i == 13 || i == 18 || i == 23) { if (d[i] != '-') return 0; }
-        else if (!is_hex(d[i])) return 0;
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (d[i] != '-') return 0;
+        } else if (!is_hex(d[i])) return 0;
     }
     return 1;
 }
@@ -49,18 +50,19 @@ static int valid_ip(const char *ip)
 
 int echofi_settings_valid(const echofi_settings_t *s)
 {
-    return valid_di(s->di) && valid_ip(s->ip) && s->port >= 1 &&
-           s->rule.wait_s >= ECHOFI_WAIT_MIN_S && s->rule.wait_s <= ECHOFI_WAIT_MAX_S &&
-           s->rule.retry_s >= ECHOFI_RETRY_MIN_S && s->rule.retry_s <= ECHOFI_RETRY_MAX_S &&
-           s->rule.max_tries >= 1 && s->rule.max_tries <= ECHOFI_TRIES_MAX && s->door_inv <= 1;
+    return valid_di(s->di) && valid_ip(s->ip) && s->port >= 1 && s->rule.wait_s >= ECHOFI_WAIT_MIN_S &&
+           s->rule.wait_s <= ECHOFI_WAIT_MAX_S && s->rule.retry_s >= ECHOFI_RETRY_MIN_S &&
+           s->rule.retry_s <= ECHOFI_RETRY_MAX_S && s->rule.max_tries >= 1 && s->rule.max_tries <= ECHOFI_TRIES_MAX &&
+           s->door_inv <= 1;
 }
 
 int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max)
 {
-    int n = snprintf(out, max,
-                     "{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"wait_s\":%u,\"retry_s\":%u,\"max_tries\":%u,\"door_inv\":%u}",
-                     s->di, s->ip, (unsigned) s->port, (unsigned) s->rule.wait_s,
-                     (unsigned) s->rule.retry_s, (unsigned) s->rule.max_tries, (unsigned) s->door_inv);
+    int n = snprintf(
+        out, max,
+        "{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"wait_s\":%u,\"retry_s\":%u,\"max_tries\":%u,\"door_inv\":%u}",
+        s->di, s->ip, (unsigned) s->port, (unsigned) s->rule.wait_s, (unsigned) s->rule.retry_s,
+        (unsigned) s->rule.max_tries, (unsigned) s->door_inv);
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
@@ -108,15 +110,24 @@ int echofi_settings_from_json(echofi_settings_t *s, const char *json)
     if (get_str(json, "di", t.di, sizeof t.di, &f) < 0) return -1;
     if (get_str(json, "ip", t.ip, sizeof t.ip, &f) < 0) return -1;
     if (get_uint(json, "port", &u, &f) < 0) return -1;
-    if (f) { if (u > 65535) return -1; t.port = (uint16_t) u; }
+    if (f) {
+        if (u > 65535) return -1;
+        t.port = (uint16_t) u;
+    }
     if (get_uint(json, "wait_s", &u, &f) < 0) return -1;
     if (f) t.rule.wait_s = u;
     if (get_uint(json, "retry_s", &u, &f) < 0) return -1;
     if (f) t.rule.retry_s = u;
     if (get_uint(json, "max_tries", &u, &f) < 0) return -1;
-    if (f) { if (u > 255) return -1; t.rule.max_tries = (uint8_t) u; }
+    if (f) {
+        if (u > 255) return -1;
+        t.rule.max_tries = (uint8_t) u;
+    }
     if (get_uint(json, "door_inv", &u, &f) < 0) return -1;
-    if (f) { if (u > 1) return -1; t.door_inv = (uint8_t) u; }
+    if (f) {
+        if (u > 1) return -1;
+        t.door_inv = (uint8_t) u;
+    }
     if (!echofi_settings_valid(&t)) return -1;
     *s = t;
     return 0;
@@ -142,7 +153,10 @@ static int get_pin(const char *json, const char *key, uint32_t mask, int *pin)
     int f;
     if (get_uint(json, key, &u, &f) < 0) return -1;
     if (!f) return 0;
-    if (u == ECHOFI_PIN_NONE) { *pin = -1; return 0; }
+    if (u == ECHOFI_PIN_NONE) {
+        *pin = -1;
+        return 0;
+    }
     if (u > 31 || !((mask >> u) & 1)) return -1;
     *pin = (int) u;
     return 0;
@@ -155,7 +169,10 @@ int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask)
     int f;
     if (get_pin(json, "door_pin", mask, &t.door) < 0 || get_pin(json, "btn_pin", mask, &t.btn) < 0) return -1;
     if (get_uint(json, "door_pull", &u, &f) < 0) return -1;
-    if (f) { if (u > 2) return -1; t.pull = (int) u; }
+    if (f) {
+        if (u > 2) return -1;
+        t.pull = (int) u;
+    }
     if (t.door >= 0 && t.door == t.btn) return -1;
     *p = t;
     return 0;
@@ -166,7 +183,10 @@ static int hex4(const char *s)
     int v = 0;
     for (int i = 0; i < 4; i++) {
         char c = s[i];
-        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        int d = c >= '0' && c <= '9'   ? c - '0'
+                : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                       : -1;
         if (d < 0) return -1;
         v = v << 4 | d;
     }
@@ -197,21 +217,38 @@ size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t
                     int v = hex4(s + 1);
                     if (v < 0) break;
                     s += 5;
-                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000)) continue; /* control character and emoji in a pair: out */
+                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000))
+                        continue; /* control character and emoji in a pair: out */
                     if (v < 0x80) u[0] = (char) v;
-                    else if (v < 0x800) { u[0] = (char) (0xC0 | v >> 6); u[1] = (char) (0x80 | (v & 63)); k = 2; }
-                    else { u[0] = (char) (0xE0 | v >> 12); u[1] = (char) (0x80 | (v >> 6 & 63)); u[2] = (char) (0x80 | (v & 63)); k = 3; }
+                    else if (v < 0x800) {
+                        u[0] = (char) (0xC0 | v >> 6);
+                        u[1] = (char) (0x80 | (v & 63));
+                        k = 2;
+                    } else {
+                        u[0] = (char) (0xE0 | v >> 12);
+                        u[1] = (char) (0x80 | (v >> 6 & 63));
+                        u[2] = (char) (0x80 | (v & 63));
+                        k = 3;
+                    }
                 } else if (*s == '"' || *s == '\\' || *s == '/') u[0] = *s++;
-                else if (*s) { s++; continue; }
-                else break;
+                else if (*s) {
+                    s++;
+                    continue;
+                } else break;
             } else {
                 k = ch < 0x80 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : (ch & 0xF8) == 0xF0 ? 4 : 0;
                 size_t j = 0;
                 for (; j < k && (j == 0 || ((unsigned char) s[j] & 0xC0) == 0x80); j++) u[j] = s[j];
-                if (!k || j < k || ch < 0x20) { s++; continue; } /* stray byte */
+                if (!k || j < k || ch < 0x20) {
+                    s++;
+                    continue;
+                } /* stray byte */
                 s += k;
             }
-            if (full || n + k >= max) { full = 1; continue; }
+            if (full || n + k >= max) {
+                full = 1;
+                continue;
+            }
             memcpy(out + n, u, k);
             n += k;
         }
@@ -235,8 +272,8 @@ static void json_name(const char *names, const char *di, char *out, size_t max)
     out[o] = 0;
 }
 
-int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head,
-                         char *out, size_t max)
+int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json, const char *head, char *out,
+                         size_t max)
 {
     static const char fmt[] = "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"%s\"}";
     int len = snprintf(out, max, "%s\"found\":[", head);

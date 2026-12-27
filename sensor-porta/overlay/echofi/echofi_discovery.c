@@ -10,10 +10,10 @@
 extern int bk_rand(void);
 
 /* ---- OCF discovery (multicast + unicast sweep of the /24), read only ---- */
-#define FOUND_MAX 16       /* Samsung devices on the network, before picking out the air conditioners */
-#define LATE_MS 3000       /* after the sweep: some units take 2 to 3 s to answer */
+#define FOUND_MAX 16 /* Samsung devices on the network, before picking out the air conditioners */
+#define LATE_MS 3000 /* after the sweep: some units take 2 to 3 s to answer */
 #define KIND_TRIES 3
-#define KIND_WAIT_MS 1500  /* per GET /oic/d attempt */
+#define KIND_WAIT_MS 1500 /* per GET /oic/d attempt */
 
 /* 1 = a datagram arrived within 20 ms. */
 static int udp_poll(int sock, uint8_t *buf, size_t max, size_t *n, struct sockaddr_in *src)
@@ -43,7 +43,8 @@ static int collect(int sock, uint32_t ms, echofi_found_t *out, int found, int ma
         if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, r, f.di, &f.port) != 0 || !f.port) continue;
         if (want_di && strcmp(f.di, want_di)) continue;
         int dup = 0;
-        for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
+        for (int k = 0; k < found; k++)
+            if (!strcmp(out[k].di, f.di)) dup = 1;
         if (dup) continue;
         inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
         out[found++] = f;
@@ -58,8 +59,7 @@ int ef_discover(echofi_found_t *out, int max, const char *want_di)
     uint8_t pkt[64], token[8];
     int found = 0;
     for (int i = 0; i < 8; i++) token[i] = (uint8_t) (bk_rand() >> 4);
-    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token,
-                                          ECHOFI_RT_DOXM);
+    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token, ECHOFI_RT_DOXM);
 
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
@@ -91,7 +91,8 @@ static int only_ac(echofi_found_t *f, int n)
     static const char *const path[] = {"oic", "d"};
     uint8_t *rsp = malloc(768);
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
-    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32], kind[FOUND_MAX] = {0}; /* 0 no response, 1 air conditioner, 2 other */
+    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32],
+        kind[FOUND_MAX] = {0}; /* 0 no response, 1 air conditioner, 2 other */
     uint16_t mid = (uint16_t) bk_rand();
     int answered = 0, kept = 0;
     for (int i = 0; i < ECHOFI_COAP_TOKEN_LEN; i++) token[i] = (uint8_t) (bk_rand() >> 4);
@@ -117,7 +118,8 @@ static int only_ac(echofi_found_t *f, int n)
             }
         }
     }
-    for (int i = 0; i < n; i++) if (kind[i] == 1) f[kept++] = f[i];
+    for (int i = 0; i < n; i++)
+        if (kind[i] == 1) f[kept++] = f[i];
     if (sock >= 0) close(sock);
     free(rsp);
     return kept;

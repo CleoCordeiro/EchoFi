@@ -35,7 +35,7 @@
 #define LED_PIN 15
 #define DOOR_PIN_FACTORY 22
 #define BTN_PIN_FACTORY 14
-#define BATT_EN_PIN 23  /* driving it to 1 connects the battery divider */
+#define BATT_EN_PIN 23 /* driving it to 1 connects the battery divider */
 /* P20 (ADC3): half the battery voltage. The original firmware asks for channel index 2, which in
  * Tuya's adapter is converter channel 3, that is P20, not P24 (ADC2). */
 #define BATT_ADC_PIN 20
@@ -142,8 +142,12 @@ void ef_cert_json(char *out, size_t max);
 int echofi_http(http_request_t *r);
 
 /* ---- drv_echofi.c ---- */
-typedef struct { uint32_t wakes, awake_s; } ef_diag_t;
-typedef struct { uint32_t n, total_ms, max_ms, last_ms, off, fail; } ef_checks_t;
+typedef struct {
+    uint32_t wakes, awake_s;
+} ef_diag_t;
+typedef struct {
+    uint32_t n, total_ms, max_ms, last_ms, off, fail;
+} ef_checks_t;
 void ef_heap_note(void);
 size_t ef_heap_min(void);
 const ef_diag_t *ef_diag(void);

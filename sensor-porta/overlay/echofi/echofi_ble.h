@@ -7,8 +7,8 @@
 
 #include "echofi_ble_proto.h"
 
-#define ECHOFI_BLE_IDLE_S 300  /* shut down after this long without receiving anything */
-#define ECHOFI_BLE_MAX_S 900   /* and, in any case, after this long */
+#define ECHOFI_BLE_IDLE_S 300 /* shut down after this long without receiving anything */
+#define ECHOFI_BLE_MAX_S 900 /* and, in any case, after this long */
 
 /* Starts the session: `app` brings the sensor functions; send/seconds_left/exit_ are handled here.
  * Returns 0 if started, 1 if already active, -1 if it could not (memory, or there was already a

@@ -14,7 +14,7 @@ static char g_last[40];
 static volatile int g_air_result = ECHOFI_AIR_NONE;
 static volatile int g_new_ip; /* g_found has the air conditioner at another address */
 static volatile int g_air_sent; /* the last conversation sent the turn-off command */
-static int g_periodic;          /* the current request is a periodic check */
+static int g_periodic; /* the current request is a periodic check */
 
 static void air_log(const char *m, int code)
 {
@@ -23,9 +23,17 @@ static void air_log(const char *m, int code)
 
 /* ---- air conditioner reading (own task: large stack) ---- */
 /* The current request. Only whoever got the turn in air_claim() writes here and in g_air. */
-static struct { char ip[16]; int port; char di[37]; } g_req;
+static struct {
+    char ip[16];
+    int port;
+    char di[37];
+} g_req;
 /* new address of the air conditioner, found by the turn-off search */
-static struct { char ip[16]; int port; char di[37]; } g_found;
+static struct {
+    char ip[16];
+    int port;
+    char di[37];
+} g_found;
 
 /* One conversation with the air conditioner at a time: test and set with no other task in between.
  * 1 = it's your turn. */
@@ -61,7 +69,8 @@ static char g_err[48];
 static void err_set(const char *step, int code)
 {
     if (!step) g_err[0] = 0;
-    else if (code < 0) snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
+    else if (code < 0)
+        snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
     else snprintf(g_err, sizeof g_err, "%s %d, heap %u", step, code, (unsigned) xPortGetFreeHeapSize());
 }
 
@@ -90,9 +99,15 @@ static int air_connect(const char *cert, const char *key)
     if (g_air_fd < 0) return -1;
     if (connect(g_air_fd, (struct sockaddr *) &a, sizeof a) == 0) {
         static echofi_air_cfg_t cfg; /* g_air keeps the pointer after this function returns */
-        cfg = (echofi_air_cfg_t) {.io_ctx = &g_air_fd, .io_send = ef_net_send, .io_recv = ef_net_recv,
-                                  .io_recv_timeout = ef_net_recv_timeout, .millis = ef_millis,
-                                  .cert_pem = cert, .key_pem = key, .log = air_log, .sleep_ms = sleep_ms_};
+        cfg = (echofi_air_cfg_t){.io_ctx = &g_air_fd,
+                                 .io_send = ef_net_send,
+                                 .io_recv = ef_net_recv,
+                                 .io_recv_timeout = ef_net_recv_timeout,
+                                 .millis = ef_millis,
+                                 .cert_pem = cert,
+                                 .key_pem = key,
+                                 .log = air_log,
+                                 .sleep_ms = sleep_ms_};
         if (echofi_air_open(&g_air, &cfg) == 0) return 0;
         air_close_socket();
         return -2;
@@ -144,8 +159,8 @@ static void air_read(const char *cert, const char *key, size_t h0)
     test_set("handshake %u ms · %s · %s", (unsigned) (ef_millis() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
              p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
-    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s; free heap %u -> %u (DTLS uses %u)", g_test_text,
-                (unsigned) h0, (unsigned) h1, (unsigned) (h0 - h1));
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: %s; free heap %u -> %u (DTLS uses %u)", g_test_text, (unsigned) h0,
+                (unsigned) h1, (unsigned) (h0 - h1));
 }
 
 static void air_read_task(beken_thread_arg_t arg)
@@ -289,7 +304,8 @@ static void air_off_task(beken_thread_arg_t arg)
     err_save();
     ef_heap_note();
     last_set(result != ECHOFI_AIR_OK ? "não consegui desligar o ar"
-             : g_air_sent ? "porta aberta: ar desligado" : "porta aberta: ar já estava desligado");
+             : g_air_sent            ? "porta aberta: ar desligado"
+                                     : "porta aberta: ar já estava desligado");
     g_air_result = result;
     g_busy = 0;
     rtos_delete_thread(NULL);
@@ -330,7 +346,10 @@ int ef_air_periodic(void) { return g_periodic; }
 const char *ef_air_last(void) { return g_last; }
 const char *ef_air_error(void) { return g_err; }
 const char *ef_air_test_text(void) { return g_test_text; }
-const char *ef_air_test_state(void) { return g_test_state == TEST_RUNNING ? "running" : (g_test_state == TEST_DONE ? "done" : "idle"); }
+const char *ef_air_test_state(void)
+{
+    return g_test_state == TEST_RUNNING ? "running" : (g_test_state == TEST_DONE ? "done" : "idle");
+}
 
 void ef_air_error_load(void)
 {

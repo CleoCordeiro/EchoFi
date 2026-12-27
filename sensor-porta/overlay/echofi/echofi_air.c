@@ -52,18 +52,18 @@ void echofi_air_close(echofi_air_t *a)
 static int load_credentials(echofi_air_t *a, const echofi_air_cfg_t *cfg)
 {
     int ret;
-    if ((ret = mbedtls_ctr_drbg_seed(&a->drbg, mbedtls_entropy_func, &a->entropy,
-                                     (const unsigned char *) "echofi", 6)) != 0) {
+    if ((ret = mbedtls_ctr_drbg_seed(&a->drbg, mbedtls_entropy_func, &a->entropy, (const unsigned char *) "echofi",
+                                     6)) != 0) {
         log_(a, "drbg", ret);
         return ret;
     }
-    if ((ret = mbedtls_x509_crt_parse(&a->cert, (const unsigned char *) cfg->cert_pem,
-                                      strlen(cfg->cert_pem) + 1)) != 0) {
+    if ((ret = mbedtls_x509_crt_parse(&a->cert, (const unsigned char *) cfg->cert_pem, strlen(cfg->cert_pem) + 1)) !=
+        0) {
         log_(a, "cert", ret);
         return ret;
     }
-    if ((ret = mbedtls_pk_parse_key(&a->pk, (const unsigned char *) cfg->key_pem,
-                                    strlen(cfg->key_pem) + 1, NULL, 0)) != 0) {
+    if ((ret = mbedtls_pk_parse_key(&a->pk, (const unsigned char *) cfg->key_pem, strlen(cfg->key_pem) + 1, NULL, 0)) !=
+        0) {
         log_(a, "key", ret);
         return ret;
     }
@@ -74,8 +74,7 @@ static int setup_dtls(echofi_air_t *a, const echofi_air_cfg_t *cfg)
 {
     static const int suites[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0};
     int ret;
-    if ((ret = mbedtls_ssl_config_defaults(&a->conf, MBEDTLS_SSL_IS_CLIENT,
-                                           MBEDTLS_SSL_TRANSPORT_DATAGRAM,
+    if ((ret = mbedtls_ssl_config_defaults(&a->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_DATAGRAM,
                                            MBEDTLS_SSL_PRESET_DEFAULT)) != 0 ||
         (ret = mbedtls_ssl_conf_own_cert(&a->conf, &a->cert, &a->pk)) != 0) {
         log_(a, "conf", ret);
@@ -139,23 +138,32 @@ int echofi_air_open(echofi_air_t *a, const echofi_air_cfg_t *cfg)
 /* Sends req and waits for the response with our token. tries = sends (GET: 3; POST: 1, so a command
  * is never repeated). A datagram from another request and WANT_READ (retransmission from the air
  * conditioner, repeated record) are not errors: keep reading until the deadline. */
-static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t mid,
-                    const uint8_t *token, int tries, uint8_t *out, size_t out_max, int *code)
+static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t mid, const uint8_t *token, int tries,
+                    uint8_t *out, size_t out_max, int *code)
 {
     uint8_t rsp[MAX_PKT];
     for (int t = 0; t < tries; t++) {
         int n = mbedtls_ssl_write(&a->ssl, req, rlen);
-        if (n < 0) { log_(a, "envio", n); return -1; }
+        if (n < 0) {
+            log_(a, "envio", n);
+            return -1;
+        }
         uint32_t t0 = a->timer.millis();
         int acked = 0;
         while (a->timer.millis() - t0 < REPLY_MS) {
             n = mbedtls_ssl_read(&a->ssl, rsp, sizeof rsp);
             if (n == MBEDTLS_ERR_SSL_TIMEOUT) break;
             if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (n <= 0) { log_(a, "leitura", n); return -1; }
+            if (n <= 0) {
+                log_(a, "leitura", n);
+                return -1;
+            }
             echofi_rsp_t r;
             echofi_rsp_kind_t k = echofi_coap_parse(rsp, (size_t) n, mid, token, &r);
-            if (k == ECHOFI_RSP_EMPTY_ACK && !acked) { acked = 1; t0 = a->timer.millis(); } /* comes next */
+            if (k == ECHOFI_RSP_EMPTY_ACK && !acked) {
+                acked = 1;
+                t0 = a->timer.millis();
+            } /* comes next */
             if (k != ECHOFI_RSP_DATA) continue;
             if (r.needs_ack) {
                 uint8_t ack[4];
@@ -172,8 +180,7 @@ static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t m
     return -1;
 }
 
-int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
-                   uint8_t *out, size_t out_max, int *code)
+int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg, uint8_t *out, size_t out_max, int *code)
 {
     uint8_t req[64], token[ECHOFI_COAP_TOKEN_LEN];
     uint16_t mid = a->next_mid++;
@@ -240,7 +247,11 @@ int echofi_air_turn_off(echofi_air_t *a)
         if (p == 0) return 0;
         mute = p < 0 ? mute + 1 : 0;
     }
-    if (sent != 0) { a->step = step; a->code = code; } /* the root cause is the command */
-    else if (p == 1) log_(a, "ar continua ligado", 0);
+    if (sent != 0) {
+        a->step = step;
+        a->code = code;
+    } /* the root cause is the command */
+    else if (p == 1)
+        log_(a, "ar continua ligado", 0);
     return -1;
 }

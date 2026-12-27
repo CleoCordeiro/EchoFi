@@ -63,8 +63,8 @@ static int g_sleep_level = -1; /* magnet level used in the decision to sleep */
 /* the door changed between the decision and the sleep: the 1 s wake-up is not an expired deadline */
 #define MOVED_FILE "echofi_moved"
 static volatile int g_touched;
-static int g_turned_off;        /* actually turned it off during this wake-up */
-static int g_recheck_wake;      /* number of the periodic check that woke the sensor; 0 = not one */
+static int g_turned_off; /* actually turned it off during this wake-up */
+static int g_recheck_wake; /* number of the periodic check that woke the sensor; 0 = not one */
 
 static void door_save(void)
 {
@@ -90,14 +90,15 @@ static void door_init(void)
     int moved = ef_file_exists(MOVED_FILE);
     if (moved) {
         lfs_remove(&lfs, MOVED_FILE);
-        if (g_rebootReason == ECHOFI_REASON_TIMER) g_rebootReason = ECHOFI_REASON_PIN; /* for everyone else, it was the magnet */
+        if (g_rebootReason == ECHOFI_REASON_TIMER)
+            g_rebootReason = ECHOFI_REASON_PIN; /* for everyone else, it was the magnet */
     }
     if (g_rebootReason == ECHOFI_REASON_TIMER) g_recheck_wake = g_saved.recheck;
     echofi_wake_t wake = echofi_door_wake(g_rebootReason, moved);
     echofi_cfg_t rule = ef_settings_get().rule;
     /* power-on or requested restart: stay awake for a while to be configured; after a crash, don't */
-    echofi_door_start(&g_door, &rule, &g_saved, wake, g_rebootReason == ECHOFI_REASON_POWER_ON ||
-                                                       g_rebootReason == ECHOFI_REASON_RESTART);
+    echofi_door_start(&g_door, &rule, &g_saved, wake,
+                      g_rebootReason == ECHOFI_REASON_POWER_ON || g_rebootReason == ECHOFI_REASON_RESTART);
 }
 
 /* What the last conversation with the air conditioner ended with. */
@@ -178,10 +179,13 @@ static void door_second(void)
     int cloud_hold = ef_cloud_second(raw, g_door.open, g_recheck_wake > 1 && !g_turned_off);
     int fetched = ef_cloud_take_fetched();
     int configured = is_configured(touched, ef_cloud_take_reconfigure());
-    echofi_door_in_t in = {.open = raw, .configured = configured,
+    echofi_door_in_t in = {.open = raw,
+                           .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !ef_air_busy(),
                            .keep_awake = ef_air_busy() || cloud_hold || OTA_GetProgress() != -1 || echofi_ota_active(),
-                           .touched = touched, .air_result = result, .fetched = fetched};
+                           .touched = touched,
+                           .air_result = result,
+                           .fetched = fetched};
 #if ECHOFI_BLE
     if (EchoFiBle_Active() || ef_ble_button_busy()) in.keep_awake = 1;
 #endif
@@ -222,7 +226,8 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
 void EchoFi_Init(void)
 {
     ef_store_init();
-    if (g_rebootReason != ECHOFI_REASON_PIN && g_rebootReason != ECHOFI_REASON_TIMER) { /* not on every wake-up, to spare the flash */
+    if (g_rebootReason != ECHOFI_REASON_PIN &&
+        g_rebootReason != ECHOFI_REASON_TIMER) { /* not on every wake-up, to spare the flash */
         ef_shrink_file(EF_CONFIG_FILE);
         ef_shrink_file(ECHOFI_NAMES_FILE);
     }

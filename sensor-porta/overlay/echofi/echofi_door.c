@@ -4,8 +4,8 @@
 
 enum { PH_START, PH_WAIT, PH_WIFI, PH_FETCH, PH_AIR };
 
-void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
-                       echofi_wake_t wake, int window)
+void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved, echofi_wake_t wake,
+                       int window)
 {
     memset(d, 0, sizeof *d);
     d->rule = *rule;
@@ -40,10 +40,7 @@ static void apply(echofi_door_t *d, echofi_decision_t dec)
     }
 }
 
-static void decide(echofi_door_t *d, echofi_wake_t wake)
-{
-    apply(d, echofi_decide(&d->rule, &d->st, wake, d->open));
-}
+static void decide(echofi_door_t *d, echofi_wake_t wake) { apply(d, echofi_decide(&d->rule, &d->st, wake, d->open)); }
 
 /* The time changed in the middle of the count (a setting that arrived with the door already open). */
 static void follow_new_time(echofi_door_t *d)
@@ -74,10 +71,7 @@ static void after_fetch(echofi_door_t *d)
     }
 }
 
-static void after_air(echofi_door_t *d, int ok)
-{
-    apply(d, echofi_after_air(&d->rule, &d->st, ok, d->open));
-}
+static void after_air(echofi_door_t *d, int ok) { apply(d, echofi_after_air(&d->rule, &d->st, ok, d->open)); }
 
 /* What the confirmed reading and the current phase lead to. */
 static void advance(echofi_door_t *d, const echofi_door_in_t *in, int changed)

@@ -1,9 +1,9 @@
 #include "echofi_led.h"
 
-#define TAP 3      /* 0.3 s lit */
-#define CONFIRM 8  /* 0.8 s lit */
-#define GAP 3      /* 0.3 s off before, to tell it apart from the configuration blinks */
-#define BLINK 5    /* 0.5 s lit, 0.5 s off */
+#define TAP 3 /* 0.3 s lit */
+#define CONFIRM 8 /* 0.8 s lit */
+#define GAP 3 /* 0.3 s off before, to tell it apart from the configuration blinks */
+#define BLINK 5 /* 0.5 s lit, 0.5 s off */
 
 void echofi_led_confirm(echofi_led_t *l) { l->confirm = GAP + CONFIRM; }
 

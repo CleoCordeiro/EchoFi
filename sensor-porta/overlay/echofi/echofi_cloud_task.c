@@ -12,15 +12,17 @@
 /* ---- cloud (Firebase) ----
  * The EchoFiCloud task only uses the network; flash is read and written in the one-second thread. */
 #define OWNER_FILE "echofi_owner" /* uid of who may read; without the file nothing is sent */
-#define AUTH_FILE "echofi_auth"   /* echofi_auth_t: the sensor identity */
-#define SENT_FILE "echofi_sent"   /* {door already sent (255 = none), pending turn-off} */
+#define AUTH_FILE "echofi_auth" /* echofi_auth_t: the sensor identity */
+#define SENT_FILE "echofi_sent" /* {door already sent (255 = none), pending turn-off} */
 #define CONNECT_MS 5000
 
 static char g_owner[ECHOFI_UID_MAX];
 static echofi_auth_t *g_auth;
 /* What the database already has; the two bytes are the content of SENT_FILE. */
 #define DOOR_NOT_SENT 255
-static struct { uint8_t door, off; } g_sent = {DOOR_NOT_SENT, 0}; /* off: ef_cloud_report_off, still to send */
+static struct {
+    uint8_t door, off;
+} g_sent = {DOOR_NOT_SENT, 0}; /* off: ef_cloud_report_off, still to send */
 static volatile int g_cloud_abort; /* the air conditioner is about to start: the upload to the cloud gives up */
 static int g_reconfigure; /* the settings changed: check again whether there is an air conditioner and a key */
 static volatile int g_cloud_busy;
@@ -28,7 +30,9 @@ static volatile enum { CLOUD_FAILED = -1, CLOUD_RUNNING = 0, CLOUD_OK = 1 } g_cl
 static echofi_cloud_res_t g_res;
 /* Settings from Firebase: applied version and whether the database already knows. Without the file, nothing applied. */
 #define APPLIED_FILE "echofi_ajustes"
-static struct { uint32_t version, reported; } g_applied = {0, 1};
+static struct {
+    uint32_t version, reported;
+} g_applied = {0, 1};
 static echofi_event_t g_event;
 static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
 static int g_cloud_fd = -1;
@@ -92,8 +96,7 @@ static void auth_save(void)
     char *b = malloc(max);
     if (!b) return;
     int n = snprintf(b, max, "%s\n%s\n%s", g_auth->uid, g_auth->refresh, g_auth->id_token);
-    if (echofi_storage_write(AUTH_FILE, b, n) != 0)
-        snprintf(g_cloud_err, sizeof g_cloud_err, EF_ERR_NO_SPACE);
+    if (echofi_storage_write(AUTH_FILE, b, n) != 0) snprintf(g_cloud_err, sizeof g_cloud_err, EF_ERR_NO_SPACE);
     free(b);
 }
 
@@ -113,7 +116,11 @@ int ef_cloud_owner_set(const char *uid)
     return 0;
 }
 
-static int cloud_stop(void *ctx) { (void) ctx; return g_cloud_abort; }
+static int cloud_stop(void *ctx)
+{
+    (void) ctx;
+    return g_cloud_abort;
+}
 
 static void cloud_close(void *ctx)
 {
@@ -148,7 +155,10 @@ static int cloud_open(void *ctx, const char *host)
         }
     }
     freeaddrinfo(a);
-    if (!ok) { cloud_close(ctx); return -1; }
+    if (!ok) {
+        cloud_close(ctx);
+        return -1;
+    }
     return 0;
 }
 
@@ -168,7 +178,8 @@ static int cloud_recv_io(void *ctx, unsigned char *buf, size_t len, uint32_t ms)
 static void cloud_task(beken_thread_arg_t arg)
 {
     (void) arg;
-    static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, ef_millis, cloud_stop};
+    static const echofi_net_t net = {NULL,          cloud_open, cloud_close, cloud_send_io,
+                                     cloud_recv_io, ef_millis,  cloud_stop};
     int r = echofi_cloud_send(&net, g_auth, &g_event, &g_res, g_cloud_err, sizeof g_cloud_err);
     if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: cloud: %s", g_cloud_err);
     ef_heap_note();
@@ -194,11 +205,17 @@ static int cloud_start(int door)
     if (!auth_ready()) return -1;
     snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
     snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
-    g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
-                                .door_changed = door != g_sent.door, .battery_mv = ef_battery_mv(),
-                                .battery_pct = echofi_battery_pct(ef_battery_mv()), .air = g_sent.off,
-                                .wakes = ef_diag()->wakes, .awake_s = ef_diag()->awake_s, .reason = g_rebootReason,
-                                .applied = g_applied.reported ? 0 : g_applied.version};
+    g_event = (echofi_event_t){.owner = g_event_owner,
+                               .ip = g_event_ip,
+                               .door = door,
+                               .door_changed = door != g_sent.door,
+                               .battery_mv = ef_battery_mv(),
+                               .battery_pct = echofi_battery_pct(ef_battery_mv()),
+                               .air = g_sent.off,
+                               .wakes = ef_diag()->wakes,
+                               .awake_s = ef_diag()->awake_s,
+                               .reason = g_rebootReason,
+                               .applied = g_applied.reported ? 0 : g_applied.version};
     return cloud_spawn();
 }
 
@@ -224,10 +241,13 @@ static int remote_apply(void)
 static void fetch_step(void)
 {
     if (g_fetch != FETCH_REQUESTED || g_cloud_busy) return;
-    g_event = (echofi_event_t) {.fetch_only = 1};
+    g_event = (echofi_event_t){.fetch_only = 1};
     snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
     if (auth_ready() && cloud_spawn() == 0) g_fetch = FETCH_RUNNING;
-    else { g_fetch = FETCH_NONE; g_fetched = 1; }
+    else {
+        g_fetch = FETCH_NONE;
+        g_fetched = 1;
+    }
 }
 
 /* What reached the database. Returns 1 if only the confirmation of the settings didn't get in. */
@@ -267,15 +287,23 @@ int ef_cloud_second(int raw, int door_open, int quiet_recheck)
 {
     cloud_finish(raw);
     /* during a conversation with the air conditioner the settings wait: it uses the ones in effect when it started */
-    if (echofi_sync_take_fresh(&g_sync, ef_air_busy()) && g_owner[0] && !strcmp(g_event_owner, g_owner) && remote_apply()) {
+    if (echofi_sync_take_fresh(&g_sync, ef_air_busy()) && g_owner[0] && !strcmp(g_event_owner, g_owner) &&
+        remote_apply()) {
         echofi_sync_settings_applied(&g_sync);
         g_reconfigure = 1;
     }
     fetch_step();
-    echofi_sync_in_t in = {.raw = raw, .door_open = door_open, .quiet_recheck = quiet_recheck,
-                           .fetching = g_fetch != FETCH_NONE || g_fetched, .has_owner = g_owner[0] != 0,
-                           .busy = g_cloud_busy, .applied_reported = g_applied.reported, .off_pending = g_sent.off,
-                           .sent_door = g_sent.door, .air_busy = ef_air_busy(), .wifi = Main_HasWiFiConnected()};
+    echofi_sync_in_t in = {.raw = raw,
+                           .door_open = door_open,
+                           .quiet_recheck = quiet_recheck,
+                           .fetching = g_fetch != FETCH_NONE || g_fetched,
+                           .has_owner = g_owner[0] != 0,
+                           .busy = g_cloud_busy,
+                           .applied_reported = g_applied.reported,
+                           .off_pending = g_sent.off,
+                           .sent_door = g_sent.door,
+                           .air_busy = ef_air_busy(),
+                           .wifi = Main_HasWiFiConnected()};
     echofi_sync_out_t out = echofi_sync_step(&g_sync, &in);
     if (out.upload && cloud_start(raw) != 0) echofi_sync_start_failed(&g_sync);
     return out.hold;

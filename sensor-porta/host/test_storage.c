@@ -7,10 +7,21 @@
 #include "lfs.h"
 
 /* o lfs_util.h do OpenBeken registra os avisos por aqui */
-void addLogAdv(int level, int feature, const char *fmt, ...) { (void) level; (void) feature; (void) fmt; }
+void addLogAdv(int level, int feature, const char *fmt, ...)
+{
+    (void) level;
+    (void) feature;
+    (void) fmt;
+}
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            printf("FALHOU %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
 #define BLOCK 4096
 #define BLOCKS 8
@@ -44,19 +55,45 @@ static int bd_erase(const struct lfs_config *c, lfs_block_t b)
     memset(disk + b * BLOCK, 0xff, BLOCK);
     return 0;
 }
-static int bd_sync(const struct lfs_config *c) { (void) c; return 0; }
+static int bd_sync(const struct lfs_config *c)
+{
+    (void) c;
+    return 0;
+}
 
 #ifdef LFS_THREADSAFE /* o build.sh liga no lfs.h: toda chamada tem de soltar a trava que pegou */
 static int locked;
-static int bd_lock(const struct lfs_config *c) { (void) c; CHECK(!locked); locked = 1; return 0; }
-static int bd_unlock(const struct lfs_config *c) { (void) c; CHECK(locked); locked = 0; return 0; }
+static int bd_lock(const struct lfs_config *c)
+{
+    (void) c;
+    CHECK(!locked);
+    locked = 1;
+    return 0;
+}
+static int bd_unlock(const struct lfs_config *c)
+{
+    (void) c;
+    CHECK(locked);
+    locked = 0;
+    return 0;
+}
 #endif
 
-static const struct lfs_config cfg = {.read = bd_read, .prog = bd_prog, .erase = bd_erase, .sync = bd_sync,
-                                      .read_size = 1, .prog_size = 1, .block_size = BLOCK, .block_count = BLOCKS,
-                                      .cache_size = 512, .lookahead_size = 16, .block_cycles = 500
+static const struct lfs_config cfg = {.read = bd_read,
+                                      .prog = bd_prog,
+                                      .erase = bd_erase,
+                                      .sync = bd_sync,
+                                      .read_size = 1,
+                                      .prog_size = 1,
+                                      .block_size = BLOCK,
+                                      .block_count = BLOCKS,
+                                      .cache_size = 512,
+                                      .lookahead_size = 16,
+                                      .block_cycles = 500
 #ifdef LFS_THREADSAFE
-                                      , .lock = bd_lock, .unlock = bd_unlock
+                                      ,
+                                      .lock = bd_lock,
+                                      .unlock = bd_unlock
 #endif
 };
 lfs_t lfs;
@@ -112,8 +149,7 @@ int main(void)
           same("echofi_auth", id, sizeof id));
 
     /* não cabe: erro, e o antigo continua */
-    CHECK(echofi_storage_write(ECHOFI_KEY_FILE, big, sizeof big + 0) != 0 ||
-          same(ECHOFI_KEY_FILE, big, sizeof big));
+    CHECK(echofi_storage_write(ECHOFI_KEY_FILE, big, sizeof big + 0) != 0 || same(ECHOFI_KEY_FILE, big, sizeof big));
     reboot();
     CHECK(same(ECHOFI_CERT_FILE, pem, sizeof pem) && same("echofi_auth", id, sizeof id));
     CHECK(echofi_storage_write(ECHOFI_KEY_FILE, key, sizeof key) == 0);
@@ -156,9 +192,18 @@ int main(void)
     CHECK(echofi_storage_web_allowed("echofi/nomes.json", 1));
     CHECK(echofi_storage_web_allowed("echofi/client.pem", 1));
     CHECK(echofi_storage_web_allowed("echofi/client.key", 1));
-    const char *closed[] = {"echofi/client.pem", "echofi/client.key", "echofi_auth", "echofi_ble_pass",
-                            "", "echofi", "echofi/", "echofi/nomes.json/", "echofi/nomes.jso", "/echofi/nomes.json",
-                            "echofi/../echofi_auth", "echofi/nomes.json%00"};
+    const char *closed[] = {"echofi/client.pem",
+                            "echofi/client.key",
+                            "echofi_auth",
+                            "echofi_ble_pass",
+                            "",
+                            "echofi",
+                            "echofi/",
+                            "echofi/nomes.json/",
+                            "echofi/nomes.jso",
+                            "/echofi/nomes.json",
+                            "echofi/../echofi_auth",
+                            "echofi/nomes.json%00"};
     for (unsigned i = 0; i < sizeof closed / sizeof *closed; i++) CHECK(!echofi_storage_web_allowed(closed[i], 0));
     CHECK(!echofi_storage_web_allowed("echofi_auth", 1) && !echofi_storage_web_allowed("echofi_config.json", 1));
 

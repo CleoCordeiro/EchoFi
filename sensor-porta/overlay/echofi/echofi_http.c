@@ -33,8 +33,8 @@ int ef_wifi_json(char *out, size_t max)
 {
     char ssid[200];
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
-    return snprintf(out, max, "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s", ssid, HAL_GetMyIPString(),
-                    HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false");
+    return snprintf(out, max, "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s", ssid,
+                    HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false");
 }
 
 void ef_cert_json(char *out, size_t max)
@@ -57,20 +57,20 @@ static int api_state(http_request_t *r)
     const echofi_door_t *door = ef_door();
     const ef_checks_t *checks = ef_checks();
     int n = snprintf(j, STATE_MAX,
-             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
-             "%s},\"cfg\":%s,"
-             "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
-             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
-             "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
-             "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
-             door->open < 0 ? "unknown" : (door->open ? "open" : "closed"), (unsigned) door->door_s,
-             ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_air_last(), ef_air_error(), (unsigned) xPortGetFreeHeapSize(), (unsigned) ef_heap_min(),
-             wifi, cfgj, cert,
-             ef_air_test_state(), ef_air_test_text(),
-             ef_cloud_uid(), ef_cloud_owner(), ef_cloud_error(),
-             (unsigned) ef_diag()->wakes, (unsigned) ef_diag()->awake_s, (int) g_rebootReason,
-             (unsigned) checks->n, (unsigned) checks->total_ms, (unsigned) checks->max_ms,
-             (unsigned) checks->last_ms, (unsigned) checks->off, (unsigned) checks->fail);
+                     "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%"
+                     "s\",\"heap\":%u,\"heap_min\":%u,"
+                     "%s},\"cfg\":%s,"
+                     "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
+                     "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
+                     "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
+                     "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
+                     door->open < 0 ? "unknown" : (door->open ? "open" : "closed"), (unsigned) door->door_s,
+                     ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_air_last(), ef_air_error(),
+                     (unsigned) xPortGetFreeHeapSize(), (unsigned) ef_heap_min(), wifi, cfgj, cert, ef_air_test_state(),
+                     ef_air_test_text(), ef_cloud_uid(), ef_cloud_owner(), ef_cloud_error(),
+                     (unsigned) ef_diag()->wakes, (unsigned) ef_diag()->awake_s, (int) g_rebootReason,
+                     (unsigned) checks->n, (unsigned) checks->total_ms, (unsigned) checks->max_ms,
+                     (unsigned) checks->last_ms, (unsigned) checks->off, (unsigned) checks->fail);
     if (n < 0 || n >= STATE_MAX) json_reply(r, 500, "{}"); /* a truncated JSON is useless */
     else json_reply(r, 200, j);
     free(j);
@@ -80,7 +80,10 @@ static int api_state(http_request_t *r)
 static int api_scan(http_request_t *r)
 {
     char *j = malloc(1536);
-    if (!j || ef_scan_json("{", j, 1536) < 0) { free(j); return json_reply(r, 500, "{}"); }
+    if (!j || ef_scan_json("{", j, 1536) < 0) {
+        free(j);
+        return json_reply(r, 500, "{}");
+    }
     json_reply(r, 200, j);
     free(j);
     return 0;
@@ -171,11 +174,8 @@ static const struct {
     int post_only;
     int (*handler)(http_request_t *r);
 } ROUTES[] = {
-    {"echofi/api/state", 0, api_state},
-    {"echofi/api/air/scan", 0, api_scan},
-    {"echofi/api/config", 1, api_config},
-    {"echofi/api/air/test", 1, api_test},
-    {"echofi/api/save", 1, api_save},
+    {"echofi/api/state", 0, api_state},   {"echofi/api/air/scan", 0, api_scan}, {"echofi/api/config", 1, api_config},
+    {"echofi/api/air/test", 1, api_test}, {"echofi/api/save", 1, api_save},
 };
 
 int echofi_http(http_request_t *r)
