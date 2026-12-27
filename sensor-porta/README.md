@@ -17,6 +17,8 @@ A Action `.github/workflows/sensor-porta.yml` faz o mesmo e publica os `.bin` e 
 | T1-U-HL (BK7238) | `out/bk7238-lean/OpenBK7238_QIO_lean.bin` | `out/bk7238-lean/OpenBK7238_lean.rbl` |
 | CB3S (BK7231N) | `out/bk7231n-lean/OpenBK7231N_QIO_lean.bin` | `out/bk7231n-lean/OpenBK7231N_lean.rbl` |
 
+Com `assinatura.pub` no repositório, o `.rbl` precisa estar assinado: veja [docs/atualizacao-assinada.md](docs/atualizacao-assinada.md).
+
 A atualização por Wi-Fi só aceita o `.rbl` (o arquivo começa com `RBL` e um byte zero). Os `_UA_` e `_QIO_` são para gravar pelos fios, nunca pela página `/ota`. No BK7238 a primeira gravação precisa trocar também o bootloader: o original da Tuya usa outro formato e não abre o `.rbl`. O BK7231GUIFlashTool faz isso sozinho com o arquivo QIO (grava desde o endereço 0); use "Backup and flash new firmware", que também copia a calibração do rádio para o lugar certo.
 
 Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).

@@ -25,7 +25,7 @@ CCFLAGS += -Wno-misleading-indentation
 INCLUDES := -I$(MBEDTLS_DIR)/include -I$(OBK_DIR)/driver/echofi $(INCLUDES)
 APP_C += $(ECHOFI_MBED)
 # com ECHOFI_BLE=0 o build.sh apaga os echofi_ble*: o wildcard fica vazio
-ECHOFI_SRC = drv_echofi.c echofi_air.c echofi_cloud.c echofi_coap.c echofi_door.c echofi_hold.c echofi_led.c echofi_logic.c echofi_settings.c \
+ECHOFI_SRC = drv_echofi.c echofi_air.c echofi_cloud.c echofi_coap.c echofi_door.c echofi_fw.c echofi_hold.c echofi_led.c echofi_logic.c echofi_settings.c \
   $(notdir $(wildcard $(ECHOFI_ROOT)/src/driver/echofi/echofi_ble*.c))
 # o SDK injeta -DMBEDTLS_CONFIG_FILE=tls_config.h depois do nosso: nos objetos do mbedTLS 2.28 o nosso vence
 ECHOFI_OBJS = $(foreach f,$(ECHOFI_MBED) $(ECHOFI_SRC),%/$(notdir $(basename $(f))).app.o)
