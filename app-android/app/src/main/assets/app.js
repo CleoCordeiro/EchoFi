@@ -337,6 +337,8 @@ const ACTIONS = {
   async nameAir() {
     const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: `Aparelho de final ${di.slice(-4)}. Use, por exemplo, o cômodo onde ele fica. O nome fica gravado no sensor.`, value: store.names[di] || store.seen[di] || "", max: 24});
     if (!n) return render();
+    const twin = Object.keys(store.names).find(k => k !== di && store.names[k].toLowerCase() === n.toLowerCase());
+    if (twin) { render(); return toast(`"${n}" já é o nome do ar de final ${twin.slice(-4)}. Use outro.`); }
     store.names[di] = store.pending[di] = n; persist(); render();
     if (!await syncNames()) toast("Nome guardado só no celular. Gravo no sensor na próxima conexão.");
   },

@@ -109,6 +109,9 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   // o nome fica no sensor, e uma falha na hora de gravar é refeita na conexão seguinte
   assert.deepEqual(JSON.parse(sensor.files["nomes.json"]), {"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22": "Quarto do casal"});
 
+  await tap("Ar-condicionado"); await tap("Dar nome"); await page.fill("#resp", "quarto do CASAL"); await tap("Pronto"); await see("já é o nome do ar de final 9d22");
+  await tap("Pronto"); await see("Porta aberta");
+
   // tempo de espera e salvar
   await tap("Tempo de espera"); await tap("5 min"); await tap("Aumentar tempo"); await tap("Aumentar tentativas"); await foto("tempo");
   await tap("Pronto"); await see("5 min 30 s"); await tap("Salvar no sensor"); await see("Monitoramento ativo"); await foto("inicio");
