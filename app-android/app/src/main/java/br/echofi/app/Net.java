@@ -7,6 +7,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -20,6 +21,10 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -166,6 +171,91 @@ final class Net {
         return i + n <= t.length() ? t.substring(i, i + n) : "";
     }
 
+    /**
+     * Aparelhos OCF (os ar-condicionados entre eles) na rede do Wi-Fi: {"found":[{di, ip, port}]}. A porta é a
+     * segura, a que o sensor usa para desligar. Só lê; o tipo de cada um sai de kind().
+     */
+    JSONObject airs() throws IOException, JSONException, Problem {
+        Network net = wifi();
+        LinkAddress own = address(net);
+        if (own == null) throw new Problem("no_wifi");
+        try (DatagramSocket s = new DatagramSocket()) {
+            net.bindSocket(s);
+            List<InetSocketAddress> to = new ArrayList<>();
+            to.add(new InetSocketAddress(InetAddress.getByName("224.0.1.187"), 5683));
+            for (String ip : hosts(own)) to.add(new InetSocketAddress(InetAddress.getByName(ip), 5683));
+            return new JSONObject().put("found", discover(s, to, 900));
+        }
+    }
+
+    /** GET /oic/res?rt=oic.r.doxm, sem segurança: três rodadas, repetindo só para quem ainda não respondeu. */
+    static JSONArray discover(DatagramSocket s, List<InetSocketAddress> to, int waitMs) throws IOException, JSONException {
+        byte[] ask = new byte[64], buf = new byte[2048];
+        int n = 0;
+        for (int b : new int[]{0x58, 0x01, 0x45, 0x47, 'E', 'c', 'o', 'f', 'y', 'a', 'r', 's', 0xb3, 'o', 'i', 'c', 0x03, 'r', 'e', 's', 0x4d, 0})
+            ask[n++] = (byte) b;
+        for (char c : "rt=oic.r.doxm".toCharArray()) ask[n++] = (byte) c;
+        ask[n++] = 0x21;
+        ask[n++] = 0x3c; // Accept CBOR
+        JSONArray found = new JSONArray();
+        Set<String> dis = new HashSet<>();
+        Set<InetAddress> answered = new HashSet<>();
+        for (int round = 0; round < 3; round++) {
+            int sent = 0;
+            for (InetSocketAddress a : to) {
+                if (answered.contains(a.getAddress())) continue;
+                try {
+                    s.send(new DatagramPacket(ask, n, a));
+                } catch (IOException e) {
+                    continue; // um endereço que não sai não para a busca
+                }
+                if (++sent % 32 == 0) drain(s, buf, 20, found, dis, answered); // sem rajada na rede
+            }
+            drain(s, buf, waitMs, found, dis, answered);
+        }
+        return found;
+    }
+
+    private static void drain(DatagramSocket s, byte[] buf, int ms, JSONArray found, Set<String> dis, Set<InetAddress> answered)
+            throws IOException, JSONException {
+        long end = System.nanoTime() + ms * 1000000L;
+        for (long left; (left = (end - System.nanoTime()) / 1000000L) > 0; ) {
+            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            s.setSoTimeout((int) left);
+            try {
+                s.receive(p);
+            } catch (java.net.SocketTimeoutException e) {
+                return;
+            }
+            JSONObject air = air(new String(buf, 0, p.getLength(), "ISO-8859-1"));
+            if (air == null) continue;
+            answered.add(p.getAddress());
+            if (dis.add(air.getString("di"))) found.put(air.put("ip", p.getAddress().getHostAddress()));
+        }
+    }
+
+    /** di e porta segura no CBOR da resposta (mesma leitura do firmware); null se não for uma resposta à busca. */
+    private static JSONObject air(String t) throws JSONException {
+        if (t.length() < 12 || !t.startsWith("Ecofyars", 4)) return null;
+        int d = t.indexOf("bdix$"), q = t.indexOf("dport"); // "di" com 36 letras; "port" e um inteiro
+        if (d < 0 || d + 41 > t.length() || q < 0 || q + 6 >= t.length()) return null;
+        int port = t.charAt(q + 5) == 0x18 ? t.charAt(q + 6) : t.charAt(q + 5) == 0x19 && q + 7 < t.length() ? t.charAt(q + 6) << 8 | t.charAt(q + 7) : 0;
+        return port == 0 ? null : new JSONObject().put("di", t.substring(d + 5, d + 41)).put("port", port);
+    }
+
+    /** Todos os outros endereços da rede do Wi-Fi (no máximo 1022). */
+    private static List<String> hosts(LinkAddress own) {
+        int me = 0, prefix = Math.min(30, Math.max(22, own.getPrefixLength()));
+        for (byte b : own.getAddress().getAddress()) me = me << 8 | (b & 0xFF);
+        int size = (1 << (32 - prefix)) - 1, base = me & ~size;
+        List<String> all = new ArrayList<>();
+        for (int i = 1; i < size; i++) {
+            int ip = base + i;
+            if (ip != me) all.add((ip >>> 24) + "." + (ip >> 16 & 255) + "." + (ip >> 8 & 255) + "." + (ip & 255));
+        }
+        return all;
+    }
+
     /** O sensor não se anuncia na rede: tenta o último endereço e depois todos os da rede do Wi-Fi. */
     JSONObject find(String last) throws Problem, InterruptedException {
         Network net = wifi();
@@ -173,21 +263,13 @@ final class Net {
             JSONObject r = probe(net, last, 1500);
             if (r != null) return r;
         }
-        int me = 0, prefix = 24;
         LinkAddress own = address(net);
-        if (own != null) {
-            for (byte b : own.getAddress().getAddress()) me = me << 8 | (b & 0xFF);
-            prefix = Math.min(30, Math.max(22, own.getPrefixLength())); // no máximo 1022 endereços
-        }
-        if (me == 0) throw new Problem("no_wifi");
-        int hosts = (1 << (32 - prefix)) - 1, base = me & ~hosts, asked = 0;
+        if (own == null) throw new Problem("no_wifi");
+        int asked = 0;
         ExecutorService pool = Executors.newFixedThreadPool(48);
         try {
             CompletionService<JSONObject> jobs = new ExecutorCompletionService<>(pool);
-            for (int i = 1; i < hosts; i++) {
-                int ip = base + i;
-                if (ip == me) continue;
-                String text = (ip >>> 24) + "." + (ip >> 16 & 255) + "." + (ip >> 8 & 255) + "." + (ip & 255);
+            for (String text : hosts(own)) {
                 jobs.submit(() -> probe(net, text, 900));
                 asked++;
             }
