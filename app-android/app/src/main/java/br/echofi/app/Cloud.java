@@ -75,6 +75,20 @@ final class Cloud {
                 });
     }
 
+    /** Manda o link para criar outra senha. Conta inexistente também responde "ok", para não revelar quem tem conta. */
+    void reset(String email, Bridge.Reply r) {
+        auth.setLanguageCode("pt-BR");
+        auth.sendPasswordResetEmail(email).addOnCompleteListener(t -> {
+            if (t.isSuccessful()) {
+                r.ok(null);
+                return;
+            }
+            String code = code(t.getException());
+            if (code.equals("auth:ERROR_USER_NOT_FOUND")) r.ok(null);
+            else r.fail(code);
+        });
+    }
+
     private static String code(Exception e) {
         if (e instanceof FirebaseNetworkException) return "offline";
         if (e instanceof FirebaseTooManyRequestsException) return "auth:TOO_MANY_ATTEMPTS_TRY_LATER";

@@ -5,8 +5,9 @@ class Firebase {
   constructor(event) {
     this.event = event;
     this.users = {}; this.db = {sensores: {}, usuarios: {}, ajustes: {}};
-    this.account = null; this.watching = null;
+    this.account = null; this.watching = null; this.resets = [];
   }
+  reset(email) { this.resets.push(email); return null; }
   enter({create, email, password}) {
     if (create) {
       if (this.users[email]) throw "auth:ERROR_EMAIL_ALREADY_IN_USE";

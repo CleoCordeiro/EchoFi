@@ -9,6 +9,7 @@ const Cloud = (() => {
     async load() { account = await Native.call("cloudAccount"); },
     async signIn(email, password) { account = await Native.call("cloudEnter", {create: false, email, password}); },
     async signUp(email, password) { account = await Native.call("cloudEnter", {create: true, email, password}); },
+    reset: email => Native.call("cloudReset", {email}),
     async signOut() { account = null; await Native.call("cloudSignOut"); },
     register: sensor => Native.call("cloudRegister", {sensor}),
     settings: (sensor, values) => Native.call("cloudSettings", {sensor, values}),

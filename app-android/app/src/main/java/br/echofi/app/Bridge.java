@@ -11,6 +11,7 @@ import android.database.Cursor;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.net.wifi.ScanResult;
+import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -173,6 +174,9 @@ final class Bridge {
             case "cloudEnter":
                 cloud.enter(a.getBoolean("create"), a.getString("email"), a.getString("password"), r);
                 break;
+            case "cloudReset":
+                cloud.reset(a.getString("email"), r);
+                break;
             case "cloudSignOut":
                 cloud.signOut();
                 r.ok(null);
@@ -299,10 +303,14 @@ final class Bridge {
             hold[0] = null;
             try {
                 JSONArray out = new JSONArray();
+                // a rede em que o celular está vem marcada, para a pessoa só digitar a senha
+                WifiInfo info = wifi.getConnectionInfo();
+                String current = info == null || info.getSSID() == null ? "" : info.getSSID().replaceAll("^\"|\"$", "");
                 for (ScanResult s : wifi.getScanResults()) {
                     String c = s.capabilities;
                     out.put(new JSONObject().put("ssid", s.SSID).put("rssi", s.level).put("freq", s.frequency)
-                            .put("open", !(c.contains("WPA") || c.contains("RSN") || c.contains("SAE") || c.contains("WEP"))));
+                            .put("open", !(c.contains("WPA") || c.contains("RSN") || c.contains("SAE") || c.contains("WEP")))
+                            .put("current", !current.isEmpty() && current.equals(s.SSID)));
                 }
                 r.ok(out);
             } catch (JSONException e) {

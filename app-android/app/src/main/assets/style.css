@@ -47,6 +47,7 @@ b{font-weight:620}
 .hero h1{margin:7px 0;position:relative}
 .hero p,.hero .pill{position:relative}
 .hero svg.art{position:absolute;right:0;bottom:0}
+.hero.welcome{min-height:340px}
 .pill{display:inline-flex;gap:5px;font-size:12px;line-height:1;font-weight:620;border-radius:24px;background:var(--light);color:var(--green);padding:7px 10px}
 .hero .pill{background:#ffffff20;color:#dcffe5}
 .pill:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
