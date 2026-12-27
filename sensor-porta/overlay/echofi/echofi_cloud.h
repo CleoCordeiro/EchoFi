@@ -26,6 +26,9 @@ typedef struct {
     int battery_mv;    /* <0 = não mandar */
     int battery_pct;
     int air;           /* 0 nada, 1 desligou, 2 falhou */
+    unsigned wakes;    /* despertares desde que há o registro (0 = não mandar os três) */
+    unsigned awake_s;  /* segundos acordado no ciclo anterior */
+    int reason;        /* motivo deste despertar: 0 ligou, 1 reinício, 3 pino, 4 relógio */
 } echofi_event_t;
 
 typedef struct {

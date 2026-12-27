@@ -52,6 +52,10 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
         snprintf(part, sizeof part, ",\"ip\":\"%.15s\"", e->ip);
         bad |= append(out, max, &n, part);
     }
+    if (e->wakes) {
+        snprintf(part, sizeof part, ",\"despertares\":%u,\"acordado_s\":%u,\"motivo\":%d", e->wakes, e->awake_s, e->reason);
+        bad |= append(out, max, &n, part);
+    }
     bad |= append(out, max, &n, "}");
     return bad ? -1 : (int) n;
 }
@@ -258,7 +262,7 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
     const char *step = "memória";
     int code = 0, ret = -1, renewed = 0;
     unsigned info = 0;
-    char body[384];
+    char body[512];
     *auth_changed = 0;
     tls_t *t = malloc(sizeof *t);
     if (!t || echofi_cloud_body(body, sizeof body, e) < 0) goto out;

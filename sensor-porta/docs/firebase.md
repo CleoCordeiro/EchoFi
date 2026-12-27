@@ -31,6 +31,7 @@ configuração e a atualização.
 | `bateria_mv`, `bateria_pct` | pilhas; ausentes sem leitura |
 | `desligou`, `desligou_em` | `"ok"` ou `"falhou"` e quando foi enviado |
 | `ip` | IP do sensor na rede local |
+| `despertares`, `acordado_s`, `motivo` | medida do gasto: total de despertares, segundos acordado no ciclo anterior e por que acordou (0 ligou, 1 reinício, 3 pino, 4 relógio) |
 | `aplicado` | (próxima etapa) `versao` dos ajustes já aplicados |
 
 O sensor não tem relógio: as horas são as da chegada ao servidor. Sem internet, a mudança fica

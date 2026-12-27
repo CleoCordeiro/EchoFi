@@ -7,12 +7,14 @@
 
 int main(void)
 {
-    char j[384], s[ECHOFI_UID_MAX];
+    char j[512], s[ECHOFI_UID_MAX];
     echofi_event_t e = {.owner = "Ab12", .ip = "192.168.1.185", .door = 1, .door_changed = 1,
-                        .battery_mv = 2700, .battery_pct = 50, .air = 1};
+                        .battery_mv = 2700, .battery_pct = 50, .air = 1,
+                        .wakes = 7, .awake_s = 9, .reason = 3};
     assert(echofi_cloud_body(j, sizeof j, &e) > 0);
     assert(strstr(j, "\"dono\":\"Ab12\"") && strstr(j, "\"porta\":\"aberta\"") && strstr(j, "\"porta_em\":{\".sv\""));
     assert(strstr(j, "\"bateria_pct\":50") && strstr(j, "\"desligou\":\"ok\"") && j[strlen(j) - 1] == '}');
+    assert(strstr(j, "\"despertares\":7,\"acordado_s\":9,\"motivo\":3"));
     printf("%s\n", j);
     assert(echofi_cloud_body(j, 40, &e) == -1);
     e.door = -1, e.battery_mv = -1, e.air = 0, e.ip = NULL;
