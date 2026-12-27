@@ -1,12 +1,16 @@
-# App EchoFi (Android)
+# App Ecofy (Android)
 
 Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo Wi-Fi de casa.
 
 | Etapa | Como fala com o sensor |
 |---|---|
-| Parear, criar senha, reconhecer ímã e botão (só se o sensor não informar os pinos), enviar rede e senha do Wi-Fi | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
+| Parear, criar senha, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
 | Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
+
+As telas seguem o desenho aprovado em 27/12/2026. O que o firmware ainda não faz (histórico, registro de ações,
+modo férias, outros gatilhos e ações, horário, conta) aparece como "Ainda não disponível": o app não simula dado.
+A bateria vem de `battery_pct` em `/echofi/api/state`; sem o campo, aparece "—". O app controla um sensor por vez.
 
 O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado dele.
 

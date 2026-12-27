@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fundo">#0C1824</color>
-    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+    <color name="fundo">#F5F7F3</color>
+    <!-- tema claro/escuro segundo o celular, para a opção "Do celular" do app funcionar -->
+    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/fundo</item>
-        <item name="android:statusBarColor">#152F40</item>
+        <item name="android:statusBarColor">@color/fundo</item>
         <item name="android:navigationBarColor">@color/fundo</item>
     </style>
 </resources>
