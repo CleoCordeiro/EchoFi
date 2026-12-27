@@ -12,6 +12,8 @@ extern int bk_rand(void);
 /* ---- OCF discovery (multicast + unicast sweep of the /24), read only ---- */
 #define FOUND_MAX 16 /* Samsung devices on the network, before picking out the air conditioners */
 #define LATE_MS 3000 /* after the sweep: some units take 2 to 3 s to answer */
+#define FIND_PASSES 3 /* looking for one unit: whole sweeps before giving up */
+#define MCAST_EVERY 32 /* looking for one unit: repeat the multicast every 4 batches */
 #define KIND_TRIES 3
 #define KIND_WAIT_MS 1500 /* per GET /oic/d attempt */
 
@@ -65,21 +67,27 @@ int ef_discover(echofi_found_t *out, int max, const char *want_di)
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
     struct sockaddr_in dst = {.sin_family = AF_INET, .sin_port = htons(ECHOFI_COAP_PORT)};
     dst.sin_addr.s_addr = inet_addr("224.0.1.187");
-    sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
-
+    struct sockaddr_in all = dst;
     uint32_t me = ntohl(inet_addr(HAL_GetMyIPString()));
     uint32_t base = me & 0xFFFFFF00u;
-    for (uint32_t first = 1; first < 255 && !(want_di && found) && found < max; first += 8) {
-        for (int round = 0; round < 2 && me; round++) { /* 1st round resolves ARP, 2nd delivers */
-            for (uint32_t h = first; h < first + 8 && h < 255; h++) {
-                if ((base | h) == me) continue;
-                dst.sin_addr.s_addr = htonl(base | h);
-                sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
+    /* Multicast over Wi-Fi loses a good share of the datagrams, and a unit slow to answer ARP can miss
+     * the unicast: when looking for one unit, insist. A search for all of them does a single pass. */
+    for (int pass = 0; pass < (want_di ? FIND_PASSES : 1) && !(want_di && found); pass++) {
+        sendto(sock, pkt, n, 0, (struct sockaddr *) &all, sizeof all);
+        for (uint32_t first = 1; first < 255 && !(want_di && found) && found < max; first += 8) {
+            if (want_di && first > 1 && (first - 1) % MCAST_EVERY == 0)
+                sendto(sock, pkt, n, 0, (struct sockaddr *) &all, sizeof all);
+            for (int round = 0; round < 2 && me; round++) { /* 1st round resolves ARP, 2nd delivers */
+                for (uint32_t h = first; h < first + 8 && h < 255; h++) {
+                    if ((base | h) == me) continue;
+                    dst.sin_addr.s_addr = htonl(base | h);
+                    sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
+                }
+                found = collect(sock, round ? 250 : 150, out, found, max, want_di);
             }
-            found = collect(sock, round ? 250 : 150, out, found, max, want_di);
         }
+        found = collect(sock, LATE_MS, out, found, max, want_di); /* the slow ones from the end of the sweep */
     }
-    found = collect(sock, LATE_MS, out, found, max, want_di); /* the slow ones from the end of the sweep */
     close(sock);
     return found;
 }
