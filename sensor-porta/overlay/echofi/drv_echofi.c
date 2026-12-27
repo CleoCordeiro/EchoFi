@@ -109,6 +109,7 @@ static size_t g_heap_min = (size_t) -1;
 static char g_last[40];
 static volatile int g_cloud_abort; /* o ar vai começar: o envio à nuvem desiste */
 static int g_batt_mv = -1;
+static int g_reconfigure; /* os ajustes mudaram: conferir de novo se há ar e chave */
 static void cloud_load(void);
 
 /* Para medir o gasto de pilha: quantas vezes acordou e quanto durou o ciclo anterior. Gravado uma
@@ -684,13 +685,21 @@ static char g_owner[ECHOFI_UID_MAX];
 static echofi_auth_t *g_auth;
 static uint8_t g_sent[2] = {255, 0};
 static volatile int g_cloud_busy, g_cloud_done; /* done: 1 = ok, -1 = falhou */
-static int g_auth_changed;
+static echofi_cloud_res_t g_res;
+/* Ajustes do Firebase: versao aplicada e se o banco já sabe. Sem o arquivo, nada aplicado. */
+#define APPLIED_FILE "echofi_ajustes"
+static struct { uint32_t version, reported; } g_applied = {0, 1};
 static echofi_event_t g_event;
 static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
 static int g_cloud_fd = -1;
 
 static int auth_ready(void);
 static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
+static void applied_save(void)
+{
+    if (save_small(APPLIED_FILE, &g_applied, sizeof g_applied) != 0)
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: não gravou %s", APPLIED_FILE);
+}
 
 static void cloud_load(void)
 {
@@ -700,6 +709,11 @@ static void cloud_load(void)
         free(b);
     }
     if (g_owner[0]) auth_ready();
+    b = LFS_ReadFile(APPLIED_FILE);
+    if (b) { /* sempre gravado inteiro */
+        memcpy(&g_applied, b, sizeof g_applied);
+        free(b);
+    }
     b = LFS_ReadFile(SENT_FILE);
     if (b) { /* sempre gravado com 2 bytes */
         g_sent[0] = b[0];
@@ -750,6 +764,9 @@ static int owner_set(const char *uid)
     snprintf(g_owner, sizeof g_owner, "%s", uid);
     g_sent[0] = 255; /* dono novo: manda o estado atual */
     sent_save();
+    g_applied.version = 0; /* e os ajustes dele valem, seja qual for a versao */
+    g_applied.reported = 1;
+    applied_save();
     return 0;
 }
 
@@ -809,7 +826,7 @@ static void cloud_task(beken_thread_arg_t arg)
 {
     (void) arg;
     static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, millis_, cloud_stop};
-    int r = echofi_cloud_send(&net, g_auth, &g_event, &g_auth_changed, g_cloud_err, sizeof g_cloud_err);
+    int r = echofi_cloud_send(&net, g_auth, &g_event, &g_res, g_cloud_err, sizeof g_cloud_err);
     if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: nuvem: %s", g_cloud_err);
     heap_note();
     g_cloud_done = r == 0 ? 1 : -1;
@@ -824,7 +841,8 @@ static int cloud_start(int door)
     g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
                                 .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
                                 .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1],
-                                .wakes = g_diag.wakes, .awake_s = g_diag.awake_s, .reason = g_rebootReason};
+                                .wakes = g_diag.wakes, .awake_s = g_diag.awake_s, .reason = g_rebootReason,
+                                .applied = g_applied.reported ? 0 : g_applied.version};
     g_cloud_abort = 0;
     g_cloud_done = 0;
     g_cloud_busy = 1;
@@ -837,23 +855,61 @@ static int cloud_start(int door)
     return 0;
 }
 
+/* Aplica os ajustes que vieram na resposta. 0 = nada a aplicar ou ainda não dá. */
+static int remote_apply(void)
+{
+    uint32_t v = echofi_version_from_json(g_res.remote);
+    if (!v || v == g_applied.version) return 0;
+    echofi_settings_t old = g_set;
+    if (echofi_settings_from_remote(&g_set, g_res.remote) != 0) {
+        snprintf(g_cloud_err, sizeof g_cloud_err, "ajuste inválido");
+        return 0;
+    }
+    if (!settings_save()) {
+        g_set = old;
+        snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
+        return 0;
+    }
+    g_applied.version = v;
+    g_applied.reported = 0;
+    applied_save();
+    echofi_led_confirm(&g_led);
+    ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: ajustes %u aplicados", (unsigned) v);
+    return 1;
+}
+
 /* Um passo por segundo. Devolve 1 enquanto vale a pena continuar acordado por causa da nuvem.
  * Falhou: desiste até a porta mudar de novo ou o sensor acordar outra vez (fica pendente). */
 static int cloud_second(int raw)
 {
-    static int waited, gave_up, seen = -100;
+    static int waited, gave_up, fresh, seen = -100;
     if (g_cloud_done) {
-        if (g_auth_changed) auth_save();
+        if (g_res.auth_changed) auth_save();
         if (g_cloud_done > 0) {
             if (g_event.door >= 0) g_sent[0] = (uint8_t) g_event.door;
             if (g_sent[1] == g_event.air) g_sent[1] = 0;
             if (strcmp(g_event_owner, g_owner)) g_sent[0] = 255;
             sent_save();
+            if (g_res.reported && g_event.applied == g_applied.version) {
+                g_applied.reported = 1;
+                applied_save();
+            } else if (g_event.applied && !g_sent[1] && g_sent[0] == raw) {
+                gave_up = 1; /* só a confirmação não entrou: tenta no próximo despertar */
+            }
+            fresh = 1;
         } else if (!g_cloud_abort) {
             gave_up = 1;
         }
         g_cloud_done = 0;
         g_cloud_busy = 0;
+    }
+    /* durante uma conversa com o ar os ajustes esperam: ela usa os que valiam ao começar */
+    if (fresh && !g_busy) {
+        fresh = 0;
+        if (g_owner[0] && !strcmp(g_event_owner, g_owner) && remote_apply()) {
+            waited = gave_up = 0;
+            g_reconfigure = 1;
+        }
     }
     if (!g_owner[0]) return g_cloud_busy;
     int what = raw * 4 + g_sent[1];
@@ -861,7 +917,7 @@ static int cloud_second(int raw)
         seen = what;
         waited = gave_up = 0;
     }
-    int pending = g_sent[1] || (raw >= 0 && raw != g_sent[0]);
+    int pending = g_sent[1] || !g_applied.reported || (raw >= 0 && raw != g_sent[0]);
     if (g_cloud_busy) return 1;
     if (!pending) { waited = gave_up = 0; return 0; }
     if (g_busy) return 1; /* conversa com o ar: não conta como espera */
@@ -886,6 +942,11 @@ static void door_second(void)
     }
     int touched = g_touched;
     g_touched = 0;
+    if (g_reconfigure) {
+        g_reconfigure = 0;
+        configured = 0;
+        check = 0;
+    }
     if (touched || (!configured && --check <= 0)) {
         check = CONFIG_CHECK_S;
         configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);

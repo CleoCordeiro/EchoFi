@@ -46,6 +46,9 @@
         "aplicado": {
           ".validate": "newData.isNumber()"
         },
+        "aplicado_em": {
+          ".validate": "newData.isNumber()"
+        },
         "$outro": {
           ".validate": false
         }

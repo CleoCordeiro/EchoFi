@@ -26,6 +26,7 @@ static void apply(echofi_door_t *d, echofi_decision_t dec)
     } else {
         d->phase = PH_WAIT;
         d->left = dec.act == ECHOFI_ACT_SLEEP_TIMER ? dec.sleep_s : 0;
+        d->counting = d->left;
     }
 }
 
@@ -49,6 +50,14 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
     d->raw = in->open;
     d->door_s++;
     if (!same) return out;
+    /* o tempo mudou no meio da contagem (ajuste que chegou com a porta já aberta) */
+    if (d->phase == PH_WAIT && d->left) {
+        uint32_t now = d->st.tries ? d->rule.retry_s : d->rule.wait_s;
+        if (now != d->counting) {
+            d->left = now + d->left > d->counting ? now + d->left - d->counting : 1;
+            d->counting = now;
+        }
+    }
     int changed = d->open >= 0 && d->open != in->open;
     d->open = in->open;
     if (changed) d->door_s = 0;

@@ -20,14 +20,17 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
 
-  const sensor = new SensorHttp(), fb = new Firebase();
+  const sensor = new SensorHttp(), fb = new Firebase((n, v) => event(n, v));
   let sim = null, semRede, ima, onLan = false, calado = "", answers = {}, bleLog = "";
   const event = (n, v) => page.evaluate(([n, v]) => Native.event(n, v), [n, v]).catch(() => {});
   const HANDLERS = {
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
     kind: ({ip}) => ip === "192.168.1.248" ? "oic.d.washer" : calado === ip ? "" : "oic.d.airconditioner",
-    cloud: a => fb.request(a),
+    cloudAccount: () => fb.account,
+    cloudEnter: a => fb.enter(a), cloudSignOut: () => fb.signOut(), cloudRegister: a => fb.register(a.sensor),
+    cloudWatch: a => fb.watch(a.sensor),
+    cloudSettings: a => fb.settings(a.sensor, a.values),
     openLocation: () => null, bars: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
@@ -190,19 +193,36 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   sensor.semEspaco = true;
   await tap("Ligar o sensor à conta"); await see("O sensor recusou o pedido (500: sem espaço na memória do sensor).");
   sensor.semEspaco = false;
-  await tap("Ligar o sensor à conta"); await see("Sensor ligado à conta."); await see("Atualizar agora"); await foto("conta-ligada");
+  await tap("Ligar o sensor à conta"); await see("Sensor ligado à conta."); await foto("conta-ligada");
   assert.equal(fb.db.usuarios[sensor.owner].sensores.SENSOR1, true);
   await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Último aviso"); await see("Nenhum registrado"); await see("61%");
   // o sensor dorme; o que mudar chega pelo Firebase, sem o app falar com ele
   onLan = false;
   const asked = sensor.log.length;
-  Object.assign(fb.db.sensores.SENSOR1, {porta: "aberta", visto_em: Date.now() - 3 * 3600000, desligou: "ok", desligou_em: Date.now() - 3600000, bateria_pct: 40});
-  await tap(/Atualizar$/); await see("Aberta"); await see("há 3 h"); await see("Ar desligado"); await see("40%"); await foto("sensor-nuvem");
+  await page.evaluate(() => Object.assign(App, {offlineAfter: 200, retryPause: 100}));
+  assert.equal(await page.getByRole("button", {name: /Atualizar/}).count(), 0, "sem botão de atualizar");
+  assert.equal(fb.watching, "SENSOR1", "escuta com o app na tela");
+  fb.set({porta: "aberta", porta_em: Date.now() - 3 * 3600000, visto_em: Date.now() - 3 * 3600000, desligou: "ok", desligou_em: Date.now() - 3600000, bateria_pct: 40});
+  await see("Aberta"); await see("há 3 h"); await see("Ar desligado"); await see("40%"); await foto("sensor-nuvem"); // chega sozinho
   await page.waitForTimeout(4500);
   assert.equal(sensor.log.length, asked, "no dia a dia o app não consulta o sensor");
-  fb.offline = true; await tap(/Atualizar$/); await see("Sem internet"); await see("há 3 h"); fb.offline = false;
-  fb.db.sensores.SENSOR1.porta = "fechada";
-  await page.evaluate(() => { Native.visible(false); Native.visible(true); }); await see("Fechada"); // voltar ao app atualiza
+  // ajuste com o sensor dormindo: vai para o Firebase e fica pendente até o sensor confirmar
+  await back(); await tap(/^Casa$/); await tap("Automações"); await tap("Porta aberta, desliga o ar");
+  await tap("Aumentar tentativas"); await tap("Salvar automação"); await see("Será aplicado na próxima vez que a porta abrir ou fechar.");
+  await see("Aguardando o sensor"); await foto("ajuste-pendente");
+  const pedido = fb.db.ajustes.SENSOR1;
+  assert.ok(pedido.versao > 1700000000 && pedido.max_tries >= 2 && pedido.wait_s >= 30 && pedido.di.length === 36);
+  assert.ok(Object.keys(pedido).every(k => ["versao", "di", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
+  assert.equal(sensor.log.length, asked, "salvar não fala com o sensor");
+  fb.set({aplicado: pedido.versao, aplicado_em: Date.now()}); await see("Ajuste aplicado"); await see("guardada no sensor"); await foto("ajuste-aplicado");
+  await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Ajuste aplicado");
+  fb.link(false); await see("Sem conexão"); await see("há 3 h");
+  fb.link(true); await page.getByText("Sem conexão").waitFor({state: "detached"});
+  await page.evaluate(() => Native.visible(false));
+  await page.waitForTimeout(300);
+  assert.equal(fb.watching, null, "em segundo plano desconecta");
+  fb.set({porta: "fechada"});
+  await page.evaluate(() => Native.visible(true)); await see("Fechada"); // voltar ao app traz o último estado
   await page.reload(); await fast(); await see("aviso "); await foto("casa-nuvem");
   await tap("Mais"); await tap("Conta Ecofy"); await tap("Sair da conta"); await tap(/^Sair$/); await see("Criar conta nova");
   await back(); await tap(/^Casa$/);

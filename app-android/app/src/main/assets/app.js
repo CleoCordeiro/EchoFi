@@ -31,8 +31,24 @@ const fresh = () => !!S.live && Date.now() - liveAt < 7000; // leitura velha nã
 const linked = () => !!Cloud.account() && !!store.cloud && !!store.cloud.id && store.cloud.owner === Cloud.account().uid;
 const seenCloud = () => linked() && store.cloud.data || null; // último aviso do sensor guardado no celular
 const paired = () => !!store.last;
-// ajustes conhecidos: os do sensor conectado ou a cópia da última leitura
-const cfg = () => S.cfg || Object.assign({}, DEFAULT_CFG, store.last && Object.fromEntries(CFG_KEYS.filter(k => store.last[k] !== undefined).map(k => [k, store.last[k]])));
+// Ajustes pela nuvem: o app grava ajustes/<id> e o sensor confirma em `aplicado` quando a porta mudar.
+const CLOUD_KEYS = ["di", "wait_s", "retry_s", "max_tries"];
+const wanted = () => linked() && store.cloud.ajustes || null;
+const pendingCfg = () => !!wanted() && !(store.cloud.data && store.cloud.data.aplicado === wanted().versao);
+const PENDING = "Será aplicado na próxima vez que a porta abrir ou fechar.";
+const appliedNote = () => !wanted() ? "" : pendingCfg() ? PENDING
+  : store.cloud.data.aplicado_em ? "Ajuste aplicado " + when(store.cloud.data.aplicado_em) + "." : "Ajuste aplicado.";
+const cfgHint = () => wanted() ? `<div role="status">${hint(appliedNote(), pendingCfg() ? "timer" : "check")}</div>` : "";
+// ajustes conhecidos: os do sensor conectado ou a cópia da última leitura, por cima os da nuvem que valem mais
+function cfg() {
+  const c = Object.assign({}, S.cfg || Object.assign({}, DEFAULT_CFG, store.last && Object.fromEntries(CFG_KEYS.filter(k => store.last[k] !== undefined).map(k => [k, store.last[k]]))));
+  const w = wanted();
+  if (w && (!S.cfg || pendingCfg())) {
+    if (w.di && w.di !== c.di) Object.assign(c, {ip: "", port: 49154});
+    for (const k of CLOUD_KEYS) if (w[k]) c[k] = w[k];
+  }
+  return c;
+}
 const airName = di => store.names[di] || store.seen[di] || "Ar-condicionado sem nome";
 const airRoom = di => Math.min(store.rooms.length - 1, store.airRoom[di] === undefined ? store.sensor.room : store.airRoom[di]);
 const airOk = () => !!cfg().di && cfg().di !== S.wrong; // S.wrong: alvo salvo que não é ar-condicionado (lavadora, por exemplo)
@@ -104,7 +120,7 @@ const VIEWS = {
       return sensor || list ? head(esc(r)) + group(sensor + list) : "";
     }).join("");
     return wrap(top, `<div class="hero" style="min-height:151px">${art()}<h1 style="font-size:26px;margin:0 0 8px">Minha casa</h1><p>${1 + airs.length} dispositivo${airs.length ? "s" : ""}</p><div class="pill" style="margin-top:18px">${airOk() ? "1 automação ativa" : "Nenhuma automação ativa"}</div></div>
-${rooms.length > 1 ? tabs(["Todos", ...rooms], S.filter, "filter") : ""}${body || '<p class="center" style="padding:20px 0">Nada neste cômodo.</p>'}
+${linked() && S.offline ? `<p class="center sub" role="status" style="margin-top:10px">${OFFLINE}</p>` : ""}${rooms.length > 1 ? tabs(["Todos", ...rooms], S.filter, "filter") : ""}${body || '<p class="center" style="padding:20px 0">Nada neste cômodo.</p>'}
 ${head("Automações", btn("Ver todas", "go", AUTOS))}${group(airOk() ? item("bolt", "Porta aberta, desliga o ar", "Ativa · " + ruleText(), "edit", "", "orange") : item("bolt", "Escolha o ar-condicionado", "Para a regra de desligar valer", "go", AIR, "orange"))}`, nav(HOME));
   },
   [SENSOR]() {
@@ -128,7 +144,7 @@ ${head("Histórico", btn("Ver " + ic("next", 14), "go", HIST))}${group(l.event ?
     return wrap(bar("Ajustes do sensor"), `${field("Nome do sensor", "sn", d.name, 'data-in="name"')}
 <label class="label" for="room">Cômodo</label><select id="room" data-in="room">${store.rooms.map((r, i) => `<option value="${i}" ${i === d.room ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>
 ${head("Ar-condicionado")}${group(item("air", airOk() ? esc(airName(cfg().di)) : "Escolher", "Desligado quando a porta fica aberta", "go", AIR, "sky"))}
-${linked() ? hint("Para mudar ajustes, segure o botão do sensor por 5 segundos: no dia a dia ele dorme.") : ""}
+${cfgHint()}${linked() ? hint("Ar-condicionado e automação valem mesmo com o sensor dormindo. Para Wi-Fi e firmware, segure o botão dele por 5 segundos.") : ""}
 ${head("Conexão e bateria")}${group(item("wifi", "Wi-Fi", esc(l.ssid || "—") + " · sinal " + signal(l.rssi).toLowerCase(), "wifiScreen", "", "", "Trocar") +
   item("upload", "Firmware", "Atualizar pelo Wi-Fi", "go", UPDATE, "sky") + item("battery", "Bateria " + battery(), battery() === "—" ? "O sensor ainda não mede" : "Na última leitura"))}
 ${head("Avançado")}${group(item("bluetooth", "Senha do Bluetooth", "Só para um novo pareamento", "btInfo", "", "sky"))}
@@ -139,7 +155,7 @@ ${head("Avançado")}${group(item("bluetooth", "Senha do Bluetooth", "Só para um
     for (const di of knownAirs()) if (!list.some(a => a.di === di)) list.push(di === c.di ? {di, ip: c.ip, port: c.port} : {di});
     return wrap(bar("Ar-condicionado"), `<p>Qual ar-condicionado o sensor deve desligar? Ele continua achando o aparelho, mesmo se o endereço mudar.</p>
 ${list.map(a => `<div class="row" style="gap:6px">${option(esc(airName(a.di)), esc(store.rooms[airRoom(a.di)]) + " · " + (a.ip ? esc(a.ip) + " · " : "") + "final " + esc(a.di.slice(-4)), a.di === c.di && airOk(), "air", a.di, !!S.busy)}${circle("edit", "Editar " + airName(a.di), "editAir", a.di)}</div>`).join("") || '<p class="center" style="padding:18px 0">Nenhum ar-condicionado ainda.</p>'}
-${hasKeys() ? "" : `<div class="card"><div class="spread"><h3>Chave de acesso</h3><span class="sub" style="color:var(--orange)">Falta enviar</span></div><p style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : "Escolher arquivos"), "keys", "", "link", !!S.busy)}</div>`}
+${cfgHint()}${hasKeys() ? "" : `<div class="card"><div class="spread"><h3>Chave de acesso</h3><span class="sub" style="color:var(--orange)">Falta enviar</span></div><p style="margin:5px 0">client.pem e client.key</p>${btn(ic("key", 17) + (S.busy === "keys" ? "Enviando…" : "Escolher arquivos"), "keys", "", "link", !!S.busy)}</div>`}
 <div style="margin-top:14px">${btn(S.busy === "air" ? spinner() + "Procurando…" : ic("refresh") + "Procurar ar-condicionado", "scanAir", "", "secondary", !!S.busy)}</div>
 <div style="margin-top:10px">${btn(S.busy === "test" ? spinner() + "Testando…" : ic("wifi") + "Testar conexão com o ar", "test", "", "secondary", !!S.busy || !airOk())}</div>
 <p class="center sub" role="status" style="margin-top:8px">${esc(S.test || "O teste não liga nem desliga o aparelho.")}</p>`, foot("Pronto", "back"));
@@ -148,7 +164,7 @@ ${hasKeys() ? "" : `<div class="card"><div class="spread"><h3>Chave de acesso</h
     const ok = airOk();
     return wrap(`<div class="top"><h1>Automações</h1>${circle("plus", "Criar automação", "soonNote", "", "solid")}</div>`, `<div class="row card" style="margin:0">${sym("moon", "sky")}${desc("Modo férias", soon)}<button type="button" class="switch" role="switch" aria-checked="false" aria-label="Modo férias" disabled><i></i></button></div>
 ${head("Minhas automações")}${paired() ? `<div class="card"><div class="spread">${btn("Porta aberta, desliga o ar " + ic("edit", 16), "edit", "", "grow", false, 'style="justify-content:flex-start;font-size:16px"')}<button type="button" class="switch" role="switch" aria-checked="${ok}" aria-label="Porta aberta, desliga o ar" disabled><i></i></button></div>
-<div style="margin:8px 0"><div class="rule"><strong>SE</strong><span>${ruleText()}</span></div><div class="rule"><strong>ENTÃO</strong><span>Desligar · ${ok ? esc(airName(cfg().di)) : "escolha o ar-condicionado"}</span></div></div><div class="sub">${ok ? "Ativa · guardada no sensor" : "Falta escolher o ar-condicionado"}</div></div>` : group(item("door", "Adicione o sensor", "A regra fica guardada nele", "pairScreen"))}
+<div style="margin:8px 0"><div class="rule"><strong>SE</strong><span>${ruleText()}</span></div><div class="rule"><strong>ENTÃO</strong><span>Desligar · ${ok ? esc(airName(cfg().di)) : "escolha o ar-condicionado"}</span></div></div><div class="sub">${!ok ? "Falta escolher o ar-condicionado" : pendingCfg() ? "Aguardando o sensor" : "Ativa · guardada no sensor"}</div></div>${cfgHint()}` : group(item("door", "Adicione o sensor", "A regra fica guardada nele", "pairScreen"))}
 ${head("Modelos prontos")}${group(item("refresh", "Fechou, religa", soon) + item("battery", "Alerta de bateria fraca", soon, "", "", "orange"))}`, nav(AUTOS));
   },
   [EDIT]() {
@@ -158,7 +174,7 @@ ${head("Condições")}${hint("Outras condições ainda não estão disponíveis.
 ${head("Quando vale")}${tabs(["Sempre", "Definir horário"], 0, "keep", [1])}
 ${head("Então")}${group(item("air", "Desligar", airOk() ? esc(airName(cfg().di)) : "Escolha o ar-condicionado", "go", ACTION, "sky"))}
 ${head("Se o ar não responder")}<div class="card"><div class="spread"><b>Tentativas</b>${counter("max_tries", d.max_tries)}</div><div class="spread" style="margin-top:12px"><b>Intervalo</b>${counter("retry_s", fmt(d.retry_s))}</div></div>
-${hint("O sensor precisa estar acordado para receber: segure o botão dele por 5 segundos.")}`, foot(S.busy === "save" ? spinner() + "Salvando…" : "Salvar automação", "saveRule"));
+${linked() ? hint("Salve a qualquer hora. O sensor aplica na próxima vez que a porta abrir ou fechar.") + cfgHint() : hint("O sensor precisa estar acordado para receber: segure o botão dele por 5 segundos.")}`, foot(S.busy === "save" ? spinner() + "Salvando…" : "Salvar automação", "saveRule"));
   },
   [TRIGGER]() {
     const t = (name, d = soon) => option(name, d, false, "keep", "", true);
@@ -221,7 +237,7 @@ ${hasKeys() ? "" : `<div class="card"><h3>Chave de acesso</h3><p style="margin:5
     return wrap(bar("Conta Ecofy"), `${group(item("check", esc(me.email), "Conta conectada") + link)}
 ${paired() && !linked() ? `${hint("Segure o botão do sensor por 5 segundos, espere uns 10 e toque em Ligar o sensor à conta.")}<div style="margin-top:12px">${btn(S.busy === "link" ? spinner() + "Ligando…" : "Ligar o sensor à conta", "link", "", "secondary", !!S.busy)}</div>` : ""}
 ${how}<div class="center">${btn("Sair da conta", "signOut", "", "link bad")}</div>`,
-      linked() ? foot(S.busy === "cloud" ? spinner() + "Atualizando…" : ic("refresh", 19) + "Atualizar agora", "refresh") : problem());
+      (linked() && S.offline ? `<p class="center sub" role="status">${OFFLINE}</p>` : "") + problem());
   },
   [UPDATE]() {
     const f = S.firm;
@@ -239,43 +255,60 @@ function cloudSensor() {
   const off = c && c.desligou
     ? item("air", "Último desligamento", (c.desligou === "ok" ? "Ar desligado" : "Não consegui desligar o ar") + " · " + when(c.desligou_em), "", "", c.desligou === "ok" ? "sky" : "orange")
     : item("air", "Último desligamento", "Nenhum registrado", "", "", "sky");
-  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? when(c.visto_em) : "O sensor ainda não avisou"}</p></div>
+  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? "Mudou " + when(c.porta_em || c.visto_em) : "O sensor ainda não avisou"}</p></div>
 <div class="card row" style="padding:15px 5px">${[["battery", battery(), "Bateria"], ["wifi", signal(store.last.rssi), "Wi-Fi"], ["open", "—", "Aberturas hoje"]].map(([k, v, t]) => `<div class="stat">${ic(k, 23)}<b>${v}</b>${t}</div>`).join("")}</div>
 ${group(off)}
 ${airOk() ? "" : hint("Falta escolher o ar-condicionado.", "warn", "warn")}
-<div style="margin:18px 0 8px">${btn(S.busy === "cloud" ? spinner() + "Atualizando…" : ic("refresh", 19) + "Atualizar", "refresh", "", "secondary", !!S.busy)}</div>${problem()}
-<p class="center sub">${store.cloud.checked ? "Conferido pelo app: " + clock(store.cloud.checked) + ". " : ""}O sensor avisa quando a porta abre ou fecha.</p>
+${cfgHint()}${problem()}<p class="center sub" role="status" style="margin-top:12px">${S.offline ? OFFLINE : (c ? "Último aviso do sensor: " + clock(c.visto_em) + ". " : "") + "A tela se atualiza sozinha."}</p>
 ${head("Histórico", btn("Ver " + ic("next", 14), "go", HIST))}${group(item("clock", soon, "O sensor ainda não guarda as aberturas"))}`);
 }
-// Busca o último aviso no Firebase. Não fala com o sensor, então não o acorda.
-let fetching = null;
-function fetchCloud() {
-  if (!linked()) return Promise.resolve();
-  if (fetching) return fetching;
-  const id = store.cloud.id;
-  return fetching = Cloud.read(id).then(data => {
-    if (store.cloud && store.cloud.id === id) { Object.assign(store.cloud, {data, checked: Date.now()}); persist(); }
-  }).catch(e => { // sensor que ainda não gravou nada não tem dono no banco: as regras negam a leitura
-    if (e.code !== "denied" || store.cloud.data) throw e;
-  }).finally(() => { fetching = null; });
+// O Firebase avisa cada mudança enquanto o app está na tela (ValueEventListener). Não fala com o sensor.
+const OFFLINE = "Sem conexão. Mostrando o último aviso guardado.";
+let retryTimer, linkTimer, watching = null;
+function watchCloud() {
+  clearTimeout(retryTimer);
+  const id = !hidden && linked() ? store.cloud.id : null;
+  if (id !== watching) { // parou ou trocou de sensor: o aviso de conexão começa do zero
+    watching = id;
+    clearTimeout(linkTimer);
+    S.offline = false;
+  }
+  Cloud.watch(id);
 }
-// ao abrir o app ou a tela: mostra o erro sem travar os botões
-async function refreshQuietly() {
-  if (!linked()) return;
-  const at = S.i, shows = () => S.i === at && (at === SENSOR || at === ACCOUNT);
-  try { await fetchCloud(); if (shows() && !S.busy) S.err = ""; }
-  catch (e) { if (shows() && !S.busy) S.err = explain(e); }
-  if (!ask.cancel) render();
-}
+Native.on("cloud", ({id, data, denied}) => {
+  if (!store.cloud || store.cloud.id !== id || !linked()) return;
+  if (data) { store.cloud.data = data; persist(); }
+  else if (denied) { Cloud.load().catch(() => {}); // a conta pode ter sido encerrada
+    // sensor que ainda não gravou nada não tem dono no banco: as regras negam a leitura
+    if (store.cloud.data && S.i === SENSOR) S.err = explain({code: "denied"});
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(watchCloud, App.retryPause);
+  }
+  if (data && (S.i === SENSOR || S.i === ACCOUNT) && !S.busy) S.err = "";
+  if (!ask.cancel && !hidden) render();
+});
+// a biblioteca começa "desconectada" e reconecta sozinha: só avisa se demorar
+Native.on("cloudSettings", ({id, data}) => {
+  if (!store.cloud || store.cloud.id !== id || !linked()) return;
+  store.cloud.ajustes = data; // o que está no banco: pode ter vindo de outro celular
+  persist();
+  if (!ask.cancel && !hidden) render();
+});
+Native.on("cloudLink", on => {
+  clearTimeout(linkTimer);
+  const show = v => { if (S.offline === v) return; S.offline = v; if (!ask.cancel && !hidden) render(); };
+  if (on) show(false);
+  else linkTimer = setTimeout(() => show(true), App.offlineAfter);
+});
 // Sensor acordado e conta aberta: diz a ele quem é o dono e anota na conta qual é o sensor.
 async function claim() {
   const me = Cloud.account(), c = store.cloud;
   if (!me || !c || !S.cfg) return;
-  if (c.owner !== me.uid) { await Sensor.config(S.ip, {owner: me.uid}); c.owner = me.uid; delete c.data; persist(); }
+  if (c.owner !== me.uid) { await Sensor.config(S.ip, {owner: me.uid}); c.owner = me.uid; delete c.data; delete c.ajustes; persist(); }
   if (c.id && c.registered !== me.uid) { await Cloud.register(c.id); c.registered = me.uid; persist(); }
 }
 let claiming = Promise.resolve();
-const claimLater = () => { claiming = claiming.then(claim).then(() => { if (!ask.cancel) render(); }).catch(() => {}); }; // falhou: fica para a próxima conexão
+const claimLater = () => { claiming = claiming.then(claim).then(() => { if (!ask.cancel) render(); watchCloud(); }).catch(() => {}); }; // falhou: fica para a próxima conexão
 
 /* ---- desenho e navegação ---- */
 let shown = "", shownView = -1;
@@ -306,7 +339,7 @@ function go(i) {
   Object.assign(S, {i, err: "", busy: "", test: "", progress: -1});
   render();
   if (i === SENSOR) poll();
-  if (i === SENSOR || i === ACCOUNT) refreshQuietly();
+  watchCloud();
   if (i === AIR && !S.airs.length) ACTIONS.scanAir();
 }
 let toastTimer;
@@ -346,18 +379,17 @@ const MSG = {
   timeout: "O sensor não respondeu. Chegue mais perto e segure o botão dele por 5 segundos.",
   connect: "Não consegui falar com o sensor. Ele pode estar dormindo: segure o botão dele por 5 segundos e tente de novo.",
   no_cloud: "Este sensor ainda não envia para a nuvem. Atualize o firmware dele.",
-  offline: "Sem internet. Mostrando o último aviso guardado.",
+  offline: "Sem internet. Tente de novo quando voltar.",
   cloud: "O Firebase não respondeu direito. Tente de novo.",
   denied: "Esta conta não pode ver o sensor. Ligue o sensor à conta de novo.",
-  signed_out: "A sessão acabou. Entre de novo em Mais, Conta Ecofy.",
-  "auth:EMAIL_EXISTS": "Já existe uma conta com este e-mail. Toque em Entrar.",
-  "auth:INVALID_LOGIN_CREDENTIALS": "E-mail ou senha errados.",
-  "auth:INVALID_PASSWORD": "E-mail ou senha errados.",
-  "auth:EMAIL_NOT_FOUND": "E-mail ou senha errados.",
-  "auth:INVALID_EMAIL": "Digite um e-mail válido.",
-  "auth:WEAK_PASSWORD": "A senha precisa de 6 caracteres ou mais.",
-  "auth:PASSWORD_LOGIN_DISABLED": "O login por e-mail ainda não está ligado no Firebase.",
-  "auth:OPERATION_NOT_ALLOWED": "O login por e-mail ainda não está ligado no Firebase.",
+  signed_out: "Entre de novo em Mais, Conta Ecofy.",
+  "auth:ERROR_EMAIL_ALREADY_IN_USE": "Já existe uma conta com este e-mail. Toque em Entrar.",
+  "auth:ERROR_INVALID_CREDENTIAL": "E-mail ou senha errados.",
+  "auth:ERROR_WRONG_PASSWORD": "E-mail ou senha errados.",
+  "auth:ERROR_USER_NOT_FOUND": "E-mail ou senha errados.",
+  "auth:ERROR_INVALID_EMAIL": "Digite um e-mail válido.",
+  "auth:ERROR_WEAK_PASSWORD": "A senha precisa de 6 caracteres ou mais.",
+  "auth:ERROR_OPERATION_NOT_ALLOWED": "O login por e-mail ainda não está ligado no Firebase.",
   "auth:TOO_MANY_ATTEMPTS_TRY_LATER": "Muitas tentativas. Espere alguns minutos.",
   old_firmware: "Este sensor não informa os pinos do ímã. Atualize o firmware dele antes de configurar."
 };
@@ -383,8 +415,7 @@ function enter(how) {
     if ($("pw")) $("pw").value = "";
     claimLater(); // se o sensor está acordado, já fica sabendo quem é o dono
     await claiming;
-    await fetchCloud().catch(() => {});
-  });
+  }).then(watchCloud);
 }
 
 /* ---- Wi-Fi: sensor já configurado ---- */
@@ -417,12 +448,38 @@ async function connect() {
   if (S.ip !== r.ip || !S.cfg) adopt(r.ip, r.state);
   else { reading(r.state); claimLater(); }
 }
-async function saveCfg(patch) {
+async function sendCfg(next) {
   await connect();
-  const next = Object.assign({}, S.cfg, patch);
   await Sensor.config(S.ip, next);
   S.cfg = next;
   remember();
+}
+// Grava os ajustes. Ligado à conta, vai para o Firebase e não acorda nem segura o sensor; se ele já está
+// conectado (ou na primeira configuração), vai também direto. Devolve o aviso a mostrar.
+async function saveCfg(patch) {
+  if (!linked()) { // sem conta: só a conexão direta
+    await connect();
+    await sendCfg(Object.assign({}, cfg(), patch));
+    return "";
+  }
+  const next = Object.assign({}, cfg(), patch), was = wanted();
+  const values = {versao: Math.max(Math.floor(Date.now() / 1000), was ? was.versao + 1 : 0)};
+  for (const k of CLOUD_KEYS) if (next[k]) values[k] = next[k];
+  let direct = false;
+  if (fresh() || S.i === FINISH) {
+    try { await sendCfg(next); direct = true; } catch (e) { /* dormiu: fica pela nuvem */ }
+  }
+  store.cloud.ajustes = values; // a escuta confirma; assim a tela já mostra o que foi pedido
+  persist();
+  try { await Cloud.settings(store.cloud.id, values); }
+  catch (e) {
+    if (e.code === "offline") { if (!direct) return "Sem internet. O ajuste segue quando a conexão voltar, com o app aberto."; }
+    else {
+      store.cloud.ajustes = was; persist();
+      if (!direct) throw e;
+    }
+  }
+  return direct ? "" : PENDING;
 }
 // Ao abrir o app com o sensor já acordado, já mostra o estado atual da porta.
 async function peek() {
@@ -535,13 +592,13 @@ const ACTIONS = {
   keep() {},
   filter(v) { S.filter = +v; render(); },
   openSensor() { go(SENSOR); if (!fresh()) peek(); },
-  refresh() { run("cloud", fetchCloud); },
   signIn() { enter("signIn"); },
   signUp() { enter("signUp"); },
   async signOut() {
     if (await ask({title: "Sair da conta?", text: "Este celular deixa de ver a porta fora de casa. O sensor continua funcionando.", input: false, ok: "Sair"}) === null) return;
-    Cloud.signOut();
-    if (store.cloud) { delete store.cloud.data; delete store.cloud.checked; delete store.cloud.registered; persist(); }
+    await Cloud.signOut();
+    watchCloud();
+    if (store.cloud) { delete store.cloud.data; delete store.cloud.ajustes; delete store.cloud.checked; delete store.cloud.registered; persist(); }
     S.err = "";
     render();
   },
@@ -557,12 +614,11 @@ const ACTIONS = {
         await claim();
       }
       if (!store.cloud.id) throw {code: "no_id", detail: store.cloud.err};
-      await fetchCloud();
       if (still()) toast("Sensor ligado à conta.");
-    });
+    }).then(watchCloud);
   },
   soonNote() { notice("Ainda não disponível", "Por enquanto o sensor só tem a regra de desligar o ar-condicionado com a porta aberta."); },
-  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.12. O nome do sensor na rede Bluetooth continua EchoFi."); },
+  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.15. O nome do sensor na rede Bluetooth continua EchoFi."); },
   btInfo() { notice("Senha do Bluetooth", "Ela só é pedida ao parear de novo. O app guarda a que você criou neste celular."); },
   async addMenu() {
     const choice = await ask({title: "Adicionar", input: false, ok: "", rows:
@@ -592,8 +648,8 @@ const ACTIONS = {
   edit() { go(EDIT); },
   saveRule() {
     run("save", async still => {
-      await saveCfg(S.draft);
-      if (still()) { go(AUTOS); toast("Automação salva no sensor."); }
+      const note = await saveCfg(S.draft);
+      if (still()) { go(AUTOS); toast(note || "Automação salva no sensor."); }
     });
   },
   saveSettings() {
@@ -616,10 +672,10 @@ const ACTIONS = {
   air(di) {
     const found = S.airs.find(x => x.di === di);
     run("save", async still => {
-      await saveCfg(found ? {di, ip: found.ip, port: found.port} : {di, ip: "", port: 49154});
+      const note = await saveCfg(found ? {di, ip: found.ip, port: found.port} : {di, ip: "", port: 49154});
       S.wrong = ""; S.test = "";
       if (!still()) return;
-      toast("Ar-condicionado salvo no sensor.");
+      toast(note || "Ar-condicionado salvo no sensor.");
       if (!store.names[di] && !store.seen[di]) ACTIONS.editAir(di);
     });
   },
@@ -783,8 +839,8 @@ const ACTIONS = {
     if (d.di && store.airRoom[d.di] === undefined) store.airRoom[d.di] = d.room;
     persist();
     run("save", async still => {
-      await saveCfg(Object.assign({wait_s: d.wait_s}, a ? {di: a.di, ip: a.ip, port: a.port} : {}));
-      if (still()) { go(HOME); toast("Sensor configurado."); }
+      const note = await saveCfg(Object.assign({wait_s: d.wait_s}, a ? {di: a.di, ip: a.ip, port: a.port} : {}));
+      if (still()) { go(HOME); toast(note || "Sensor configurado."); }
     });
   },
   /* atualização */
@@ -823,6 +879,8 @@ dark.addEventListener("change", applyTheme);
 const App = {
   rebootPause: 6000, // os testes encurtam
   cloudPause: 2000,
+  retryPause: 5000,
+  offlineAfter: 4000,
   back() { // true = tratado aqui; false = o Android fecha o app
     if (ask.cancel) { ask.cancel(); return true; }
     if (S.i === HOME) return false;
@@ -837,11 +895,11 @@ const App = {
   },
   visible(on) {
     hidden = !on;
-    if (!on) return;
+    if (!on) return watchCloud(); // segundo plano: desconecta
     render(); // o que estava na tela já pode estar velho
     poll();
     peek();
-    refreshQuietly(); // app aberto de novo: busca o último aviso
+    watchCloud(); // app aberto de novo: conecta e recebe o último estado
     if (S.locationOff && !S.busy && S.i === WIFI) ACTIONS.scanNets(); // voltou de ligar a localização
   }
 };
@@ -865,5 +923,5 @@ document.addEventListener("input", e => {
 });
 applyTheme();
 render();
-peek();
-refreshQuietly();
+// só depois de saber a conta: com o sensor ligado a ela, o app não o consulta direto
+Cloud.load().catch(() => {}).then(() => { render(); peek(); watchCloud(); });

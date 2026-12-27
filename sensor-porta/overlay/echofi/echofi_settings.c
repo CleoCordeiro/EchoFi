@@ -134,6 +134,20 @@ int echofi_settings_from_json(echofi_settings_t *s, const char *json)
     return 0;
 }
 
+int echofi_settings_from_remote(echofi_settings_t *s, const char *json)
+{
+    echofi_settings_t got = *s, t = *s;
+    if (echofi_settings_from_json(&got, json) != 0) return -1;
+    t.rule = got.rule;
+    if (strcmp(got.di, s->di)) {
+        strcpy(t.di, got.di);
+        t.ip[0] = 0;
+        t.port = 49154;
+    }
+    *s = t;
+    return 0;
+}
+
 static int get_pin(const char *json, const char *key, uint32_t mask, int *pin)
 {
     unsigned u;

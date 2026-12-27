@@ -32,7 +32,7 @@ configuração e a atualização.
 | `desligou`, `desligou_em` | `"ok"` ou `"falhou"` e quando foi enviado |
 | `ip` | IP do sensor na rede local |
 | `despertares`, `acordado_s`, `motivo` | medida do gasto: total de despertares, segundos acordado no ciclo anterior e por que acordou (0 ligou, 1 reinício, 3 pino, 4 relógio) |
-| `aplicado` | (próxima etapa) `versao` dos ajustes já aplicados |
+| `aplicado`, `aplicado_em` | `versao` dos ajustes aplicados por último e quando |
 
 O sensor não tem relógio: as horas são as da chegada ao servidor. Sem internet, a mudança fica
 pendente e vai no próximo despertar; `porta_em` e `desligou_em` saem então atrasados.
@@ -43,23 +43,31 @@ A cada abertura e fechamento e depois de cada tentativa de desligar o ar. Espera
 30 s por mudança. O desligamento do ar é local e tem prioridade: ao começar, o envio em curso é
 abandonado e refeito depois.
 
-## `ajustes/<id>` (grava o dono; lê o sensor e o dono) — firmware ainda não faz
+## `ajustes/<id>` (grava o dono; lê o sensor e o dono)
 
-As regras já estão publicadas. Campos: `versao` (número que o app aumenta a cada mudança), `di`,
-`wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10), `atualizar` (booleano).
+Campos: `versao` (inteiro que o app aumenta a cada mudança: os segundos desde 1970), `di`, `wait_s`
+(30-3600), `retry_s` (10-600), `max_tries` (1-10) e `atualizar` (booleano, o firmware ainda ignora). O app
+grava o conjunto inteiro, não só o que mudou.
 
-Desenho combinado, para a próxima tarefa do firmware:
+Depois de cada envio de estado, na mesma conexão, o sensor lê `ajustes/<id>`. Se `versao` for diferente
+da que ele aplicou por último, valida com os limites do `CFG` e aplica só `di`, `wait_s`, `retry_s` e
+`max_tries` (outro `di` faz o sensor procurar o endereço de novo). Depois confirma com outro envio, em
+`aplicado` e `aplicado_em`. Enquanto `aplicado` for diferente de `versao`, o app mostra "será aplicado na
+próxima vez que a porta abrir ou fechar". Um tempo de espera que chega com a porta já aberta vale nessa
+mesma abertura.
 
-1. Depois de enviar o estado, o sensor lê `ajustes/<id>`. Se `versao` for maior que a aplicada,
-   valida com os mesmos limites do `CFG`, aplica e grava `aplicado = versao`. O app mostra "será
-   aplicado na próxima vez que a porta abrir ou fechar" enquanto `aplicado < versao`.
-2. Atualização com o sensor dormindo: o app grava `atualizar: true`. Ao acordar, o sensor confirma
-   em `aplicado`, fica acordado (até 15 min) e o app envia o arquivo direto para `ip`. Só dorme
-   depois de terminar.
-3. Primeira configuração: não dormir com o celular conectado; dormir ao concluir, em 2 min se
-   ninguém conectar e no máximo em 15 min.
+A leitura tem prazo de 5 s e nunca atrasa o desligamento do ar. Se falhar, fica para a próxima mudança da
+porta. **Publique as regras antes de gravar o firmware**: sem `aplicado_em` nelas, a confirmação é recusada
+e o app continua mostrando o ajuste como pendente.
 
-A janela de 300 s depois de usar a página só sai quando o app já usar o Firebase.
+## O que falta do desenho
+
+1. Atualização com o sensor dormindo: o app grava `atualizar: true`. Ao acordar, o sensor confirma,
+   fica acordado (até 15 min) e o app envia o arquivo direto para `ip`. Só dorme depois de terminar.
+2. Primeira configuração: não dormir com o celular conectado; dormir ao concluir, em 2 min se ninguém
+   conectar e no máximo em 15 min.
+
+A janela de 300 s depois de usar a página ainda não foi encurtada.
 
 ## Não testado no aparelho
 

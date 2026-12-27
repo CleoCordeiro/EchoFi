@@ -29,6 +29,7 @@ typedef struct {
     unsigned wakes;    /* despertares desde que há o registro (0 = não mandar os três) */
     unsigned awake_s;  /* segundos acordado no ciclo anterior */
     int reason;        /* motivo deste despertar: 0 ligou, 1 reinício, 3 pino, 4 relógio */
+    uint32_t applied;  /* versao dos ajustes aplicados, ainda a confirmar no banco (0 = nada) */
 } echofi_event_t;
 
 typedef struct {
@@ -44,15 +45,27 @@ typedef struct {
 /* JSON do PATCH. Devolve o tamanho ou -1. */
 int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e);
 
+#define ECHOFI_REMOTE_MAX 256
+
+typedef struct {
+    int auth_changed;                /* 1 = `a` mudou (guardar, mesmo se o envio falhar) */
+    int reported;                    /* 1 = `applied` foi gravado */
+    char remote[ECHOFI_REMOTE_MAX];  /* ajustes/<id> como veio; "" = sem resposta ou sem ajustes */
+} echofi_cloud_res_t;
+
+/* "versao" dos ajustes: 1 a 4294967295; 0 = ausente ou inválida. */
+uint32_t echofi_version_from_json(const char *json);
+
 /* Valor de texto de "key" num JSON simples (sem escapes). 0 = ok. */
 int echofi_json_str(const char *json, const char *key, char *out, size_t max);
 
 /* "owner" num JSON de configuração: 1 = presente e válido (pode ser ""), 0 = ausente, -1 = inválido. */
 int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX]);
 
-/* Cria a conta ou renova o token se preciso e manda o evento. 0 = gravado.
- * *auth_changed = 1 se `a` mudou (guardar, mesmo se o envio falhar). err: passo que falhou. */
+/* Cria a conta ou renova o token se preciso, manda o evento e, na mesma conexão, confirma
+ * `applied` e lê os ajustes. 0 = evento gravado (os dois extras podem falhar: ver res).
+ * err: passo que falhou. */
 int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e,
-                      int *auth_changed, char *err, size_t err_max);
+                      echofi_cloud_res_t *res, char *err, size_t err_max);
 
 #endif

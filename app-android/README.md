@@ -7,14 +7,14 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 | Parear, criar senha, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
 | Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
-| Dia a dia, com a conta ligada: porta, bateria e último desligamento | HTTPS, só o Firebase ([`firebase.md`](../sensor-porta/docs/firebase.md)) |
+| Dia a dia, com a conta ligada: porta, bateria, último desligamento, ar-condicionado e automação | HTTPS, só o Firebase ([`firebase.md`](../sensor-porta/docs/firebase.md)) |
 
 ## Conta
 
 Entrar ou criar conta usa e-mail e senha no Firebase Auth (o método **E-mail/senha** precisa estar ligado no console).
 O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono
-(`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso a tela do sensor lê o Firebase ao abrir
-e no botão Atualizar, sem falar com o sensor. Os ajustes continuam pela conexão direta, com o sensor acordado.
+(`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso, com o app na tela, a biblioteca do Firebase
+avisa cada mudança (`ValueEventListener`), sem falar com o sensor; em segundo plano o app desconecta. O ar-condicionado, o tempo de espera e as tentativas são gravados em `ajustes/<id>` e o sensor aplica quando a porta mudar; Wi-Fi, chave e firmware continuam pela conexão direta, com o sensor acordado.
 
 As telas seguem o desenho aprovado em 27/12/2026. O que o firmware ainda não faz (histórico, registro de ações,
 modo férias, outros gatilhos e ações, horário) aparece como "Ainda não disponível": o app não simula dado.
@@ -34,9 +34,10 @@ O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado d
 
 ## Código
 
-Java sem bibliotecas externas, com as telas em HTML dentro do próprio app.
+Java, com as telas em HTML dentro do próprio app. As únicas bibliotecas externas são Firebase Auth e Realtime
+Database (sem Analytics), em `Cloud.java`; os valores do projeto estão no código, sem `google-services.json`.
 
-- `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`), conta e Firebase (`cloud.js`).
+- `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`), conta (`cloud.js`).
 - `app/src/main/java/`: ponte com o Android (`Bridge`), Bluetooth (`Ble`), rede (`Net`), Firebase (`Cloud`).
 
 ## Compilar
