@@ -10,7 +10,9 @@
  * /api/lfs/ do OpenBeken); sem eles, a cópia embutida na compilação local, se houver
  * (ECHOFI_CERT_DIR no build.sh).
  * De fábrica (BK7238): ímã no P22 com puxada para cima e botão no P14.
- * O único POST ao ar é o de desligar, em air_off_task. */
+ * O único POST ao ar é o de desligar, em air_off_task.
+ * Nuvem: com um dono configurado, cada abertura/fechamento e cada desligamento vão ao Firebase
+ * (echofi_cloud.h, docs/firebase.md). É sempre secundário: o ar nunca espera por isso. */
 #include "../../new_common.h"
 #include "../../new_pins.h"
 #include "../../new_cfg.h"
@@ -27,7 +29,10 @@
 
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
+#include "lwip/netdb.h"
+#include <errno.h>
 #include "echofi_air.h"
+#include "echofi_cloud.h"
 #include "echofi_coap.h"
 #include "echofi_door.h"
 #include "echofi_hold.h"
@@ -102,6 +107,9 @@ static volatile int g_test_state; /* 0 parado, 1 rodando, 2 pronto */
 static volatile int g_busy;
 static size_t g_heap_min = (size_t) -1;
 static char g_last[40];
+static volatile int g_cloud_abort; /* o ar vai começar: o envio à nuvem desiste */
+static int g_batt_mv = -1;
+static void cloud_load(void);
 
 static void heap_note(void)
 {
@@ -569,6 +577,7 @@ static void start_air_off(void)
     t_port = g_set.port;
     g_new_ip = 0;
     g_busy = 1;
+    g_cloud_abort = 1; /* o ar tem prioridade: o envio em curso desiste e é refeito depois */
     beken_thread_t th;
     if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiOff",
                            (beken_thread_function_t) air_off_task, 8192, 0) != kNoErr) {
@@ -605,6 +614,7 @@ static void door_init(void)
 {
     factory_pins();
     door_pin_setup();
+    cloud_load();
     byte *b = LFS_ReadFile(ERR_FILE);
     if (b) {
         snprintf(g_err, sizeof g_err, "%s", (const char *) b);
@@ -620,6 +630,202 @@ static void door_init(void)
                          : g_rebootReason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
     /* energia ou reinício pedido: fica um tempo acordado para configurar; travamento, não */
     echofi_door_start(&g_door, &g_set.rule, &g_saved, wake, g_rebootReason == 0 || g_rebootReason == 1);
+}
+
+/* ---- nuvem (Firebase) ----
+ * A tarefa EchoFiCloud só usa a rede; a flash é lida e gravada na thread de um segundo. */
+#define OWNER_FILE "echofi_owner" /* uid de quem pode ler; sem o arquivo nada é enviado */
+#define AUTH_FILE "echofi_auth"   /* echofi_auth_t: a identidade do sensor */
+#define SENT_FILE "echofi_sent"   /* {porta já enviada (255 = nenhuma), desligamento pendente} */
+#define CLOUD_HOLD_S 30           /* no máximo isto acordado, por mudança, esperando enviar */
+#define CONNECT_MS 5000
+
+static char g_owner[ECHOFI_UID_MAX];
+static echofi_auth_t *g_auth;
+static uint8_t g_sent[2] = {255, 0};
+static volatile int g_cloud_busy, g_cloud_done; /* done: 1 = ok, -1 = falhou */
+static int g_auth_changed;
+static echofi_event_t g_event;
+static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
+static int g_cloud_fd = -1;
+
+static int auth_ready(void);
+static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
+
+static void cloud_load(void)
+{
+    byte *b = LFS_ReadFile(OWNER_FILE);
+    if (b) {
+        snprintf(g_owner, sizeof g_owner, "%s", (const char *) b);
+        free(b);
+    }
+    if (g_owner[0]) auth_ready();
+    b = LFS_ReadFile(SENT_FILE);
+    if (b) { /* sempre gravado com 2 bytes */
+        g_sent[0] = b[0];
+        g_sent[1] = b[1] < 3 ? b[1] : 0;
+        free(b);
+    }
+}
+
+/* A identidade é três linhas: uid, refresh token e id token. */
+static int auth_ready(void)
+{
+    if (g_auth) return 1;
+    g_auth = malloc(sizeof *g_auth);
+    if (!g_auth) return 0;
+    memset(g_auth, 0, sizeof *g_auth);
+    byte *b = LFS_ReadFile(AUTH_FILE);
+    if (!b) return 1;
+    char *uid = (char *) b, *ref = strchr(uid, '\n'), *tok = ref ? strchr(ref + 1, '\n') : NULL;
+    if (ref && tok) {
+        *ref++ = 0;
+        *tok++ = 0;
+        snprintf(g_auth->uid, sizeof g_auth->uid, "%s", uid);
+        snprintf(g_auth->refresh, sizeof g_auth->refresh, "%s", ref);
+        snprintf(g_auth->id_token, sizeof g_auth->id_token, "%s", tok);
+    }
+    free(b);
+    return 1;
+}
+
+static void auth_save(void)
+{
+    size_t max = sizeof *g_auth + 4;
+    char *b = malloc(max);
+    if (!b) return;
+    int n = snprintf(b, max, "%s\n%s\n%s", g_auth->uid, g_auth->refresh, g_auth->id_token);
+    LFS_WriteFile(AUTH_FILE, (const byte *) b, n, false);
+    free(b);
+}
+
+static int owner_set(const char *uid)
+{
+    if (!strcmp(uid, g_owner)) return 0;
+    init_lfs(1);
+    if (LFS_WriteFile(OWNER_FILE, (const byte *) uid, (int) strlen(uid), false) < 0) return -1;
+    snprintf(g_owner, sizeof g_owner, "%s", uid);
+    g_sent[0] = 255; /* dono novo: manda o estado atual */
+    sent_save();
+    return 0;
+}
+
+static int cloud_stop(void *ctx) { (void) ctx; return g_cloud_abort; }
+
+static void cloud_close(void *ctx)
+{
+    (void) ctx;
+    if (g_cloud_fd >= 0) close(g_cloud_fd);
+    g_cloud_fd = -1;
+}
+
+/* DNS e TCP na porta 443, sem passar de CONNECT_MS no connect. */
+static int cloud_open(void *ctx, const char *host)
+{
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *a = NULL;
+    if (getaddrinfo(host, "443", &hints, &a) != 0 || !a) return -1;
+    int ok = 0;
+    g_cloud_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (g_cloud_fd >= 0) {
+        fcntl(g_cloud_fd, F_SETFL, fcntl(g_cloud_fd, F_GETFL, 0) | O_NONBLOCK);
+        int r = connect(g_cloud_fd, a->ai_addr, a->ai_addrlen);
+        ok = r == 0;
+        for (int t = 0; !ok && errno == EINPROGRESS && t < CONNECT_MS / 200 && !cloud_stop(ctx); t++) {
+            struct timeval tv = {0, 200000};
+            fd_set ws;
+            FD_ZERO(&ws);
+            FD_SET(g_cloud_fd, &ws);
+            if (select(g_cloud_fd + 1, NULL, &ws, NULL, &tv) > 0) {
+                int e = 0;
+                socklen_t el = sizeof e;
+                getsockopt(g_cloud_fd, SOL_SOCKET, SO_ERROR, &e, &el);
+                ok = e == 0;
+                break;
+            }
+        }
+    }
+    freeaddrinfo(a);
+    if (!ok) { cloud_close(ctx); return -1; }
+    return 0;
+}
+
+static int cloud_send_io(void *ctx, const unsigned char *buf, size_t len)
+{
+    (void) ctx;
+    int r = send(g_cloud_fd, buf, len, 0);
+    if (r >= 0) return r;
+    return errno == EAGAIN || errno == EWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+static int cloud_recv_io(void *ctx, unsigned char *buf, size_t len, uint32_t ms)
+{
+    return net_recv_timeout(&g_cloud_fd, buf, len, ms);
+}
+
+static void cloud_task(beken_thread_arg_t arg)
+{
+    (void) arg;
+    static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, millis_, cloud_stop};
+    int r = echofi_cloud_send(&net, g_auth, &g_event, &g_auth_changed, g_cloud_err, sizeof g_cloud_err);
+    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: nuvem: %s", g_cloud_err);
+    heap_note();
+    g_cloud_done = r == 0 ? 1 : -1;
+    rtos_delete_thread(NULL);
+}
+
+static int cloud_start(int door)
+{
+    if (!auth_ready()) return -1;
+    snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
+    snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
+    g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
+                                .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
+                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1]};
+    g_cloud_abort = 0;
+    g_cloud_done = 0;
+    g_cloud_busy = 1;
+    beken_thread_t th;
+    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiCloud",
+                           (beken_thread_function_t) cloud_task, 8192, 0) != kNoErr) {
+        g_cloud_busy = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* Um passo por segundo. Devolve 1 enquanto vale a pena continuar acordado por causa da nuvem.
+ * Falhou: desiste até a porta mudar de novo ou o sensor acordar outra vez (fica pendente). */
+static int cloud_second(int raw)
+{
+    static int waited, gave_up, seen = -100;
+    if (g_cloud_done) {
+        if (g_auth_changed) auth_save();
+        if (g_cloud_done > 0) {
+            if (g_event.door >= 0) g_sent[0] = (uint8_t) g_event.door;
+            if (g_sent[1] == g_event.air) g_sent[1] = 0;
+            if (strcmp(g_event_owner, g_owner)) g_sent[0] = 255;
+            sent_save();
+        } else if (!g_cloud_abort) {
+            gave_up = 1;
+        }
+        g_cloud_done = 0;
+        g_cloud_busy = 0;
+    }
+    if (!g_owner[0]) return g_cloud_busy;
+    int what = raw * 4 + g_sent[1];
+    if (what != seen) { /* novidade (porta ou desligamento): tenta outra vez */
+        seen = what;
+        waited = gave_up = 0;
+    }
+    int pending = g_sent[1] || (raw >= 0 && raw != g_sent[0]);
+    if (g_cloud_busy) return 1;
+    if (!pending) { waited = gave_up = 0; return 0; }
+    if (g_busy) return 1; /* conversa com o ar: não conta como espera */
+    if (gave_up || ++waited > CLOUD_HOLD_S) return 0;
+    /* só com a leitura confirmada, e nunca durante uma conversa com o ar */
+    if (Main_HasWiFiConnected() && g_door.open >= 0 && g_door.open == raw && cloud_start(raw) != 0)
+        gave_up = 1;
+    return 1;
 }
 
 static void door_second(void)
@@ -641,10 +847,16 @@ static void door_second(void)
         configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
     }
     int result = g_air_result;
-    if (result != ECHOFI_AIR_NONE) g_air_result = ECHOFI_AIR_NONE;
-    echofi_door_in_t in = {.open = door_read(), .configured = configured,
+    if (result != ECHOFI_AIR_NONE) {
+        g_air_result = ECHOFI_AIR_NONE;
+        g_sent[1] = result == ECHOFI_AIR_OK ? 1 : 2; /* vai junto no próximo envio */
+        sent_save();
+    }
+    int raw = door_read();
+    int cloud_hold = cloud_second(raw);
+    echofi_door_in_t in = {.open = raw, .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !g_busy,
-                           .keep_awake = g_busy || OTA_GetProgress() != -1,
+                           .keep_awake = g_busy || cloud_hold || OTA_GetProgress() != -1,
                            .touched = touched, .air_result = result};
 #if ECHOFI_BLE
     if (EchoFiBle_Active() || g_btn_busy) in.keep_awake = 1;
@@ -666,8 +878,6 @@ static void door_second(void)
 }
 
 /* ---- pilhas ---- */
-static int g_batt_mv = -1;
-
 /* Liga o divisor só durante a leitura, para não gastar pilha. Chamada apenas pela thread de um
  * segundo; se o conversor estiver ocupado, fica a leitura anterior. */
 static void battery_read(void)
@@ -733,22 +943,24 @@ static int send_page(http_request_t *r)
 
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(896);
+    char *j = malloc(1152);
     if (!j) return json_reply(r, 500, "{}");
     char cfgj[200];
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     heap_note();
-    snprintf(j, 896,
+    snprintf(j, 1152,
              "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
-             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"}}",
+             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
+             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"}}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
              g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
              Main_HasWiFiConnected() ? "true" : "false", cfgj,
              cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
              cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
-             g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text);
+             g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
+             g_auth ? g_auth->uid : "", g_owner, g_cloud_err);
     json_reply(r, 200, j);
     free(j);
     return 0;
@@ -776,7 +988,10 @@ static int echofi_http(http_request_t *r)
             if (n <= 0) return json_reply(r, 400, "{}");
             memcpy(body, r->bodystart, n);
             body[n] = 0;
-            if (echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
+            char owner[ECHOFI_UID_MAX];
+            int has = echofi_owner_from_json(body, owner);
+            if (has < 0 || echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
+            if (has && owner_set(owner) != 0) return json_reply(r, 500, "{}");
             echofi_led_confirm(&g_led);
             return json_reply(r, 200, "{}");
         }
@@ -892,18 +1107,23 @@ static int ble_get_state(void *ctx, char *out, size_t max)
     echofi_pins_t pins = pins_get();
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
-    int n = snprintf(out, max,
+    int n = 0;
+    for (int short_ = 0; short_ < 2; short_++) { /* não coube: vai sem o texto do teste */
+    n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
                      "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
                      "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
-                     "\"battery_mv\":%d,\"battery_pct\":%d}",
+                     "\"battery_mv\":%d,\"battery_pct\":%d,\"cloud_id\":\"%s\",\"owner\":%s}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
                      g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
                      g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
                      cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
-                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
+                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), short_ ? "" : g_test_text,
                      file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft(),
-                     g_batt_mv, echofi_battery_pct(g_batt_mv));
+                     g_batt_mv, echofi_battery_pct(g_batt_mv),
+                     g_auth ? g_auth->uid : "", g_owner[0] ? "true" : "false");
+    if (n >= 0 && (size_t) n < max) break;
+    }
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
@@ -945,12 +1165,14 @@ static int ble_set_cfg(void *ctx, const char *json)
 {
     (void) ctx;
     echofi_pins_t pins = pins_get();
-    if (echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
+    char owner[ECHOFI_UID_MAX];
+    int has = echofi_owner_from_json(json, owner);
+    if (has < 0 || echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
     /* o app não achou o botão, mas ele foi usado para abrir esta sessão */
     if (pins.btn < 0 && pins.door >= 0 && pins.door != g_held_pin) pins.btn = g_held_pin;
     if (echofi_settings_from_json(&g_set, json) != 0 || !settings_save()) return -1;
     pins_apply(&pins);
-    return 0;
+    return has ? owner_set(owner) : 0;
 }
 
 static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)

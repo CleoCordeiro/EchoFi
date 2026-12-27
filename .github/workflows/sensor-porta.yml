@@ -52,6 +52,7 @@ jobs:
           ./test_door
           ./test_led
           ./test_ble_proto
+          ./test_cloud
           printf 'x' > /tmp/p.pem; printf 'y' > /tmp/p.key
           python3 ../tools/echofi_ble.py --sim run get 'pins 1' 'wifi Casa senha12345' 'cfg {"door_pin":8}' 'cert /tmp/p.pem /tmp/p.key' save | tee /tmp/ble.txt
           if grep -q '^{"ok": false' /tmp/ble.txt; then exit 1; fi
