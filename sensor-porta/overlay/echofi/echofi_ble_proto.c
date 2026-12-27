@@ -14,26 +14,6 @@ uint32_t efb_crc32(const uint8_t *d, size_t n)
     return ~c;
 }
 
-size_t efb_json_escape(char *dst, size_t max, const char *src)
-{
-    size_t n = 0;
-    if (max == 0) return 0;
-    for (; *src && n + 7 < max; src++) {
-        unsigned char c = (unsigned char) *src;
-        if (c == '"' || c == '\\') {
-            dst[n++] = '\\';
-            dst[n++] = (char) c;
-        } else if (c < 0x20) {
-            n += (size_t) snprintf(dst + n, max - n, "\\u%04x", c);
-        } else {
-            dst[n++] = (char) c;
-        }
-    }
-    dst[n] = 0;
-    return n;
-}
-
-
 /* ---- SHA-256 / HMAC ---- */
 static const uint32_t K256[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,

@@ -1,3 +1,5 @@
+#define OTA_RECV_TIMEOUT_S 15
+
 /* EchoFi: substitui http_rest_post_flash (só o envio para a partição OTA). */
 int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 {
@@ -13,6 +15,10 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 	if (!fw_start(startaddr, towrite))
 		return http_rest_error(request, 409, "outra atualizacao em curso ou sem memoria");
 
+	/* celular que some sem fechar a conexão não pode segurar o sensor acordado */
+	struct timeval tv = { OTA_RECV_TIMEOUT_S, 0 };
+	setsockopt(request->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
 	for (;;)
 	{
 		add_otadata((unsigned char*)writebuf, writelen);
@@ -21,7 +27,7 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 		writebuf = request->received;
 		writelen = recv(request->fd, writebuf,
 			towrite - total < request->receivedLenmax ? towrite - total : request->receivedLenmax, 0);
-		if (writelen <= 0) break; /* conexão caiu: o cabeçalho não é gravado */
+		if (writelen <= 0) break; /* conexão caiu ou parou: o cabeçalho não é gravado */
 	}
 	close_ota();
 

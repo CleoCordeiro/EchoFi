@@ -21,6 +21,12 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
         d->door_s = rule->wait_s + d->st.tries * rule->retry_s + d->st.recheck * ECHOFI_RECHECK_S;
 }
 
+echofi_wake_t echofi_door_wake(int reason, int moved)
+{
+    if (reason == 3 || (reason == 4 && moved)) return ECHOFI_WAKE_MAGNET;
+    return reason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
+}
+
 static void apply(echofi_door_t *d, echofi_decision_t dec)
 {
     if (dec.act == ECHOFI_ACT_TURN_OFF_AIR) {

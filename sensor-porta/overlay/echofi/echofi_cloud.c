@@ -293,7 +293,7 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
     if (status != 200) {
         /* conta apagada ou token revogado: da próxima vez cria outra */
         if (!fresh && (strstr(t->rsp, "USER_NOT_FOUND") || strstr(t->rsp, "USER_DISABLED") ||
-                       strstr(t->rsp, "INVALID_REFRESH_TOKEN"))) {
+                       strstr(t->rsp, "INVALID_REFRESH_TOKEN") || strstr(t->rsp, "TOKEN_EXPIRED"))) {
             memset(a, 0, sizeof *a);
             *changed = 1;
         }

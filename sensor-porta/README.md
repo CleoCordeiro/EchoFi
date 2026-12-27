@@ -55,13 +55,14 @@ O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_ma
 |---|---|---|
 | MQTT, Home Assistant, LED, energia, displays, IR, sensores, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP, NTP | `overlay/obk_echofi.h` (variante 11) | já estava na fase 0 |
 | Páginas web do OpenBeken: início, sobre, menu `/cfg`, IP, nome, MAC, flags, ping, loglevel, `/cm` | `ENABLE_HTTP_*` desligados + rotas fora (remendo em `new_http.c`) | `/` agora redireciona para `/echofi` |
-| API REST: canais, pinos, tipos de canal, logconfig, seriallog, info, flash, `cmnd`, `fsblock`, apagar/rodar arquivo | rotas fora (remendo em `rest_interface.c`) | ficam `api/lfs/` (certificado), `api/ota`, `api/reboot` |
+| API REST: canais, pinos, tipos de canal, logconfig, seriallog, info, flash, `cmnd`, `fsblock`, apagar/rodar arquivo | rotas fora (remendo em `rest_interface.c`) | ficam `api/ota`, `api/reboot` e `api/lfs/` com lista fechada: lê só `echofi/nomes.json`; grava só esse, `client.pem` e `client.key` |
+| `/cmd_tool` e `/startup_command` (rodavam qualquer comando sem senha, inclusive `lfs_format`) | rotas fora | os comandos seguem pela serial |
 | OTA por URL (`/ota_exec`, `ota_http`) e comandos `SendGet/SendPost` | rota e registro fora; o cliente HTTP sai do link | OTA só por upload (`POST /api/ota`) |
 | Comandos de script/Tasmota/canais/eventos/repetição, `alias`, `echo`, `if`, `Choice` etc. | chamadas de `*_Init` e `CMD_RegisterCommand` fora | ficam `startDriver`, pinos, `flags`/`SetFlag`, `StartupCommand`, `DeepSleep`, `OpenAP`, `SafeMode`, reboot/clear* e os `EchoFi*` |
 | Bluetooth do SDK (`CFG_SUPPORT_BLE`) | **volta por padrão** para a configuração por BLE (veja abaixo); `ECHOFI_BLE=0 ./build.sh lean` tira de novo | sem BLE: −188 KB de flash e −24 KB de RAM estática; **nenhum dos dois testado no aparelho** |
 | Log em RAM de 4 KB → 1 KB e nível de partida em aviso | remendo em `logging.c` | menos RAM e boot mais curto (UART a 115200 leva ~0,1 s por KB). Para depurar no aparelho: `ECHOFI_LOG_LEVEL=3 ./build.sh lean` ou `loglevel 3` |
 
-Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/cmd_tool`, `/startup_command`, `/ota`, LittleFS, os papéis de pino `DoorSensorWithDeepSleep` (acordam do deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
+Fica de propósito: Wi-Fi (STA e AP de configuração), `/cfg_wifi`, `/cfg_pins`, `/ota`, LittleFS, os papéis de pino `DoorSensorWithDeepSleep` (acordam do deep sleep) e o nosso driver. O mbedTLS já estava no mínimo (só DTLS 1.2 cliente, `ECDHE-ECDSA-AES128-GCM-SHA256`, P-256); o SHA-1 e o RSA ficam porque o certificado do ar e o de cliente os usam, e só dá para tirar depois de testar o handshake no ar real.
 
 ### Boot e conexão (menos tempo ligado = menos pilha)
 

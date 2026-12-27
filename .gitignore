@@ -19,6 +19,11 @@ sensor-porta/host/test_logic
 sensor-porta/host/test_settings
 sensor-porta/host/test_post
 sensor-porta/host/test_door
+sensor-porta/host/test_cloud
+sensor-porta/host/test_hold
+sensor-porta/host/test_led
+sensor-porta/host/test_text
+sensor-porta/host/test_storage
 
 # App Android
 app-android/.gradle/

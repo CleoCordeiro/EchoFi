@@ -111,11 +111,12 @@ static echofi_fw_err verify(echofi_fw *f, const uint8_t *key, uint32_t min_level
     return ret ? ECHOFI_FW_ESIGNATURE : ECHOFI_FW_OK;
 }
 
+static int write_head(echofi_fw *f);
+
 echofi_fw_err echofi_fw_end(echofi_fw *f, const uint8_t *key, uint32_t min_level, int trial)
 {
     echofi_fw_err e = ECHOFI_FW_OK;
     uint32_t rest = f->got % ECHOFI_FW_SECTOR;
-    uint8_t back[ECHOFI_FW_HEAD];
 
     if (f->failed) return ECHOFI_FW_ESIZE;
     f->failed = 1; /* um begin vale um end */
@@ -127,13 +128,25 @@ echofi_fw_err echofi_fw_end(echofi_fw *f, const uint8_t *key, uint32_t min_level
     if (key) e = verify(f, key, min_level);
     if (e != ECHOFI_FW_OK && !trial) return e;
 
-    f->io->write(f->start, f->head, ECHOFI_FW_HEAD);
-    f->io->read(f->start, back, sizeof(back));
-    if (memcmp(back, f->head, ECHOFI_FW_HEAD)) {
+    return write_head(f) ? e : ECHOFI_FW_EFLASH;
+}
+
+/* Grava o cabeçalho e confere. Se não bater, refaz o primeiro setor inteiro (o resto é relido da
+ * flash antes de apagar), até HEAD_TRIES vezes. Desistindo, apaga: nada ali pode ser aplicado. */
+#define HEAD_TRIES 3
+static int write_head(echofi_fw *f)
+{
+    uint32_t rest = (f->got < ECHOFI_FW_SECTOR ? f->got : ECHOFI_FW_SECTOR) - ECHOFI_FW_HEAD;
+    uint8_t back[ECHOFI_FW_HEAD];
+    for (int t = 1;; t++) {
+        f->io->write(f->start, f->head, ECHOFI_FW_HEAD);
+        f->io->read(f->start, back, sizeof(back));
+        if (!memcmp(back, f->head, ECHOFI_FW_HEAD)) return 1;
+        if (t == 1) f->io->read(f->start + ECHOFI_FW_HEAD, f->sector, rest);
         f->io->erase(f->start);
-        return ECHOFI_FW_EFLASH;
+        if (t == HEAD_TRIES) return 0;
+        f->io->write(f->start + ECHOFI_FW_HEAD, f->sector, rest);
     }
-    return e;
 }
 
 const char *echofi_fw_reason(echofi_fw_err e)

@@ -23,6 +23,13 @@ jobs:
           sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386
       - name: Compila (${{ matrix.chip }} ${{ matrix.mode }})
         run: sensor-porta/build.sh ${{ matrix.mode }} ${{ matrix.chip }}
+      - name: Testes de PC que usam as fontes baixadas pelo build (LittleFS e atualização assinada)
+        if: matrix.chip == 'bk7238' && matrix.mode == 'lean'
+        working-directory: sensor-porta/host
+        run: |
+          make test_storage
+          ./test_storage
+          python3 -I test_fw.py ../out/bk7238-lean/OpenBK7238_lean.rbl
       - name: Tamanho no resumo do job
         run: |
           { echo "### ${{ matrix.chip }} ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -46,13 +53,7 @@ jobs:
         run: |
           P="$PWD/mbedtls-2.28.5-prefix"
           make MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
-          ./test_coap
-          ./test_logic
-          ./test_settings
-          ./test_door
-          ./test_led
-          ./test_ble_proto
-          ./test_cloud
+          make check MBEDTLS="$P" LDLIBS="-L$P/lib -lmbedtls -lmbedx509 -lmbedcrypto"
           printf 'x' > /tmp/p.pem; printf 'y' > /tmp/p.key
           python3 ../tools/echofi_ble.py --sim run get 'pins 1' 'wifi Casa senha12345' 'cfg {"door_pin":8}' 'cert /tmp/p.pem /tmp/p.key' save | tee /tmp/ble.txt
           if grep -q '^{"ok": false' /tmp/ble.txt; then exit 1; fi

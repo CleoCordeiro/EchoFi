@@ -13,16 +13,42 @@ static echofi_fw_err g_fw_result = ECHOFI_FW_OK;
 
 void close_ota();
 
+/* usado pelo driver: um segundo envio recusado zera o progresso da OTA, mas este não */
+int echofi_ota_active(void) { return g_fw_sector != 0; }
+
+/* Toda gravação de arquivo (LittleFS) deixa a flash protegida de novo, e uma escrita protegida é
+ * ignorada sem erro. Por isso cada operação libera, grava e protege sem ser interrompida. Até 256
+ * bytes por vez o SDK não usa o modo de página, que é global. */
+#define FW_WRITE_MAX 256u
+
+static void fw_protect(int protect)
+{
+	flash_ctrl(CMD_FLASH_SET_PROTECT, &protect);
+}
 static void fw_erase(uint32_t a)
 {
+	GLOBAL_INT_DECLARATION();
+	GLOBAL_INT_DISABLE();
+	fw_protect(FLASH_PROTECT_NONE);
 	flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *)0);
 	flash_ctrl(CMD_FLASH_ERASE_SECTOR, &a);
+	fw_protect(FLASH_PROTECT_ALL);
+	GLOBAL_INT_RESTORE();
 }
 static void fw_write(uint32_t a, const uint8_t *d, uint32_t n)
 {
-	flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *)0);
-	flash_write((char *)d, n, a);
-	OTA_IncrementProgress(n);
+	GLOBAL_INT_DECLARATION();
+	while (n) {
+		uint32_t k = n < FW_WRITE_MAX ? n : FW_WRITE_MAX;
+		GLOBAL_INT_DISABLE();
+		fw_protect(FLASH_PROTECT_NONE);
+		flash_ctrl(CMD_FLASH_WRITE_ENABLE, (void *)0);
+		flash_write((char *)d, k, a);
+		fw_protect(FLASH_PROTECT_ALL);
+		GLOBAL_INT_RESTORE();
+		OTA_IncrementProgress(k);
+		a += k; d += k; n -= k;
+	}
 }
 static void fw_read(uint32_t a, uint8_t *d, uint32_t n)
 {
@@ -38,7 +64,6 @@ static int fw_start(unsigned int startaddr, unsigned int total)
 	flash_init();
 	g_fw_sector = os_malloc(ECHOFI_FW_SECTOR);
 	if (!g_fw_sector) { g_fw_result = ECHOFI_FW_EMEMORY; return 0; }
-	flash_protection_op(FLASH_XTX_16M_SR_WRITE_ENABLE, FLASH_PROTECT_NONE);
 	g_fw_result = echofi_fw_begin(&g_fw, &g_fw_io, startaddr, ECHOFI_OTA_LIMIT, total, g_fw_sector);
 	if (g_fw_result != ECHOFI_FW_OK) { close_ota(); return 0; }
 	return 1;
@@ -60,7 +85,6 @@ void close_ota()
 		if (g_fw_result != ECHOFI_FW_OK)
 			addLogAdv(LOG_ERROR, LOG_FEATURE_OTA, "OTA: %s", echofi_fw_reason(g_fw_result));
 	}
-	flash_protection_op(FLASH_XTX_16M_SR_WRITE_ENABLE, FLASH_UNPROTECT_LAST_BLOCK);
 	os_free(g_fw_sector);
 	g_fw_sector = 0;
 }
