@@ -33,9 +33,21 @@ class SensorHttp {
     this.cfg = {di: "", ip: "", port: 49154, wait_s: 180, retry_s: 60, max_tries: 3, door_inv: 0};
   }
   state() {
-    return {door: this.door, door_s: Math.round((Date.now() - this.opened) / 1000), battery_mv: -1, last: "", heap: 9e4, heap_min: 8e4,
+    return Object.assign(this.cloud(), {door: this.door, door_s: Math.round((Date.now() - this.opened) / 1000), battery_mv: -1, last: "", heap: 9e4, heap_min: 8e4,
             wifi: {ssid: this.wifi, ip: "192.168.1.52", rssi: -58, ok: true}, cfg: this.cfg,
-            cert: {pem: !!this.files["client.pem"], key: !!this.files["client.key"]}, test: this.test};
+            cert: {pem: !!this.files["client.pem"], key: !!this.files["client.key"]}, test: this.test});
+  }
+  cloud() {
+    if (!this.fb) return {};
+    const cloud = {id: this.cloudId, owner: this.owner, err: ""};
+    if (this.owner && !this.cloudId) {
+      this.cloudId = "SENSOR1";
+      this.fb.db.sensores.SENSOR1 = {v: 1, dono: this.owner, porta: "fechada", porta_em: Date.now(), visto_em: Date.now(), bateria_pct: 61};
+    }
+    return {cloud};
+  }
+  withCloud(fb) { // firmware com nuvem: a identidade nasce no primeiro envio, depois que o dono chega
+    this.fb = fb; this.owner = ""; this.cloudId = "";
   }
   request(method, url, body) {
     this.log.push(method + " " + url);
@@ -54,7 +66,9 @@ class SensorHttp {
     }
     if (method !== "POST") return {status: 404, body: "{}"};
     if (url === "/echofi/api/config") {
-      const c = JSON.parse(body), t = Object.assign({}, this.cfg, c);
+      const c = JSON.parse(body);
+      if (c.owner !== undefined && this.fb) { this.owner = c.owner; delete c.owner; }
+      const t = Object.assign({}, this.cfg, c);
       if (body.length > 255 || t.wait_s < 30 || t.wait_s > 3600 || t.retry_s < 10 || t.retry_s > 600 || t.max_tries < 1 || t.max_tries > 10) return {status: 400, body: "{}"};
       this.cfg = t;
       return ok({});

@@ -7,9 +7,17 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 | Parear, criar senha, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
 | Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
+| Dia a dia, com a conta ligada: porta, bateria e último desligamento | HTTPS, só o Firebase ([`firebase.md`](../sensor-porta/docs/firebase.md)) |
+
+## Conta
+
+Entrar ou criar conta usa e-mail e senha no Firebase Auth (o método **E-mail/senha** precisa estar ligado no console).
+O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono
+(`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso a tela do sensor lê o Firebase ao abrir
+e no botão Atualizar, sem falar com o sensor. Os ajustes continuam pela conexão direta, com o sensor acordado.
 
 As telas seguem o desenho aprovado em 27/12/2026. O que o firmware ainda não faz (histórico, registro de ações,
-modo férias, outros gatilhos e ações, horário, conta) aparece como "Ainda não disponível": o app não simula dado.
+modo férias, outros gatilhos e ações, horário) aparece como "Ainda não disponível": o app não simula dado.
 A bateria vem de `battery_pct` em `/echofi/api/state`; sem o campo, aparece "—". O app controla um sensor por vez.
 
 O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado dele.
@@ -28,8 +36,8 @@ O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado d
 
 Java sem bibliotecas externas, com as telas em HTML dentro do próprio app.
 
-- `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`).
-- `app/src/main/java/`: ponte com o Android (`Bridge`), Bluetooth (`Ble`), rede (`Net`).
+- `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`), conta e Firebase (`cloud.js`).
+- `app/src/main/java/`: ponte com o Android (`Bridge`), Bluetooth (`Ble`), rede (`Net`), Firebase (`Cloud`).
 
 ## Compilar
 
@@ -46,5 +54,5 @@ depuração. Para instalar um APK assinado por outra chave, é preciso desinstal
     node --test teste/proto.test.js
     node teste/app.test.js pasta-das-fotos    # precisa do playwright
 
-O Bluetooth é testado contra o código do próprio firmware (`ble_sim`). O HTTP usa um simulador escrito para o teste.
-Nenhum teste fala com aparelhos de verdade.
+O Bluetooth é testado contra o código do próprio firmware (`ble_sim`). O HTTP e o Firebase usam simuladores escritos para o teste.
+Nenhum teste fala com aparelhos de verdade nem com o Firebase.

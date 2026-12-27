@@ -164,6 +164,12 @@ final class Bridge {
                 work(r, () -> net.http(ip, verb, path, body, timeout, null));
                 break;
             }
+            case "cloud": {
+                String verb = a.getString("method"), url = a.getString("url"), type = a.getString("type");
+                byte[] body = a.isNull("body") ? null : a.getString("body").getBytes(StandardCharsets.UTF_8);
+                work(r, () -> Cloud.request(verb, url, type, body));
+                break;
+            }
             case "find": {
                 String last = a.getString("lastIp");
                 work(r, () -> net.find(last));
