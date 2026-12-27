@@ -13,7 +13,8 @@ const MAX_RBL = 679936; // no BK7238, depois disso começa o LittleFS com os aju
 
 // guardado no celular: último sensor, nomes dados aos ares, senha do Bluetooth
 const store = JSON.parse(localStorage.getItem("echofi") || "{}");
-store.names = store.names || {}; // dados pela pessoa: valem mais
+store.names = store.names || {}; // dados pela pessoa: valem mais. Cópia do que está no sensor
+store.pending = store.pending || (store.last ? Object.assign({}, store.names) : {}); // dados aqui e ainda não gravados no sensor
 store.seen = store.seen || {};   // informados pelo próprio ar
 const persist = () => localStorage.setItem("echofi", JSON.stringify(store));
 
@@ -42,6 +43,20 @@ function learnNames(airs) {
     if (a.name && !/^ar-condicionado$|air.?conditioner/i.test(a.name) && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
   }
   persist();
+}
+// O sensor é a fonte dos nomes: lê os dele, junta os que ainda faltam gravar e guarda uma cópia no celular.
+let naming = Promise.resolve();
+function syncNames() {
+  const ip = S.ip;
+  return naming = naming.then(async () => {
+    const mine = Object.assign({}, store.pending), names = Object.assign(await Sensor.names(ip), mine);
+    if (Object.keys(mine).length) await Sensor.file(ip, "nomes.json", JSON.stringify(names));
+    for (const di in mine) if (store.pending[di] === mine[di]) delete store.pending[di];
+    store.names = Object.assign(names, store.pending);
+    persist();
+    if ((S.i === LIVE || S.i === AIR) && !ask.cancel) render();
+    return true;
+  }).catch(() => false); // sem conexão: fica pendente até a próxima
 }
 const airOk = () => !!S.cfg.di && S.cfg.di !== S.wrong; // S.wrong: alvo salvo que não é ar-condicionado (lavadora, por exemplo)
 const airName = di => store.names[di] || store.seen[di] || "Ar-condicionado sem nome";
@@ -209,6 +224,7 @@ function adopt(ip, state) {
   Object.assign(S, {ip, live: state, wifi: null, wrong: "", cfg: Object.fromEntries(CFG_KEYS.map(k => [k, state.cfg[k]]))});
   liveAt = Date.now(); misses = 0;
   remember();
+  syncNames();
 }
 // Ao abrir o app com o sensor já acordado, vai direto ao estado da porta, sem passar por "Conectar".
 async function peek() {
@@ -319,9 +335,10 @@ const ACTIONS = {
   air(di) { const a = S.airs.find(x => x.di === di); if (a) Object.assign(S.cfg, {di: a.di, ip: a.ip, port: a.port}); S.test = ""; render(); if (!store.names[di] && !store.seen[di]) ACTIONS.nameAir(); },
   scanAir() { run("air", async () => { await findAirs(); if (!S.airs.length && !S.err) S.err = "Nenhum ar-condicionado respondeu na rede."; }); },
   async nameAir() {
-    const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: `Aparelho de final ${di.slice(-4)}. Use, por exemplo, o cômodo onde ele fica. O app guarda.`, value: store.names[di] || store.seen[di] || "", max: 24});
-    if (n) { store.names[di] = n; persist(); }
-    render();
+    const di = S.cfg.di, n = await ask({title: "Dê um nome a este ar", text: `Aparelho de final ${di.slice(-4)}. Use, por exemplo, o cômodo onde ele fica. O nome fica gravado no sensor.`, value: store.names[di] || store.seen[di] || "", max: 24});
+    if (!n) return render();
+    store.names[di] = store.pending[di] = n; persist(); render();
+    if (!await syncNames()) toast("Nome guardado só no celular. Gravo no sensor na próxima conexão.");
   },
   keys() {
     run("keys", async () => {

@@ -40,6 +40,15 @@ const Sensor = {
   wifi(ip, ssid, pass) {
     return this.http(ip, "GET", "/cfg_wifi_set?ssid=" + encodeURIComponent(ssid) + (pass === null ? "" : "&pass=" + encodeURIComponent(pass)));
   },
+  // {di: nome} dos ares; fica no sensor para valer em outro celular ou depois de reinstalar o app
+  async names(ip) {
+    let t;
+    try { t = await this.http(ip, "GET", "/api/lfs/echofi/nomes.json"); } catch (e) { if (e.status === 404) return {}; throw e; }
+    try {
+      const o = JSON.parse(t);
+      return Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k, v]) => k.length === 36 && typeof v === "string" && v));
+    } catch (e) { return {}; } // gravação interrompida: começa de novo
+  },
   file(ip, name, text) { return this.http(ip, "POST", "/api/lfs/echofi/" + name, text, 15000); },
   find(lastIp) { return Native.call("find", {lastIp: lastIp || ""}); }
 };

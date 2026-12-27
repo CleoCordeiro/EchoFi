@@ -106,6 +106,9 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Testar conexão"); await see("O ar respondeu. Está ligado."); await foto("ar");
   await tap("Pronto"); await see("Porta aberta"); await foto("conectado");
 
+  // o nome fica no sensor, e uma falha na hora de gravar é refeita na conexão seguinte
+  assert.deepEqual(JSON.parse(sensor.files["nomes.json"]), {"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22": "Quarto do casal"});
+
   // tempo de espera e salvar
   await tap("Tempo de espera"); await tap("5 min"); await tap("Aumentar tempo"); await tap("Aumentar tentativas"); await foto("tempo");
   await tap("Pronto"); await see("5 min 30 s"); await tap("Salvar no sensor"); await see("Monitoramento ativo"); await foto("inicio");
@@ -129,6 +132,18 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await page.locator("footer").getByRole("button").click(); await see("8 a 63 caracteres");
   await page.fill("#pw", "abc def&12"); await page.locator("footer").getByRole("button").click();
   await see("Outra & rede");
+
+  // app reinstalado: os nomes voltam do sensor
+  sensor.files["nomes.json"] = JSON.stringify({"e296de9c-34bf-e69a-6e16-e728c87fef44": "Escritório <b>"});
+  await page.evaluate(() => { localStorage.setItem("echofi", JSON.stringify({last: store.last, pending: {}})); });
+  await page.reload(); await fast(); await see("Conectado"); await see("Escritório <b>");
+  await tap("Ar-condicionado"); await see("final ef44");
+  await tap("Dar nome"); await page.fill("#resp", "Escritório");
+  const post = sensor.request; sensor.request = (m, u, b) => u.endsWith("nomes.json") && m === "POST" ? {status: 500, body: "{}"} : post.call(sensor, m, u, b);
+  await tap("Pronto"); await see("Nome guardado só no celular");
+  sensor.request = post; await page.reload(); await fast(); await see("Conectado"); await see("Escritório");
+  for (let k = 0; k < 40 && !/"Escritório"/.test(sensor.files["nomes.json"]); k++) await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(JSON.parse(sensor.files["nomes.json"]), {"e296de9c-34bf-e69a-6e16-e728c87fef44": "Escritório"});
 
   // a lavadora salva por engano é recusada, e quem não responde não entra na lista
   await page.evaluate(() => { S.cfg.di = "b8436cc3-0000-0000-0000-000000004b4a"; S.cfg.ip = "192.168.1.248"; });

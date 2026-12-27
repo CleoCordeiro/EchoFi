@@ -47,6 +47,7 @@ class SensorHttp {
       {di: "00000000-0000-0000-0000-000000009d94", ip: "192.168.1.176", port: 49154, name: "Ar-condicionado"}, // o próprio celular
       {di: "b8436cc3-0000-0000-0000-000000004b4a", ip: "192.168.1.248", port: 49154, name: "Ar-condicionado"}, // lavadora
       {di: "e296de9c-34bf-e69a-6e16-e728c87fef44", ip: "192.168.1.124", port: 49154, name: nome("Escritório")}]});
+    if (method === "GET" && url.startsWith("/api/lfs/echofi/")) { const f = this.files[url.slice(16)]; return f === undefined ? {status: 404, body: "{}"} : ok(f); }
     if (method === "GET" && u.pathname === "/cfg_wifi_set") {
       this.wifi = u.searchParams.get("ssid"); this.pass = u.searchParams.get("pass");
       return ok("<html>");
