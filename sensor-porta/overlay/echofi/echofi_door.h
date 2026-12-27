@@ -8,7 +8,7 @@
 #include "echofi_logic.h"
 
 #define ECHOFI_BOOT_S 120    /* acordado depois de ligar */
-#define ECHOFI_WINDOW_S 300  /* acordado depois de usar a página */
+#define ECHOFI_WINDOW_S 60   /* acordado depois de usar a página */
 #define ECHOFI_WIFI_MAX_S 30 /* espera do Wi-Fi antes de contar como falha */
 #define ECHOFI_AIR_MAX_S 120 /* tempo máximo do pedido ao ar */
 

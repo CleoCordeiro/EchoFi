@@ -14,7 +14,7 @@ O sensor configura Wi-Fi, ar-condicionado, regra e certificado por Bluetooth LE,
   - O LED só pisca depois que o Bluetooth abre. Um botão já apertado na primeira leitura depois do boot conta como repouso: solte e aperte de novo (só com o pino desconhecido).
   - Enquanto o sensor dorme contando o tempo de porta aberta, o botão não o acorda (o chip não tem como ler quanto falta, e acordar recomeçaria a contagem). Feche a porta, ou espere a contagem acabar, e segure de novo.
 - Também liga com o comando `EchoFiBle` (console/UART).
-- **Fica ativo até 5 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
+- **Fica ativo até 2 min sem tráfego** (`ECHOFI_BLE_IDLE_S`, renova a cada mensagem do app) e no máximo 15 min (`ECHOFI_BLE_MAX_S`). O app pode encerrar antes com `EXIT` ou `SAVE`.
 - Enquanto está ativo, o driver mantém o sensor acordado, para o deep sleep não cortar a sessão.
 - **Uma sessão por boot.** A pilha BLE do SDK não descarrega; no fim da sessão ela só desconecta e para de anunciar. Segurar o botão depois de uma sessão encerrada reinicia o sensor sozinho e abre outra; não precisa tirar as pilhas.
 - A página Wi-Fi (`/echofi`, modo AP) continua existindo como plano B.
