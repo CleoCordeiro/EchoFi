@@ -10,7 +10,7 @@ recebido, o sensor lê a flash de volta, confere a assinatura e só então grava
 Sem o cabeçalho o bootloader não faz nada: queda de energia, queda de Wi-Fi ou arquivo recusado
 deixam o firmware atual funcionando. Recusa: HTTP 403 com o motivo em `msg`.
 
-## Chave (uma vez, no PC, depois do OK do Cléo)
+## Chave (uma vez, no PC; a atual foi criada em 27/12, pública em `assinatura.pub`)
     python sensor-porta/tools/assinar.py criar-chave C:\Users\<você>\echofi-chave
 Cria a chave privada com senha nessa pasta (fora do repositório) e a pública em
 `sensor-porta/assinatura.pub` (essa vai para o repositório). Copie a privada para outro lugar.
