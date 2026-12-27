@@ -1,0 +1,91 @@
+#include "echofi_door.h"
+
+#include <string.h>
+
+enum { PH_START, PH_WAIT, PH_WIFI, PH_AIR };
+
+void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
+                       echofi_wake_t wake, int window)
+{
+    memset(d, 0, sizeof *d);
+    d->rule = *rule;
+    d->st.tries = saved->tries < rule->max_tries ? saved->tries : 0;
+    d->wake = wake;
+    d->crashed = saved->in_air && wake == ECHOFI_WAKE_BOOT;
+    d->phase = PH_START;
+    d->raw = d->open = -1;
+    d->window = window ? ECHOFI_BOOT_S : 0;
+    if (wake == ECHOFI_WAKE_TIMER) d->door_s = rule->wait_s + d->st.tries * rule->retry_s;
+}
+
+static void apply(echofi_door_t *d, echofi_decision_t dec)
+{
+    if (dec.act == ECHOFI_ACT_TURN_OFF_AIR) {
+        d->phase = PH_WIFI;
+        d->left = ECHOFI_WIFI_MAX_S;
+    } else {
+        d->phase = PH_WAIT;
+        d->left = dec.act == ECHOFI_ACT_SLEEP_TIMER ? dec.sleep_s : 0;
+    }
+}
+
+static void decide(echofi_door_t *d, echofi_wake_t wake)
+{
+    apply(d, echofi_decide(&d->rule, &d->st, wake, d->open));
+}
+
+echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *in)
+{
+    echofi_door_out_t out = {ECHOFI_DO_NOTHING, 0};
+    if (in->touched) d->window = ECHOFI_WINDOW_S;
+    else if (d->window) d->window--;
+
+    if (in->open < 0) { /* sem pino do ímã: nem conta nem dorme */
+        d->raw = d->open = -1;
+        return out;
+    }
+    /* só vale depois de duas leituras iguais seguidas */
+    int same = in->open == d->raw;
+    d->raw = in->open;
+    d->door_s++;
+    if (!same) return out;
+    int changed = d->open >= 0 && d->open != in->open;
+    d->open = in->open;
+    if (changed) d->door_s = 0;
+
+    if (d->phase == PH_START) {
+        if (d->crashed) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
+        else decide(d, d->wake);
+        d->crashed = 0;
+    } else if (d->phase == PH_AIR) {
+        /* espera a resposta mesmo se a porta fechar: o pedido já saiu */
+        if (in->air_result != ECHOFI_AIR_NONE || --d->left == 0)
+            apply(d, echofi_after_air(&d->rule, &d->st, in->air_result == ECHOFI_AIR_OK, d->open));
+    } else if (changed) {
+        decide(d, ECHOFI_WAKE_MAGNET); /* fechou: esquece tudo; abriu: conta do zero */
+    } else if (d->phase == PH_WAIT && d->left && --d->left == 0) {
+        decide(d, ECHOFI_WAKE_TIMER);
+    }
+
+    if (d->phase == PH_WIFI) {
+        if (in->configured && in->can_send) {
+            d->phase = PH_AIR;
+            d->left = ECHOFI_AIR_MAX_S;
+            out.what = ECHOFI_DO_AIR_OFF;
+            return out;
+        }
+        if (!in->configured || --d->left == 0) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
+    }
+    if (d->phase == PH_WAIT && !in->keep_awake && !d->window) {
+        out.what = ECHOFI_DO_SLEEP;
+        /* sem configurar não há o que fazer aos 3 min: dorme até o ímã ou o botão */
+        out.sleep_s = in->configured ? d->left : 0;
+    }
+    return out;
+}
+
+echofi_saved_t echofi_door_saved(const echofi_door_t *d)
+{
+    echofi_saved_t s = {d->st.tries, d->phase == PH_AIR || d->crashed};
+    return s;
+}

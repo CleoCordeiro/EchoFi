@@ -12,3 +12,10 @@ sensor-porta/host/*.exe
 # Certificados/segredos locais (cliente DTLS do ar)
 *.pem
 *.key
+sensor-porta/host/ble_sim
+sensor-porta/host/test_ble_proto
+# testes compilados: se entrarem no git, o make da CI usa os velhos
+sensor-porta/host/test_logic
+sensor-porta/host/test_settings
+sensor-porta/host/test_post
+sensor-porta/host/test_door

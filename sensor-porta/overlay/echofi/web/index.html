@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EchoFi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111a;color:#e8eef6;font:15px/1.4 system-ui,sans-serif;padding:16px;max-width:430px;margin:0 auto}
+h1{font-size:22px;margin:14px 0 2px}.sub{color:#8fa0b5;font-size:13px;margin-bottom:12px}
+.top{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:20px}
+.pill{font-size:12px;border:1px solid #1f5a4c;background:#0e2a26;color:#5eead4;border-radius:99px;padding:4px 10px}
+.card{background:#111a26;border:1px solid #1d2a3a;border-radius:16px;padding:14px;margin:12px 0}
+.card h2{font-size:16px;margin:0 0 4px}.muted{color:#8fa0b5;font-size:12.5px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid #1d2a3a}
+.row:first-of-type{border-top:0}.ok{color:#5eead4}.warn{color:#fbbf24}
+.opt{border:1px solid #243449;border-radius:12px;padding:10px;margin:8px 0;display:flex;gap:10px;align-items:flex-start}
+.opt.sel{border-color:#34d3b0;background:#0e2a26}.dot{width:16px;height:16px;border-radius:50%;border:2px solid #4b5d73;margin-top:3px;flex:none}
+.sel .dot{border-color:#34d3b0;background:radial-gradient(#34d3b0 45%,transparent 50%)}
+.mono{font-family:ui-monospace,monospace;font-size:11.5px;color:#8fa0b5}
+.btn{display:block;width:100%;text-align:center;border-radius:12px;padding:11px;font-weight:600;margin:10px 0 0}
+.b1{background:#0e2a26;border:1px solid #1f5a4c;color:#5eead4}.b2{background:#34d3b0;color:#06231d}
+.in{border:1px solid #243449;border-radius:10px;padding:9px 11px;color:#8fa0b5;margin-top:6px;display:flex;justify-content:space-between}
+.stepper b{white-space:nowrap}.stepper{display:flex;align-items:center;gap:10px}.st{border:1px solid #243449;border-radius:10px;padding:6px 14px;font-size:18px}
+.file{align-items:center;border:1.5px dashed #2c4058;border-radius:12px;padding:10px;margin-top:8px;display:flex;justify-content:space-between}
+.opt{cursor:pointer}button{font:inherit;cursor:pointer;width:100%;border:0}.in input{background:none;border:0;color:#e8eef6;font:inherit;width:100%;outline:0}.st{cursor:pointer;background:none;color:inherit;width:auto}.hide{display:none}.err{color:#f87171}.sim{text-align:center;color:#8fa0b5;font-size:12.5px;margin:10px 0 24px}
+</style>
+</head><body>
+<div class="top"><span>&#9673; EchoFi</span><span class="pill" id="conn">&#9679; Conectado</span></div>
+<h1>Configuração do sensor</h1>
+<div class="sub" id="sub"></div>
+
+<div class="card"><h2>Estado agora</h2>
+<div class="row"><span>Porta</span><b id="s-door">—</b></div>
+<div class="row"><span>Pilhas</span><b id="s-bat">—</b></div>
+<div class="row"><span>Último aviso ao ar</span><span class="muted" id="s-last">—</span></div>
+<div class="row"><span>Heap livre</span><span class="muted" id="s-heap">—</span></div></div>
+
+<div class="card"><h2>Wi-Fi da casa</h2><div class="muted">Só 2,4 GHz. Agora: <span id="w-now">—</span></div>
+<button class="btn b1" id="w-scan">&#128269; Buscar redes Wi-Fi</button>
+<div id="w-list"></div>
+<div class="in"><input id="w-pass" type="password" placeholder="Senha da rede (vazio = manter)" autocomplete="off"></div>
+<button class="btn b1" id="w-save">Conectar e testar</button>
+<div class="muted" id="w-msg"></div></div>
+
+<div class="card"><h2>Ar-condicionado</h2><div class="muted">A placa guarda o identificador (di): continua certo se o IP mudar.</div>
+<button class="btn b1" id="a-scan">&#128269; Buscar ares na rede</button>
+<div id="a-list"></div>
+<div class="muted" style="margin-top:8px"><b>Certificado do ar</b> (o mesmo do ESP32)</div>
+<div class="file"><span>client.pem</span><span id="c-pem" class="muted">não enviado</span><input type="file" id="f-pem" accept=".pem,.crt" class="hide"><button class="b1" style="width:auto;border-radius:8px;padding:6px 10px" id="b-pem">Enviar</button></div>
+<div class="file"><span>client.key</span><span id="c-key" class="muted">não enviado</span><input type="file" id="f-key" accept=".key,.pem" class="hide"><button class="b1" style="width:auto;border-radius:8px;padding:6px 10px" id="b-key">Enviar</button></div>
+<button class="btn b1" id="a-test">Testar leitura do ar (só lê, não manda comando)</button>
+<div class="muted" id="a-msg" style="margin-top:8px"></div></div>
+
+<div class="card"><h2>Regra</h2><div class="muted">Porta aberta por tempo seguido &rarr; desliga o ar</div>
+<div class="row"><span>Esperar com a porta aberta</span><span class="stepper"><button class="st" data-k="wait_s" data-d="-30">&minus;</button><b id="v-wait_s"></b><button class="st" data-k="wait_s" data-d="30">+</button></span></div>
+<div class="row"><span>Tentativas se o ar não responder</span><span class="stepper"><button class="st" data-k="max_tries" data-d="-1">&minus;</button><b id="v-max_tries"></b><button class="st" data-k="max_tries" data-d="1">+</button></span></div>
+<div class="row"><span>Intervalo entre tentativas</span><span class="stepper"><button class="st" data-k="retry_s" data-d="-10">&minus;</button><b id="v-retry_s"></b><button class="st" data-k="retry_s" data-d="10">+</button></span></div>
+<div class="muted" style="margin-top:6px">Fechar a porta cancela. Depois de desligar, só age de novo quando a porta fechar e abrir.</div></div>
+
+<button class="btn b2" id="save">&#9211; Salvar e reiniciar</button>
+<div class="sim" id="save-msg">Mudanças só valem depois de salvar.</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const BASE = "/echofi/api";
+let cfg = null, chosenDi = null, chosenIp = null, chosenPort = 49154, dirty = false;
+const LIM = {wait_s:[30,3600], max_tries:[1,10], retry_s:[10,600]};
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error(path + " " + r.status);
+  return r.json();
+}
+function fmtTime(s) { return s >= 60 ? Math.floor(s/60) + " min" + (s % 60 ? " " + (s % 60) + " s" : "") : s + " s"; }
+function setText(id, t, cls) { const e = $(id); e.textContent = t; if (cls !== undefined) e.className = cls; }
+
+function showCfg() {
+  $("v-wait_s").textContent = fmtTime(cfg.wait_s);
+  $("v-max_tries").textContent = cfg.max_tries;
+  $("v-retry_s").textContent = cfg.retry_s + " s";
+}
+function renderAir(list) {
+  const box = $("a-list"); box.textContent = "";
+  const items = list.slice();
+  if (chosenDi && !items.some(a => a.di === chosenDi)) items.unshift({di: chosenDi, ip: chosenIp || "", port: chosenPort, name: "Ar escolhido (não visto agora)"});
+  if (!items.length) { const m = document.createElement("div"); m.className = "muted"; m.style.marginTop = "8px"; m.textContent = "Nenhum ar escolhido. Toque em Buscar."; box.appendChild(m); return; }
+  for (const a of items) {
+    const d = document.createElement("div"); d.className = "opt" + (a.di === chosenDi ? " sel" : "");
+    const dot = document.createElement("span"); dot.className = "dot";
+    const w = document.createElement("div");
+    const b = document.createElement("b"); b.textContent = a.name || "Ar-condicionado";
+    const ip = document.createElement("span"); ip.className = "muted"; ip.textContent = " " + a.ip;
+    const m = document.createElement("div"); m.className = "mono"; m.textContent = "di " + a.di;
+    w.append(b, ip, m); d.append(dot, w);
+    d.onclick = () => { chosenDi = a.di; chosenIp = a.ip; chosenPort = a.port || 49154; dirty = true; renderAir(list); };
+    box.appendChild(d);
+  }
+}
+let airFound = [];
+
+async function refresh() {
+  try {
+    const s = await api(BASE + "/state");
+    $("conn").textContent = "\u25CF Conectado";
+    if (!cfg) { cfg = s.cfg; chosenDi = cfg.di || null; chosenIp = cfg.ip; chosenPort = cfg.port; showCfg(); renderAir(airFound); }
+    setText("sub", "Wi-Fi do sensor: " + (s.wifi.ssid || "—") + " · IP " + (s.wifi.ip || "—"));
+    setText("w-now", s.wifi.ok ? s.wifi.ssid + " (" + s.wifi.rssi + " dBm)" : "sem conexão");
+    const door = s.door === "open" ? ["Aberta há " + fmtTime(s.door_s), "warn"] : s.door === "closed" ? ["Fechada", "ok"] : ["sem leitura (sensor ainda não ligado)", "muted"];
+    setText("s-door", door[0], door[1]);
+    setText("s-bat", s.battery_mv > 0 ? (s.battery_mv / 1000).toFixed(1).replace(".", ",") + " V" : "sem leitura", s.battery_mv > 0 ? "ok" : "muted");
+    setText("s-last", s.last || "nenhum ainda");
+    setText("s-heap", Math.round(s.heap / 1024) + " KB (mín. " + Math.round(s.heap_min / 1024) + " KB)");
+    setText("c-pem", s.cert.pem ? "\u2713 enviado" : "não enviado", s.cert.pem ? "ok" : "muted");
+    setText("c-key", s.cert.key ? "\u2713 enviado" : "não enviado", s.cert.key ? "ok" : "muted");
+    if (s.test.state === "running") setText("a-msg", "Testando…");
+    else if (s.test.text) setText("a-msg", "Resultado: " + s.test.text);
+  } catch (e) { $("conn").textContent = "\u25CF Sem resposta"; }
+}
+
+document.querySelectorAll(".st").forEach(b => b.onclick = () => {
+  const k = b.dataset.k, v = cfg[k] + Number(b.dataset.d);
+  if (v >= LIM[k][0] && v <= LIM[k][1]) { cfg[k] = v; dirty = true; showCfg(); }
+});
+
+// Wi-Fi: usa a busca e o salvamento do próprio OpenBeken (/cfg_wifi e /cfg_wifi_set)
+let wifiSel = null;
+$("w-scan").onclick = async () => {
+  setText("w-msg", "Buscando redes (uns 7 s)…");
+  try {
+    const html = await (await fetch("/cfg_wifi?scan=1")).text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const rows = [...doc.querySelectorAll("table tr")].slice(1).map(tr => [...tr.children].map(td => td.textContent));
+    const box = $("w-list"); box.textContent = "";
+    const seen = new Set();
+    rows.filter(r => r[0] && r[0] !== "<hidden>" && !seen.has(r[0]) && seen.add(r[0])).forEach(r => {
+      const d = document.createElement("div"); d.className = "opt";
+      const dot = document.createElement("span"); dot.className = "dot";
+      const w = document.createElement("div"); const b = document.createElement("b"); b.textContent = r[0];
+      const m = document.createElement("div"); m.className = "muted"; m.textContent = "Canal " + r[1] + " · sinal " + r[2] + " dBm";
+      w.append(b, m); d.append(dot, w);
+      d.onclick = () => { wifiSel = r[0]; box.querySelectorAll(".opt").forEach(o => o.classList.remove("sel")); d.classList.add("sel"); };
+      box.appendChild(d);
+    });
+    setText("w-msg", rows.length ? "Toque numa rede, digite a senha e conecte." : "Nenhuma rede achada. Tente de novo.");
+  } catch (e) { setText("w-msg", "A busca falhou."); }
+};
+$("w-save").onclick = async () => {
+  if (!wifiSel) { setText("w-msg", "Escolha uma rede primeiro."); return; }
+  const q = "ssid=" + encodeURIComponent(wifiSel) + ($("w-pass").value ? "&pass=" + encodeURIComponent($("w-pass").value) : "");
+  try { await fetch("/cfg_wifi_set?" + q); setText("w-msg", "Rede guardada. Vale depois de Salvar e reiniciar."); }
+  catch (e) { setText("w-msg", "Não consegui guardar."); }
+};
+
+$("a-scan").onclick = async () => {
+  setText("a-msg", "Buscando ares (uns 15 s)…");
+  try { airFound = (await api(BASE + "/air/scan")).found; renderAir(airFound); setText("a-msg", airFound.length + " achado(s)."); }
+  catch (e) { setText("a-msg", "A busca falhou."); }
+};
+
+async function sendCert(name, file) {
+  const text = await file.text();
+  if (!/-----BEGIN [A-Z ]+-----/.test(text) || text.length > 4000) { setText("a-msg", "Arquivo não parece um PEM válido."); return; }
+  // endpoint de arquivos do próprio OpenBeken (cria a pasta echofi/)
+  const r = await fetch("/api/lfs/echofi/" + name, {method: "POST", body: text});
+  setText("a-msg", r.ok ? name + " enviado." : "Falha ao enviar " + name); refresh();
+}
+for (const [n, k] of [["client.pem", "pem"], ["client.key", "key"]]) {
+  $("b-" + k).onclick = () => $("f-" + k).click();
+  $("f-" + k).onchange = e => e.target.files[0] && sendCert(n, e.target.files[0]);
+}
+$("a-test").onclick = async () => {
+  setText("a-msg", "Testando…");
+  try { await api(BASE + "/air/test", {method: "POST"}); } catch (e) { setText("a-msg", "Não foi possível iniciar o teste."); }
+};
+
+$("save").onclick = async () => {
+  const body = JSON.stringify({di: chosenDi || "", ip: chosenIp || "", port: chosenPort, wait_s: cfg.wait_s, retry_s: cfg.retry_s, max_tries: cfg.max_tries});
+  try {
+    const r = await fetch(BASE + "/config", {method: "POST", body});
+    if (!r.ok) { setText("save-msg", "Valores inválidos; nada foi salvo.", "sim err"); return; }
+    await fetch(BASE + "/save", {method: "POST"});
+    setText("save-msg", "Salvo. A placa está reiniciando…", "sim");
+  } catch (e) { setText("save-msg", "Reiniciando (se a página sumiu, deu certo).", "sim"); }
+};
+window.addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+refresh(); setInterval(refresh, 4000);
+</script></body></html>
