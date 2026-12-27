@@ -26,7 +26,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
     kind: ({ip}) => ip === "192.168.1.248" ? "oic.d.washer" : calado === ip ? "" : "oic.d.airconditioner",
-    openLocation: () => null, myIp: () => "192.168.1.176",
+    openLocation: () => null, bars: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
     bleClose() { if (sim) sim.close(); return null; },
@@ -43,8 +43,8 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   });
   const url = `http://127.0.0.1:${srv.address().port}/index.html`;
   await page.goto(url);
-  // o pino do simulador muda a cada leitura: encurta os tempos que filtram ruído
-  const fast = () => page.evaluate(() => Object.assign(App, {pinTiming: {dwell: 0, settle: 0}, pinPause: 5, rebootPause: 50}));
+  // sem a espera pelo reinício do sensor
+  const fast = () => page.evaluate(() => Object.assign(App, {rebootPause: 50}));
   await fast();
   let n = 0;
   const see = t => page.getByText(t).first().waitFor({timeout: 8000}), tap = async t => {
@@ -57,109 +57,115 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
     if (FOTOS) await page.screenshot({path: path.join(FOTOS, `${String(++n).padStart(2, "0")}-${nome}.png`), fullPage: true});
   };
 
-  // primeira configuração por Bluetooth
+  const back = () => page.evaluate(() => Native.back());
+  const falta = async t => assert.equal(await page.getByText(t).count(), 0, "não devia mostrar: " + t);
+  const corpo = () => page.locator("#tela").innerText();
+
+  // primeira abertura: nada inventado
   await see("Vamos começar"); await foto("inicio-novo");
-  // sensor que já sabe os pinos: vai direto ao Wi-Fi
+  for (const t of ["82%", "Porta da suíte", "Ar da suíte"]) await falta(t);
+
+  // firmware sem os pinos prontos: o app não pede para reconhecer ímã, avisa
+  await tap("Configurar o sensor"); await see("EchoFi-SIM1"); await foto("parear");
+  await tap("Continuar"); await tap("Depois"); await see("não informa os pinos");
+
+  // sensor com os pinos: senha, Wi-Fi
   ima = 8;
-  await tap("Configurar o sensor"); await see("EchoFi-SIM1"); await tap("Parear"); await tap("Depois");
-  await see("Qual rede o sensor vai usar?"); await see("Sinal bom"); await foto("wifi-direto");
-  for (const [erro, aviso] of [["location_exact", "localização Exata"], ["permission", "Digite o nome da rede"]]) {
+  await back(); await tap("Configurar o sensor"); await see("EchoFi-SIM1"); await tap("Continuar");
+  await see("Crie uma senha para o sensor"); await foto("senha");
+  await page.fill("#resp", "segredo1"); await tap("Criar senha");
+  await see("Escolha a rede Wi-Fi"); await see("sinal bom"); await see("5 GHz · incompatível"); await foto("wifi-da-casa");
+  assert.ok(await page.getByRole("button", {name: /Rede5G/}).isDisabled());
+  assert.equal(await page.locator("img").count(), 0, "nome de rede não vira HTML");
+  for (const [erro, aviso] of [["location_exact", "localização Exata"], ["permission", "Digite o nome da rede ou libere"]]) {
     semRede = erro; await tap("Procurar de novo"); await see(aviso);
   }
-  semRede = "location_off"; await tap("Procurar de novo"); await see("A permissão está certa"); await foto("wifi-sem-localizacao");
-  semRede = null; await tap("Ligar a localização do celular"); // abre os ajustes; ao voltar, procura sozinho
+  semRede = "location_off"; await tap("Procurar de novo"); await see("A permissão está certa");
+  semRede = null; await tap("Ligar a localização do celular");
   await page.evaluate(() => { Native.visible(false); Native.visible(true); });
-  await page.getByText("Ligar a localização").waitFor({state: "detached"}); await see("Sinal bom");
-  await tap("Reconhecer o ímã de novo"); await see("Aperte o botão do sensor");
-  assert.equal(await page.evaluate(() => Native.back()), true);
-
-  // sensor que ainda não sabe: passa pelo reconhecimento
-  ima = undefined;
-  await see("EchoFi-SIM1"); await foto("parear");
-  await tap("Parear"); await see("Crie uma senha para o sensor"); await foto("senha");
-  await page.fill("#resp", "segredo1"); await tap("Criar senha");
-  await see("Aperte o botão do sensor"); await foto("ima-achado"); // o simulador só mexe um pino: o do ímã
-  // o simulador começa com o ímã longe (nível alto): mesmo assim, ímã perto = porta fechada
-  assert.equal(await page.evaluate(async () => (await S.ble.get()).cfg.door_inv), 0);
-  await tap("Pular o botão"); await see("Tudo reconhecido"); await tap("Continuar");
-  await see("Sinal bom"); await foto("wifi-da-casa");
-  assert.equal(await page.getByText("Rede5G").count(), 0, "não mostra redes de 5 GHz");
-  assert.equal(await page.locator("img").count(), 0, "nome de rede não vira HTML");
-  await tap(/^minhaRede/); await tap("Enviar"); await see("8 a 63 caracteres");
+  await page.getByText("Ligar a localização").waitFor({state: "detached"}); await see("sinal bom");
+  await tap(/^minhaRede/); await tap("Conectar"); await see("8 a 63 caracteres");
   await page.fill("#pw", "senha12345");
   onLan = true;
-  await tap("Enviar");
+  await tap("Conectar");
 
-  // escolher o ar pelo Wi-Fi
-  await see("Qual ar você quer desligar?"); await see("192.168.1.124 · final ef44"); await foto("ares");
-  assert.equal(await page.getByText("192.168.1.176").count(), 0, "o celular não aparece como ar");
+  // nome, cômodo, ar-condicionado
+  await see("Quase pronto"); await see("final ef44");
+  await falta("192.168.1.176"); // o celular não aparece como ar
   assert.match(bleLog, /SENHA trocada[\s\S]*SAVE ssid=minhaRede/);
-  await see("Terminar depois");
   answers.text = [{name: "a", text: "-----BEGIN CERTIFICATE-----\nx"}];
   await tap("Escolher arquivos"); await see("Escolha os dois arquivos juntos");
   answers.text.push({name: "b", text: "-----BEGIN RSA PRIVATE KEY-----\ny"});
-  await tap("Escolher arquivos"); await see("Chave de acesso enviada.");
-  await see("Escritório"); await see("192.168.1.106 · final 9d22"); await foto("ares-com-nome"); // o genérico não vale como nome
-  assert.equal(await page.getByText("client.pem").count(), 0, "com a chave no sensor, o cartão some"); // nomes vindos do aparelho
-  await tap(/192\.168\.1\.106/); await see("Dê um nome a este ar"); await foto("dar-nome"); await page.fill("#resp", "Quarto do casal"); await tap("Pronto");
-  await see("Quarto do casal"); await tap(/192\.168\.1\.124/);
-  await tap("Testar conexão"); await see("O ar respondeu. Está ligado."); await foto("ar");
-  await tap("Pronto"); await see("Porta aberta"); await foto("conectado");
+  await tap("Escolher arquivos"); await see("Chave de acesso enviada."); await see("Escritório");
+  await falta("client.pem");
+  await page.fill("#ns", "Porta do escritório");
+  await tap("+ Novo"); await page.fill("#resp", "Escritório"); await tap("Adicionar"); 
+  await tap(/192\.168\.1\.106/); await see("Nome do ar-condicionado"); await foto("dar-nome");
+  await page.fill("#resp", "Ar da suíte"); await tap("Pronto"); await see("Ar da suíte");
+  await tap(/192\.168\.1\.124/); await tap("Aumentar tempo"); await foto("quase-pronto");
+  await tap("Concluir"); await see("Minha casa"); await see("1 automação ativa"); await see("Porta do escritório"); await foto("casa");
+  assert.deepEqual([sensor.cfg.wait_s, sensor.cfg.di.slice(-4)], [210, "ef44"]);
+  assert.equal(JSON.parse(sensor.files["nomes.json"])["225bf7d8-fa3e-d7e1-51a1-00b959ff9d22"], "Ar da suíte");
 
-  // o nome fica no sensor, e uma falha na hora de gravar é refeita na conexão seguinte
-  assert.deepEqual(JSON.parse(sensor.files["nomes.json"]), {"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22": "Quarto do casal"});
+  // tela do sensor: ao vivo; sem bateria no firmware, mostra traço
+  await tap(/^Porta do escritório/); await see("Ao vivo"); await see("Aberta"); await see("—"); await foto("sensor-aberta");
+  sensor.door = "closed"; await see("Fechada");
+  const state = sensor.state;
+  sensor.state = () => Object.assign(state.call(sensor), {battery_pct: 57, battery_mv: 2690});
+  await see("57%"); await foto("sensor-fechada");
+  onLan = false; await page.getByText("Última leitura").waitFor({timeout: 11000}); await foto("sensor-dormindo");
+  await falta("Ao vivo");
+  await tap("Atualizar leitura"); await see("Não achei o sensor"); onLan = true;
+  await tap("Atualizar leitura"); await see("Ao vivo");
 
-  await tap("Ar-condicionado"); await tap("Dar nome"); await page.fill("#resp", "quarto do CASAL"); await tap("Pronto"); await see("já é o nome do ar de final 9d22");
-  await tap("Pronto"); await see("Porta aberta");
+  // telas sem suporte do firmware dizem isso
+  await tap("Ver"); await see("ainda não guarda o histórico"); await foto("historico"); await back();
+  await back(); await tap("Automações"); await see("Ativa · guardada no sensor"); await foto("automacoes");
+  assert.ok(await page.getByRole("switch", {name: "Modo férias"}).isDisabled());
 
-  // tempo de espera e salvar
-  await tap("Tempo de espera"); await tap("5 min"); await tap("Aumentar tempo"); await tap("Aumentar tentativas"); await foto("tempo");
-  await tap("Pronto"); await see("5 min 30 s"); await tap("Salvar no sensor"); await see("Monitoramento ativo"); await foto("inicio");
-  assert.deepEqual([sensor.cfg.wait_s, sensor.cfg.max_tries, sensor.cfg.di.slice(0, 8)], [330, 4, "e296de9c"]);
-  assert.equal(sensor.log.at(-1), "POST /echofi/api/save");
+  // a automação de verdade: tempo, tentativas e intervalo vão para o sensor, sem reiniciar
+  await tap(/^Porta aberta, desliga o ar/); await see("Editar automação"); await foto("editar");
+  await tap(/^Porta aberta por/); await tap("5 min"); await tap("Aumentar tempo");
+  assert.ok(await page.getByRole("button", {name: /Horário fixo/}).isDisabled()); await foto("gatilho");
+  await tap("Confirmar"); await see("5 min 30 s"); await tap("Aumentar tentativas"); await tap("Aumentar intervalo");
+  await tap(/^Desligar/); await see("Avisar no celular"); await foto("acao"); await tap("Confirmar");
+  await tap("Salvar automação"); await see("Automação salva no sensor.");
+  assert.deepEqual([sensor.cfg.wait_s, sensor.cfg.max_tries, sensor.cfg.retry_s], [330, 4, 70]);
+  assert.ok(!sensor.log.includes("POST /echofi/api/save"));
 
-  // voltar outro dia: o app lembra, procura e troca o Wi-Fi
-  await page.reload(); await fast(); await see("Conectado"); await see("Porta aberta"); // sensor acordado: abre direto no estado da porta
-  onLan = false; await page.reload(); await fast(); await see("Desligar: Escritório");
-  await tap("Conectar para ajustar"); await foto("acordar");
-  onLan = false; await tap("Procurar o sensor"); await see("Não achei o sensor"); onLan = true;
-  sensor.door = "closed";
-  await tap("Procurar o sensor"); await see("Porta fechada"); await foto("conectado-fechada");
-  // a tela acompanha o ímã sem toque nenhum e, sem conexão, não mostra a última posição como se fosse a de agora
-  sensor.door = "open"; await see("Porta aberta"); sensor.door = "closed"; await see("Porta fechada");
-  onLan = false; await page.getByText("Sem leitura").waitFor({timeout: 11000}); await foto("sem-leitura");
-  assert.equal(await page.getByText("Porta fechada").count(), 0, "leitura velha não aparece como atual");
-  sensor.door = "open"; onLan = true; await see("Porta aberta"); sensor.door = "closed"; await see("Porta fechada");
-  await tap(/^Wi-Fi/); await see("Sinal bom"); await foto("wifi");
-  await tap("Digitar o nome"); await page.fill("#resp", "Outra & rede"); await tap("Pronto");
-  await page.locator("footer").getByRole("button").click(); await see("8 a 63 caracteres");
-  await page.fill("#pw", "abc def&12"); await page.locator("footer").getByRole("button").click();
-  await see("Outra & rede");
+  await tap("Mais"); await see("Registro de ações"); await foto("mais");
+  await tap("Escuro"); assert.ok(await page.evaluate(() => document.documentElement.classList.contains("dark"))); await foto("mais-escuro");
+  await tap("Claro");
+  await tap("Conta Ecofy"); await see("Ainda não disponível"); await foto("conta"); await back();
+  await tap("Registro de ações"); await foto("registro"); await back();
 
-  // app reinstalado: os nomes voltam do sensor
-  sensor.files["nomes.json"] = JSON.stringify({"e296de9c-34bf-e69a-6e16-e728c87fef44": "Escritório <b>"});
-  await page.evaluate(() => { localStorage.setItem("echofi", JSON.stringify({last: store.last, pending: {}})); });
-  await page.reload(); await fast(); await see("Conectado"); await see("Escritório <b>");
-  await tap("Ar-condicionado"); await see("final ef44");
-  await tap("Dar nome"); await page.fill("#resp", "Escritório");
+  // ar-condicionado: teste, nome repetido, falha ao gravar o nome é refeita na conexão seguinte
+  await tap(/^Ar-condicionado/); await see("final ef44"); await tap("Testar conexão"); await see("O ar respondeu. Está ligado."); await foto("ar");
+  await tap(/^Editar Escritório/); await page.fill("#resp", "ar da SUÍTE"); await tap("Pronto"); await see("já é o nome do aparelho de final 9d22");
   const post = sensor.request; sensor.request = (m, u, b) => u.endsWith("nomes.json") && m === "POST" ? {status: 500, body: "{}"} : post.call(sensor, m, u, b);
-  await tap("Pronto"); await see("Nome guardado só no celular");
-  sensor.request = post; await page.reload(); await fast(); await see("Conectado"); await see("Escritório");
-  for (let k = 0; k < 40 && !/"Escritório"/.test(sensor.files["nomes.json"]); k++) await new Promise(r => setTimeout(r, 100));
-  assert.deepEqual(JSON.parse(sensor.files["nomes.json"]), {"e296de9c-34bf-e69a-6e16-e728c87fef44": "Escritório"});
+  await tap(/^Editar Escritório/); await page.fill("#resp", "Meu escritório"); await tap("Pronto"); await see("Nome guardado só no celular");
+  sensor.request = post; await page.reload(); await fast(); await see("leitura agora");
+  for (let k = 0; k < 40 && !/Meu escritório/.test(sensor.files["nomes.json"]); k++) await new Promise(r => setTimeout(r, 100));
+  assert.match(sensor.files["nomes.json"], /Meu escritório/);
 
   // a lavadora salva por engano é recusada, e quem não responde não entra na lista
-  await page.evaluate(() => { S.cfg.di = "b8436cc3-0000-0000-0000-000000004b4a"; S.cfg.ip = "192.168.1.248"; });
+  sensor.cfg = Object.assign({}, sensor.cfg, {di: "b8436cc3-0000-0000-0000-000000004b4a", ip: "192.168.1.248"});
+  await page.reload(); await fast(); await see("leitura agora");
   calado = "192.168.1.106";
-  await tap("Ar-condicionado"); await see("não é um ar-condicionado"); await foto("lavadora");
-  assert.equal(await page.getByText("192.168.1.248").count() + await page.getByText("Quarto do casal").count(), 0);
-  await tap("Terminar depois"); await tap("Salvar no sensor"); await see("Escolha um ar-condicionado antes de salvar");
-  assert.notEqual(sensor.cfg.di.slice(-4), "4b4a");
-  await tap("Ar-condicionado"); await tap("Escritório"); await tap("Procurar ar-condicionado"); await see("não confirmou ser ar-condicionado");
-  calado = ""; await tap("Pronto");
+  await tap("Mais"); await tap(/^Ar-condicionado/); await see("não é um ar-condicionado"); await foto("lavadora");
+  await falta("192.168.1.248");
+  calado = ""; await tap("Procurar ar-condicionado"); await see("192.168.1.106");
+  await tap(/192\.168\.1\.124/); await see("Ar-condicionado salvo no sensor.");
+  assert.equal(sensor.cfg.di.slice(-4), "ef44");
+  await tap("Pronto");
 
-  // atualização
-  await tap("Atualizar o sensor");
+  // ajustes do sensor, Wi-Fi e atualização
+  await tap(/^Casa$/); await tap(/^Porta do escritório/); await tap("Ajustes do sensor"); await page.fill("#sn", "Porta <b>"); await foto("ajustes");
+  await tap(/^Wi-Fi/); await see("sinal bom"); await tap("Digitar nome da rede"); await page.fill("#resp", "Outra & rede"); await tap("Pronto");
+  await tap("Conectar"); await see("8 a 63 caracteres");
+  await page.fill("#pw", "abc def&12"); await tap("Conectar"); await see("O sensor entrou na rede Outra & rede.");
+  assert.deepEqual([sensor.wifi, sensor.pass], ["Outra & rede", "abc def&12"]);
+  await tap(/^Firmware/);
   answers.firm = {name: "OpenBK7238_UA_lean.bin", size: 5, magic: "00000000"};
   await tap("Escolher arquivo"); await see("Este não é um arquivo de atualização");
   answers.firm = {name: "OpenBK7238_full.rbl", size: 679937, magic: "52424c00"};
@@ -169,15 +175,11 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Enviar para o sensor"); await see("O sensor voltou depois da atualização.");
   assert.ok(sensor.log.includes("POST /api/ota") && sensor.log.includes("POST /api/reboot"));
 
-  // botão Voltar do Android e sensor que some
-  await tap("Ar-condicionado"); assert.equal(await page.evaluate(() => Native.back()), true); await see("Porta fechada");
-  await tap(/^Wi-Fi/); await see("Sinal bom"); await tap("Digitar o nome"); await page.fill("#resp", "Outra & rede"); await tap("Pronto");
-  await page.fill("#pw", "abc def&12"); await page.locator("footer").getByRole("button").click();
-  await tap("Salvar no sensor"); await see("Monitoramento ativo");
-  assert.deepEqual([sensor.wifi, sensor.pass], ["Outra & rede", "abc def&12"]);
-  assert.equal(await page.evaluate(() => Native.back()), false);
-  await tap("Conectar para ajustar"); await tap("Procurar o sensor"); await see("Porta fechada");
-  onLan = false; await page.getByText("Sem resposta").waitFor({timeout: 11000}); await page.getByText("Ele pode ter dormido").waitFor({timeout: 15000});
+  // remover e botão Voltar
+  await tap("Ajustes do sensor"); await tap("Remover sensor"); await tap("Remover"); await see("Vamos começar");
+  assert.equal(await back(), false);
+  await tap("Já está configurado"); await see("Ao vivo");
+  assert.ok((await corpo()).includes("Sensor de porta"));
 
   assert.deepEqual(errors, []);
   assert.ok(!sensor.log.some(l => /power|off/.test(l)), "nenhum comando ao ar");

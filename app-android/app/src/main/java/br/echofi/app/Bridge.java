@@ -17,6 +17,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.view.View;
+import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -151,6 +153,10 @@ final class Bridge {
                 activity.startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                 r.ok(null);
                 break;
+            case "bars":
+                bars(a.getBoolean("dark"));
+                r.ok(null);
+                break;
             case "http": {
                 String ip = a.getString("ip"), verb = a.getString("method"), path = a.getString("path");
                 byte[] body = a.isNull("body") ? null : a.getString("body").getBytes(StandardCharsets.UTF_8);
@@ -187,6 +193,19 @@ final class Bridge {
             default:
                 r.fail("method");
         }
+    }
+
+    /** Cor das barras do Android acompanhando o tema escolhido no app. */
+    @SuppressWarnings("deprecation")
+    private void bars(boolean dark) {
+        int color = dark ? 0xFF12241F : 0xFFF5F7F3;
+        Window w = activity.getWindow();
+        w.setStatusBarColor(color);
+        w.setNavigationBarColor(color);
+        View d = w.getDecorView();
+        int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        d.setSystemUiVisibility(dark ? d.getSystemUiVisibility() & ~light : d.getSystemUiVisibility() | light);
+        web.setBackgroundColor(color);
     }
 
     private interface Job {
