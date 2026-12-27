@@ -15,7 +15,11 @@ A conta vem primeiro: boas-vindas, criar conta ou entrar (e-mail e senha no Fire
 **E-mail/senha** precisa estar ligado no console), "Esqueci a senha" por e-mail, e então o sensor em três etapas:
 Bluetooth (segue sozinho quando há um só por perto), senha do Wi-Fi (rede do celular já marcada) e ar-condicionado.
 A ligação do sensor à conta acontece sozinha no fim. Na primeira entrada é preciso internet; depois o login fica salvo.
-Ainda não há entrada com Google nem restauração do sensor em outro celular.
+"Continuar com Google" usa o Credential Manager. Precisa do método **Google** ligado no console e do SHA-1 da chave
+que assina o APK cadastrado no app Android `br.echofi.app` (os dois feitos em 27/12, com a chave de depuração
+do PC do Cléo; um APK assinado por outra chave é recusado pelo Google). Quem já tem conta com senha e entra com Google fica na mesma conta (mesmo `uid`): num e-mail
+@gmail.com o Firebase troca a senha pelo Google ("Esqueci a senha" cria outra); nos demais o app pede a senha uma
+vez e junta os dois. Ainda não há restauração do sensor em outro celular.
 O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono
 (`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso, com o app na tela, a biblioteca do Firebase
 avisa cada mudança (`ValueEventListener`), sem falar com o sensor; em segundo plano o app desconecta. O ar-condicionado, o tempo de espera e as tentativas são gravados em `ajustes/<id>` e o sensor aplica quando a porta mudar; Wi-Fi, chave e firmware continuam pela conexão direta, com o sensor acordado.
@@ -38,8 +42,8 @@ O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado d
 
 ## Código
 
-Java, com as telas em HTML dentro do próprio app. As únicas bibliotecas externas são Firebase Auth e Realtime
-Database (sem Analytics), em `Cloud.java`; os valores do projeto estão no código, sem `google-services.json`.
+Java, com as telas em HTML dentro do próprio app. As bibliotecas externas são Firebase Auth, Realtime
+Database (sem Analytics) e o Credential Manager do Google, em `Cloud.java`; os valores do projeto estão no código, sem `google-services.json`.
 
 - `app/src/main/assets/`: telas (`app.js`), desenhos (`art.js`), protocolo Bluetooth (`proto.js`), API do sensor (`device.js`), conta (`cloud.js`).
 - `app/src/main/java/`: ponte com o Android (`Bridge`), Bluetooth (`Ble`), rede (`Net`), Firebase (`Cloud`).

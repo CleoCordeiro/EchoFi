@@ -24,7 +24,7 @@ store.airRoom = store.airRoom || {};
 store.theme = store.theme || 0;
 const persist = () => localStorage.setItem("echofi", JSON.stringify(store));
 
-const S = {i: START, busy: "", err: "", ip: "", live: null, cfg: null, airs: [], nets: null, net: "", netNote: "",
+const S = {i: START, busy: "", err: "", linkMail: "", ip: "", live: null, cfg: null, airs: [], nets: null, net: "", netNote: "",
            found: [], pick: null, ble: null, mail: "", firm: null, progress: -1, test: "", filter: 0, draft: null, airFrom: SENSOR, firstSetup: false};
 let misses = 0, liveAt = 0; // consultas seguidas sem resposta e hora da última leitura do sensor
 const fresh = () => !!S.live && Date.now() - liveAt < 7000; // leitura velha não vale como estado da porta atual
@@ -105,6 +105,8 @@ const signal = r => r === undefined || r === null ? "—" : r > -65 ? "Bom" : r 
 const ruleText = () => `Porta aberta por ${fmt(cfg().wait_s)}`;
 
 /* ---- telas ---- */
+const googleBtn = () => btn(S.busy === "google" ? spinner() + "Abrindo o Google…" : '<span class="g" aria-hidden="true">G</span>Continuar com Google', "google", "", "secondary google", !!S.busy);
+const orGoogle = () => `<p class="center sub" style="margin:14px 0 10px">ou</p>${googleBtn()}`;
 const mailField = () => `<label class="label" for="mail">E-mail</label><input id="mail" type="email" maxlength="100" autocapitalize="off" spellcheck="false" placeholder="voce@exemplo.com" data-in="mail" value="${esc(S.mail)}">`;
 const passField = (label, placeholder) => `<label class="label" for="pw">${label}</label><div class="password"><input id="pw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="${placeholder}">${btn(ic("eye"), "eye", "", "", false, 'aria-label="Mostrar ou ocultar senha"')}</div>`;
 
@@ -112,14 +114,15 @@ const VIEWS = {
   [START]() { return wrap(`<div class="top">${brand}</div>`, ""); },
   [WELCOME]() {
     return wrap(`<div class="top">${brand}</div>`, `<div class="hero welcome">${art()}<h1>A porta ficou aberta? O ar desliga sozinho.</h1></div><p style="margin-top:16px">${paired() ? "Entre na sua conta. O sensor já configurado continua neste celular." : "Crie sua conta e instale o sensor em poucos minutos."}</p>`,
-      `<footer>${problem()}${btn("Criar conta com e-mail", "go", SIGNUP, "primary")}<div class="center" style="margin-top:8px">${btn("Já tenho conta. Entrar", "go", LOGIN)}</div></footer>`);
+      `<footer>${problem()}${googleBtn()}<div style="margin-top:10px">${btn("Criar conta com e-mail", "go", SIGNUP, "primary", !!S.busy)}</div><div class="center" style="margin-top:8px">${btn("Já tenho conta. Entrar", "go", LOGIN)}</div></footer>`);
   },
   [SIGNUP]() {
-    return wrap(bar("Criar conta"), mailField() + passField("Senha", "Mínimo de 6 caracteres"),
+    return wrap(bar("Criar conta"), mailField() + passField("Senha", "Mínimo de 6 caracteres") + orGoogle(),
       foot(S.busy === "signUp" ? spinner() + "Criando…" : "Criar conta", "signUp"));
   },
   [LOGIN]() {
-    return wrap(bar("Entrar"), mailField() + passField("Senha", "Sua senha") + btn("Esqueci a senha", "go", RESET, "link", !!S.busy),
+    return wrap(bar("Entrar"), mailField() + passField("Senha", "Sua senha") + btn("Esqueci a senha", "go", RESET, "link", !!S.busy)
+        + (S.linkMail && S.linkMail === S.mail.trim() ? hint("Este e-mail já tem uma conta com senha. Digite a senha uma vez para juntar o Google a ela. O sensor continua na mesma conta.") : orGoogle()),
       foot(S.busy === "signIn" ? spinner() + "Entrando…" : "Entrar", "signIn"));
   },
   [RESET]() {
@@ -413,13 +416,15 @@ const MSG = {
   cloud: "O Firebase não respondeu direito. Tente de novo.",
   denied: "Esta conta não pode ver o sensor. Ligue o sensor à conta de novo.",
   signed_out: "Entre na sua conta de novo.",
-  "auth:ERROR_EMAIL_ALREADY_IN_USE": "Já existe uma conta com este e-mail. Toque em Entrar.",
-  "auth:ERROR_INVALID_CREDENTIAL": "E-mail ou senha errados.",
+  "auth:ERROR_EMAIL_ALREADY_IN_USE": "Já existe uma conta com este e-mail. Toque em Entrar ou use Continuar com Google.",
+  "auth:ERROR_INVALID_CREDENTIAL": "E-mail ou senha errados. Se a conta é do Google, use Continuar com Google.",
   "auth:ERROR_WRONG_PASSWORD": "E-mail ou senha errados.",
   "auth:ERROR_USER_NOT_FOUND": "E-mail ou senha errados.",
   "auth:ERROR_INVALID_EMAIL": "Digite um e-mail válido.",
   "auth:ERROR_WEAK_PASSWORD": "A senha precisa de 6 caracteres ou mais.",
-  "auth:ERROR_OPERATION_NOT_ALLOWED": "O login por e-mail ainda não está ligado no Firebase.",
+  "auth:ERROR_OPERATION_NOT_ALLOWED": "Este jeito de entrar ainda não está ligado no Firebase.",
+  google_none: "Não há conta Google neste celular. Adicione uma nas configurações do Android ou entre com e-mail.",
+  google: "Não consegui entrar com o Google. Tente de novo ou entre com e-mail.",
   "auth:TOO_MANY_ATTEMPTS_TRY_LATER": "Muitas tentativas. Espere alguns minutos.",
   old_firmware: "Este sensor não informa os pinos do ímã. Atualize o firmware dele antes de configurar."
 };
@@ -443,13 +448,16 @@ function enter(how) {
   if (S.err) return render();
   run(how, async still => {
     await Cloud[how](S.mail.trim(), pass);
-    if (!still()) return;
-    if ($("pw")) $("pw").value = "";
-    claimLater(); // se o sensor está acordado, já fica sabendo quem é o dono
-    // conta nova segue direto para o sensor; quem já tem um neste celular vai para a Casa
-    if (paired()) { go(HOME); peek(); }
-    else await ACTIONS.pairScreen();
+    if (still()) await entered();
   });
+}
+async function entered() {
+  S.linkMail = "";
+  if ($("pw")) $("pw").value = "";
+  claimLater(); // se o sensor está acordado, já fica sabendo quem é o dono
+  // conta nova segue direto para o sensor; quem já tem um neste celular vai para a Casa
+  if (paired()) { go(HOME); peek(); }
+  else await ACTIONS.pairScreen();
 }
 // Liga o sensor acordado à conta: manda o dono, espera a identidade dele na nuvem e anota na conta.
 async function linkSensor(still) {
@@ -641,6 +649,17 @@ const ACTIONS = {
   openSensor() { go(SENSOR); if (!fresh()) peek(); },
   signIn() { enter("signIn"); },
   signUp() { enter("signUp"); },
+  google() {
+    run("google", async still => {
+      let link;
+      try { link = await Cloud.google(); }
+      catch (e) { if (e.code === "cancelled") return; throw e; }
+      if (!still()) return;
+      if (!link) return entered();
+      S.mail = S.linkMail = link;
+      go(LOGIN);
+    });
+  },
   reset() {
     S.err = badMail(); S.sent = false;
     if (S.err) return render();
@@ -654,7 +673,7 @@ const ACTIONS = {
     await Cloud.signOut();
     watchCloud();
     if (store.cloud) { delete store.cloud.data; delete store.cloud.ajustes; delete store.cloud.checked; delete store.cloud.registered; persist(); }
-    S.mail = "";
+    S.mail = S.linkMail = "";
     go(WELCOME);
   },
   link() {

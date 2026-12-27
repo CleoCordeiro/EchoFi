@@ -104,3 +104,5 @@ b{font-weight:620}
 .veil{position:fixed;inset:0;background:#081f1b70;display:grid;place-items:center;padding:22px;z-index:4}
 .sheet{width:100%;max-width:360px;max-height:100%;overflow:auto;background:var(--paper);border-radius:22px;padding:21px;display:grid;gap:12px}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}button{transition:none}}
+.google{background:var(--paper);border:1px solid var(--line)}
+.google .g{font:700 18px Space,Inter;color:#4285f4}

@@ -7,8 +7,8 @@ android {
         applicationId "br.echofi.app"
         minSdk 26
         targetSdk 34
-        versionCode 16
-        versionName "0.16"
+        versionCode 17
+        versionName "0.17"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
@@ -22,4 +22,8 @@ dependencies {
     implementation platform("com.google.firebase:firebase-bom:35.3.0")
     implementation "com.google.firebase:firebase-auth"
     implementation "com.google.firebase:firebase-database"
+    // entrada com Google pelo Credential Manager, como a documentação atual do Firebase indica
+    implementation "androidx.credentials:credentials:1.5.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"
+    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
 }
