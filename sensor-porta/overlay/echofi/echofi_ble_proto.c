@@ -345,6 +345,62 @@ static void op_file_end(efb_t *p)
     else reply_ok(p, EFB_OP_FILE_END);
 }
 
+static void op_get(efb_t *p)
+{
+    if (p->h->get_state(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, EFB_OP_GET, "too_big");
+    else reply_str(p, EFB_OP_GET, p->tx);
+}
+
+static void op_scan(efb_t *p)
+{
+    if (p->h->scan(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, EFB_OP_SCAN, "fail");
+    else reply_str(p, EFB_OP_SCAN, p->tx);
+}
+
+static void op_pins(efb_t *p, const uint8_t *d, size_t n) /* [pull], optional */
+{
+    if (n > 1 || (n == 1 && d[0] != 1 && d[0] != 2)) reply_err(p, EFB_OP_PINS, "bad_arg");
+    else if (p->h->pins(p->h->ctx, n ? d[0] : 1, p->tx, sizeof p->tx) < 0) reply_err(p, EFB_OP_PINS, "fail");
+    else reply_str(p, EFB_OP_PINS, p->tx);
+}
+
+static void op_test(efb_t *p)
+{
+    int r = p->h->test(p->h->ctx);
+    if (r == 0) reply_ok(p, EFB_OP_TEST);
+    else reply_err(p, EFB_OP_TEST, r == 1 ? "busy" : "bad_state");
+}
+
+static void dispatch(efb_t *p, uint8_t op, const uint8_t *d, size_t n)
+{
+    switch (op) {
+    case EFB_OP_HELLO: op_hello(p); break;
+    case EFB_OP_AUTH: op_auth(p, d, n); break;
+    case EFB_OP_SETPASS: op_setpass(p, d, n); break;
+    case EFB_OP_GET: op_get(p); break;
+    case EFB_OP_WIFI: op_wifi(p, d, n); break;
+    case EFB_OP_CFG: op_cfg(p, d, n); break;
+    case EFB_OP_FILE_BEGIN: op_file_begin(p, d, n); break;
+    case EFB_OP_FILE_DATA: op_file_data(p, d, n); break;
+    case EFB_OP_FILE_END: op_file_end(p); break;
+    case EFB_OP_SCAN: op_scan(p); break;
+    case EFB_OP_PINS: op_pins(p, d, n); break;
+    case EFB_OP_TEST: op_test(p); break;
+    case EFB_OP_SAVE:
+        reply_ok(p, op);
+        p->h->save(p->h->ctx);
+        break;
+    case EFB_OP_EXIT:
+        reply_ok(p, op);
+        p->h->exit_(p->h->ctx);
+        break;
+    default: reply_err(p, 0x7F, "op"); break; /* response 0xFF */
+    }
+}
+
+/* What may be asked before the password. */
+static int open_to_all(uint8_t op) { return op == EFB_OP_HELLO || op == EFB_OP_AUTH || op == EFB_OP_EXIT; }
+
 int efb_poll(efb_t *p)
 {
     if (!p->ready) {
@@ -356,56 +412,9 @@ int efb_poll(efb_t *p)
         return 0;
     }
     uint8_t op = p->ready_n ? p->rx[0] : 0;
-    const uint8_t *d = p->rx + 1;
-    size_t n = p->ready_n ? (size_t) p->ready_n - 1 : 0;
-    int bad = p->rx_err || p->ready_n == 0;
-    if (bad) {
-        reply_err(p, op & 0x7F, "frame");
-    } else {
-        if (op != EFB_OP_HELLO && op != EFB_OP_AUTH && op != EFB_OP_EXIT && !p->authed) {
-            reply_err(p, op, "auth");
-            p->ready = 0;
-            return 1;
-        }
-        switch (op) {
-        case EFB_OP_HELLO: op_hello(p); break;
-        case EFB_OP_AUTH: op_auth(p, d, n); break;
-        case EFB_OP_SETPASS: op_setpass(p, d, n); break;
-        case EFB_OP_GET:
-            if (p->h->get_state(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, op, "too_big");
-            else reply_str(p, op, p->tx);
-            break;
-        case EFB_OP_WIFI: op_wifi(p, d, n); break;
-        case EFB_OP_CFG: op_cfg(p, d, n); break;
-        case EFB_OP_FILE_BEGIN: op_file_begin(p, d, n); break;
-        case EFB_OP_FILE_DATA: op_file_data(p, d, n); break;
-        case EFB_OP_FILE_END: op_file_end(p); break;
-        case EFB_OP_SCAN:
-            if (p->h->scan(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
-            else reply_str(p, op, p->tx);
-            break;
-        case EFB_OP_PINS: /* [pull], optional */
-            if (n > 1 || (n == 1 && d[0] != 1 && d[0] != 2)) reply_err(p, op, "bad_arg");
-            else if (p->h->pins(p->h->ctx, n ? d[0] : 1, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
-            else reply_str(p, op, p->tx);
-            break;
-        case EFB_OP_TEST: {
-            int r = p->h->test(p->h->ctx);
-            if (r == 0) reply_ok(p, op);
-            else reply_err(p, op, r == 1 ? "busy" : "bad_state");
-            break;
-        }
-        case EFB_OP_SAVE:
-            reply_ok(p, op);
-            p->h->save(p->h->ctx);
-            break;
-        case EFB_OP_EXIT:
-            reply_ok(p, op);
-            p->h->exit_(p->h->ctx);
-            break;
-        default: reply_err(p, 0x7F, "op"); break; /* response 0xFF */
-        }
-    }
+    if (p->rx_err || p->ready_n == 0) reply_err(p, op & 0x7F, "frame");
+    else if (!open_to_all(op) && !p->authed) reply_err(p, op, "auth");
+    else dispatch(p, op, p->rx + 1, (size_t) p->ready_n - 1);
     p->ready = 0;
     return 1;
 }

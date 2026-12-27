@@ -315,6 +315,26 @@ static void extras(const echofi_net_t *net, tls_t *t, const echofi_auth_t *a, co
     take_remote(t, res);
 }
 
+/* The text of the failure, for the state. */
+static void describe(char *err, size_t max, const char *step, int code, unsigned info)
+{
+    if (code == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
+        snprintf(err, max, "%s -0x%04x alerta %u", step, (unsigned) -code, info);
+    else if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
+        snprintf(err, max, "%s -0x%04x cert 0x%x", step, (unsigned) -code, info);
+    else if (code < 0) snprintf(err, max, "%s -0x%04x", step, (unsigned) -code);
+    else snprintf(err, max, "%s %d", step, code);
+}
+
+/* The request of this event: read the settings, or write the state. */
+static size_t event_request(tls_t *t, const echofi_auth_t *a, const echofi_event_t *e, const char *body)
+{
+    if (e->fetch_only)
+        return request(t, "GET", ECHOFI_FB_DB_HOST, "/settings/%s.json?auth=%s", a->uid, a->id_token, NULL, NULL, 0);
+    return request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensors/%s.json?print=silent&auth=%s", a->uid, a->id_token,
+                   "application/json", body, 1);
+}
+
 int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e,
                       echofi_cloud_res_t *res, char *err, size_t err_max)
 {
@@ -331,11 +351,7 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
         renewed = 1;
     }
     for (;;) {
-        size_t n = e->fetch_only
-                       ? request(t, "GET", ECHOFI_FB_DB_HOST, "/settings/%s.json?auth=%s", a->uid, a->id_token, NULL,
-                                 NULL, 0)
-                       : request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensors/%s.json?print=silent&auth=%s", a->uid,
-                                 a->id_token, "application/json", body, 1);
+        size_t n = event_request(t, a, e, body);
         if (!n) { step = "montar pedido"; goto out; }
         int status = https(net, t, ECHOFI_FB_DB_HOST, n, !e->fetch_only, &step, &code, &info);
         if (status == 200 || status == 204) {
@@ -356,11 +372,6 @@ out:
     if (t) hang_up(net, t);
     free(t);
     if (ret == 0) err[0] = 0;
-    else if (code == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
-        snprintf(err, err_max, "%s -0x%04x alerta %u", step, (unsigned) -code, info);
-    else if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
-        snprintf(err, err_max, "%s -0x%04x cert 0x%x", step, (unsigned) -code, info);
-    else if (code < 0) snprintf(err, err_max, "%s -0x%04x", step, (unsigned) -code);
-    else snprintf(err, err_max, "%s %d", step, code);
+    else describe(err, err_max, step, code, info);
     return ret;
 }
