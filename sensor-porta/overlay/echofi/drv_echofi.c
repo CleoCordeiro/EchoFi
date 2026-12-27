@@ -1116,7 +1116,7 @@ static void led_tick(void *arg)
 #if ECHOFI_BLE
     config = EchoFiBle_Active();
 #endif
-    int on = echofi_led_step(&g_led, config, button_pressed() == 1);
+    int on = echofi_led_step(&g_led, config, button_pressed() == 1, door_read());
     HAL_PIN_Setup_Output(LED_PIN);
     HAL_PIN_SetOutputValue(LED_PIN, !on);
 #endif
@@ -1124,6 +1124,8 @@ static void led_tick(void *arg)
 
 static void led_init(void)
 {
+    /* 3 = acordou por um pino (ímã ou botão): a mudança já aconteceu, não há como vê-la nas leituras */
+    if (g_rebootReason == 3) echofi_led_blink(&g_led);
     led_tick(NULL);
     if (rtos_init_timer(&g_led_timer, ECHOFI_LED_TICK_MS, led_tick, NULL) == kNoErr) rtos_start_timer(&g_led_timer);
 }
