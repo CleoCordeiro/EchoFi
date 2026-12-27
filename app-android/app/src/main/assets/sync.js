@@ -1,7 +1,7 @@
 // Cópia da casa na conta (usuarios/<uid>/casa), para outro celular ver o sensor só entrando.
 // Vai só o que não é segredo: id do sensor, nomes, cômodos e o ar-condicionado escolhido.
 // Junção de três lados: o que este celular mudou desde a última sincronização sobe; o que falta na conta
-// também sobe; o resto vem da conta. Usa store, S, cfg() e linked() de app.js.
+// também sobe; o resto vem da conta. Usa store, S, now() e linked() de app.js.
 "use strict";
 const Home = (() => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,7 +19,7 @@ const Home = (() => {
     air(store.names, "nome", 64);
     air(store.seen, "visto", 64);
     air(store.airRoom, "comodo");
-    const c = cfg();
+    const c = now(); // só o que o sensor usa; o pedido pendente já está em ajustes/<id>
     if (UUID.test(c.di)) for (const k of ALVO) f["alvo/" + k] = c[k];
     return f;
   }
