@@ -4,14 +4,18 @@ Configura o sensor de porta. Na primeira vez usa o Bluetooth; depois, tudo pelo 
 
 | Etapa | Como fala com o sensor |
 |---|---|
-| Parear, criar senha, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
+| Parear, enviar rede e senha do Wi-Fi (os pinos do ímã e do botão vêm prontos no firmware) | Bluetooth, [`ble-gatt.md`](../sensor-porta/docs/ble-gatt.md) |
 | Tempo de espera, tentativas, ar-condicionado, chave de acesso (só se o sensor não a tiver), trocar o Wi-Fi | HTTP, `/echofi/api/*`, `/cfg_wifi_set`, `/api/lfs/echofi/` |
 | Atualizar o firmware | HTTP, `/api/ota` e `/api/reboot` |
 | Dia a dia, com a conta ligada: porta, bateria, último desligamento, ar-condicionado e automação | HTTPS, só o Firebase ([`firebase.md`](../sensor-porta/docs/firebase.md)) |
 
 ## Conta
 
-Entrar ou criar conta usa e-mail e senha no Firebase Auth (o método **E-mail/senha** precisa estar ligado no console).
+A conta vem primeiro: boas-vindas, criar conta ou entrar (e-mail e senha no Firebase Auth; o método
+**E-mail/senha** precisa estar ligado no console), "Esqueci a senha" por e-mail, e então o sensor em três etapas:
+Bluetooth (segue sozinho quando há um só por perto), senha do Wi-Fi (rede do celular já marcada) e ar-condicionado.
+A ligação do sensor à conta acontece sozinha no fim. Na primeira entrada é preciso internet; depois o login fica salvo.
+Ainda não há entrada com Google nem restauração do sensor em outro celular.
 O app não guarda a senha, só o token de renovação. Com o sensor acordado, o app manda a ele o dono
 (`{"owner": uid}`) e anota o sensor em `usuarios/<uid>`. Depois disso, com o app na tela, a biblioteca do Firebase
 avisa cada mudança (`ValueEventListener`), sem falar com o sensor; em segundo plano o app desconecta. O ar-condicionado, o tempo de espera e as tentativas são gravados em `ajustes/<id>` e o sensor aplica quando a porta mudar; Wi-Fi, chave e firmware continuam pela conexão direta, com o sensor acordado.
