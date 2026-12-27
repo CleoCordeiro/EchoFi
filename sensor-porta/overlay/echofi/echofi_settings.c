@@ -15,7 +15,7 @@ static int is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= '
 
 static int valid_di(const char *d)
 {
-    if (d[0] == 0) return 1; /* nenhum */
+    if (d[0] == 0) return 1; /* none */
     if (strlen(d) != 36) return 0;
     for (int i = 0; i < 36; i++) {
         if (i == 8 || i == 13 || i == 18 || i == 23) { if (d[i] != '-') return 0; }
@@ -61,7 +61,7 @@ int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max)
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
-/* Acha "key": e devolve o ponteiro para o valor (depois dos dois pontos e espaços). */
+/* Finds "key": and returns the pointer to the value (after the colon and spaces). */
 static const char *find_val(const char *j, const char *key)
 {
     char pat[24];
@@ -85,7 +85,7 @@ static int get_str(const char *j, const char *key, char *dst, size_t max, int *f
     p++;
     size_t n = 0;
     while (p[n] && p[n] != '"') {
-        if (p[n] == '\\') return -1; /* nenhum campo precisa de escape */
+        if (p[n] == '\\') return -1; /* no field needs escaping */
         n++;
     }
     if (p[n] != '"' || n >= max) return -1;
@@ -209,7 +209,7 @@ size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t
                     int v = hex4(s + 1);
                     if (v < 0) break;
                     s += 5;
-                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000)) continue; /* controle e emoji em par: fora */
+                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000)) continue; /* control character and emoji in a pair: out */
                     if (v < 0x80) u[0] = (char) v;
                     else if (v < 0x800) { u[0] = (char) (0xC0 | v >> 6); u[1] = (char) (0x80 | (v & 63)); k = 2; }
                     else { u[0] = (char) (0xE0 | v >> 12); u[1] = (char) (0x80 | (v >> 6 & 63)); u[2] = (char) (0x80 | (v & 63)); k = 3; }
@@ -220,21 +220,21 @@ size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t
                 k = ch < 0x80 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : (ch & 0xF8) == 0xF0 ? 4 : 0;
                 size_t j = 0;
                 for (; j < k && (j == 0 || ((unsigned char) s[j] & 0xC0) == 0x80); j++) u[j] = s[j];
-                if (!k || j < k || ch < 0x20) { s++; continue; } /* byte solto */
+                if (!k || j < k || ch < 0x20) { s++; continue; } /* stray byte */
                 s += k;
             }
             if (full || n + k >= max) { full = 1; continue; }
             memcpy(out + n, u, k);
             n += k;
         }
-        if (*s != '"') n = 0; /* arquivo cortado */
+        if (*s != '"') n = 0; /* truncated file */
         out[n] = 0;
         return n;
     }
     return 0;
 }
 
-/* Nome guardado para o di, cortado em ECHOFI_NAME_CHARS e já escapado para JSON. */
+/* Name stored for the di, cut at ECHOFI_NAME_CHARS and already escaped for JSON. */
 static void json_name(const char *names, const char *di, char *out, size_t max)
 {
     char raw[ECHOFI_NAME_CHARS * 4 + 1];
@@ -253,7 +253,7 @@ int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json,
     static const char fmt[] = "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"%s\"}";
     int len = snprintf(out, max, "%s\"found\":[", head);
     if (len < 0 || (size_t) len + 3 > max) return -1;
-    size_t later = 0; /* o que os próximos ocupam com o nome genérico */
+    size_t later = 0; /* what the following ones take with the generic name */
     for (int i = 1; i < n; i++)
         later += (size_t) snprintf(NULL, 0, fmt, ",", f[i].di, f[i].ip, (unsigned) f[i].port, ECHOFI_GENERIC_NAME);
     for (int i = 0; i < n; i++) {

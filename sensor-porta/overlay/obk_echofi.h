@@ -1,9 +1,7 @@
-/* Build enxuto do EchoFi (OBK_VARIANT 11) para o BK7231N. Incluído no fim
- * de obk_config.h pelo build.sh. Fica só o que o sensor de porta usa: Wi-Fi,
- * servidor HTTP de configuração, LittleFS (certificado do ar), o driver
- * DoorSensor (deep sleep) e o nosso driver EchoFi (DTLS/CoAP).
- * Fora: MQTT, Home Assistant, lâmpadas LED, medidor de energia, displays, IR,
- * sensores, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP. */
+/* Lean EchoFi build (OBK_VARIANT 11) for BK7238 and BK7231N. Included at the end of obk_config.h by
+ * build.sh. Keeps only what the door sensor uses: Wi-Fi, the configuration HTTP server, LittleFS
+ * (air conditioner certificate) and our EchoFi driver (DTLS/CoAP). Left out: MQTT, Home Assistant,
+ * LED bulbs, energy meter, displays, IR, sensors, TuyaMCU, scripts, SSDP/mDNS/WeMo/Hue/DDP. */
 #ifndef OBK_ECHOFI_H
 #define OBK_ECHOFI_H
 
@@ -11,7 +9,7 @@
 
 #define ENABLE_DRIVER_ECHOFI					1
 #define ECHOFI_DTLS								1
-/* Bluetooth LE de configuração (o build.sh ajusta; 0 = sem BLE, só a página Wi-Fi) */
+/* Configuration Bluetooth LE (build.sh adjusts it; 0 = no BLE, only the Wi-Fi page) */
 #define ECHOFI_BLE								1
 
 #undef ENABLE_MQTT
@@ -60,7 +58,7 @@
 #undef ENABLE_OBK_BERRY
 #undef ENABLE_TASMOTA_JSON
 #undef ENABLE_EXPAND_CONSTANT
-/* páginas do OpenBeken que o sensor não usa (a configuração é a /echofi) */
+/* OpenBeken pages the sensor doesn't use (configuration is /echofi) */
 #undef ENABLE_HTTP_IP
 #undef ENABLE_HTTP_WEBAPP
 #undef ENABLE_HTTP_NAMES
@@ -68,8 +66,8 @@
 #undef ENABLE_HTTP_FLAGS
 #undef ENABLE_HTTP_PING
 #undef ENABLE_PING_WATCHDOG
-#undef ENABLE_HTTP_OVERRIDE /* serviria qualquer arquivo do LittleFS pela URL */
-/* o build.sh usa isto para tirar rotas HTTP/REST do OpenBeken */
+#undef ENABLE_HTTP_OVERRIDE /* would serve any LittleFS file by URL */
+/* build.sh uses this to remove OpenBeken HTTP/REST routes */
 #define ECHOFI_LEAN_WEB							1
 #define ECHOFI_LOG_LEVEL 2
 

@@ -4,7 +4,7 @@
 
 static size_t put_opt(uint8_t *p, int *last, int num, const uint8_t *val, size_t len)
 {
-    /* delta e tamanho cabem em um nibble neste uso (< 13). */
+    /* delta and length fit in a nibble in this use (< 13). */
     p[0] = (uint8_t) (((num - *last) << 4) | len);
     memcpy(p + 1, val, len);
     *last = num;
@@ -15,7 +15,7 @@ size_t echofi_coap_build_get(uint8_t *buf, size_t max, uint16_t mid,
                              const uint8_t token[ECHOFI_COAP_TOKEN_LEN],
                              const char *const *path, int nseg)
 {
-    size_t need = 8 + 2; /* cabeçalho + token + opção Accept */
+    size_t need = 8 + 2; /* header + token + Accept option */
     for (int i = 0; i < nseg; i++) {
         size_t l = strlen(path[i]);
         if (l >= 13) return 0;
@@ -47,15 +47,15 @@ echofi_rsp_kind_t echofi_coap_parse(const uint8_t *d, size_t n, uint16_t req_mid
     int type = (d[0] >> 4) & 3, tkl = d[0] & 0x0f, cls = d[1];
     uint16_t rmid = (uint16_t) ((d[2] << 8) | d[3]);
 
-    if (cls == 0) { /* vazio: ACK da nossa CON, ou ping */
+    if (cls == 0) { /* empty: ACK of our CON, or ping */
         return (type == 2 && rmid == req_mid) ? ECHOFI_RSP_EMPTY_ACK : ECHOFI_RSP_BAD;
     }
     if (tkl != ECHOFI_COAP_TOKEN_LEN || n < 4u + tkl ||
         memcmp(d + 4, token, ECHOFI_COAP_TOKEN_LEN) != 0)
-        return ECHOFI_RSP_BAD; /* de outro pedido */
+        return ECHOFI_RSP_BAD; /* from another request */
 
     size_t i = 4 + (size_t) tkl;
-    while (i < n && d[i] != 0xFF) { /* pula as options até o marcador */
+    while (i < n && d[i] != 0xFF) { /* skip the options up to the marker */
         int dl = d[i] >> 4, l = d[i] & 0x0f;
         i++;
         if (dl == 13) i++; else if (dl == 14) i += 2; else if (dl == 15) return ECHOFI_RSP_BAD;
@@ -92,12 +92,12 @@ int echofi_cbor_find_text(const uint8_t *p, size_t n, const char *key,
                           char *out, size_t out_max)
 {
     size_t klen = strlen(key);
-    if (klen > 23 || out_max == 0) return -1; /* chave curta: 1 byte de cabeçalho */
+    if (klen > 23 || out_max == 0) return -1; /* short key: 1 header byte */
     for (size_t i = 0; i + 1 + klen + 1 < n; i++) {
         if (p[i] != (0x60 | klen) || memcmp(p + i + 1, key, klen) != 0) continue;
         const uint8_t *v = p + i + 1 + klen;
         size_t left = n - (i + 1 + klen), vl, hdr;
-        if ((v[0] & 0xe0) != 0x60) continue; /* o valor não é texto */
+        if ((v[0] & 0xe0) != 0x60) continue; /* the value is not text */
         if ((v[0] & 0x1f) < 24) { vl = v[0] & 0x1f; hdr = 1; }
         else if ((v[0] & 0x1f) == 24 && left >= 2) { vl = v[1]; hdr = 2; }
         else continue;
@@ -120,7 +120,7 @@ int echofi_parse_power(const uint8_t *p, size_t n)
 
 int echofi_oic_is_ac(const uint8_t *p, size_t n)
 {
-    static const char t[] = "\x74" ECHOFI_RT_AC; /* texto CBOR de 20 bytes */
+    static const char t[] = "\x74" ECHOFI_RT_AC; /* 20-byte CBOR text */
     for (size_t i = 0; i + sizeof t - 1 <= n; i++)
         if (memcmp(p + i, t, sizeof t - 1) == 0) return 1;
     return 0;
@@ -131,7 +131,7 @@ size_t echofi_coap_build_post_power(uint8_t *buf, size_t max, uint16_t mid,
 {
     static const char *const path[] = {"power", "vs", "0"};
     static const char key[] = "x.com.samsung.da.power";
-    /* CBOR: mapa de 1 par {chave: "On"/"Off"} */
+    /* CBOR: map with 1 pair {key: "On"/"Off"} */
     uint8_t body[1 + 1 + 22 + 1 + 3];
     size_t bl = 0;
     body[bl++] = 0xa1;
@@ -172,7 +172,7 @@ size_t echofi_ocf_build_discovery(uint8_t *b, size_t max, uint16_t mid, const ui
     memcpy(b + n, token, 8); n += 8;
     b[n++] = 0xb3; memcpy(b + n, "oic", 3); n += 3;  /* Uri-Path oic */
     b[n++] = 0x03; memcpy(b + n, "res", 3); n += 3;  /* Uri-Path res */
-    b[n++] = 0x4d; b[n++] = (uint8_t) (q - 13);      /* Uri-Query, tamanho estendido */
+    b[n++] = 0x4d; b[n++] = (uint8_t) (q - 13);      /* Uri-Query, extended length */
     memcpy(b + n, "rt=", 3); memcpy(b + n + 3, rt, q - 3); n += q;
     b[n++] = 0x21; b[n++] = 0x3c; /* Accept CBOR */
     return n;
@@ -182,7 +182,7 @@ int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t
 {
     if (n < 6 || (d[0] >> 6) != 1) return -1;
     size_t i = 4 + (size_t) (d[0] & 0x0f);
-    while (i < n && d[i] != 0xFF) { /* pula as options */
+    while (i < n && d[i] != 0xFF) { /* skip the options */
         int dl = d[i] >> 4, l = d[i] & 0x0f;
         i++;
         if (dl == 13) i++; else if (dl == 14) i += 2; else if (dl == 15) return -1;

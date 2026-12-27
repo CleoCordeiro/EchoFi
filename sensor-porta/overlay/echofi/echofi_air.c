@@ -6,7 +6,7 @@
 
 #define MAX_PKT 512
 
-#define REPLY_MS 4000 /* espera da resposta a cada envio */
+#define REPLY_MS 4000 /* wait for the response after each send */
 
 static void log_(echofi_air_t *a, const char *m, int c)
 {
@@ -15,7 +15,7 @@ static void log_(echofi_air_t *a, const char *m, int c)
     if (a->cfg && a->cfg->log) a->cfg->log(m, c);
 }
 
-/* Timer do DTLS (retransmissão do handshake). */
+/* DTLS timer (handshake retransmission). */
 static void timer_set(void *p, uint32_t int_ms, uint32_t fin_ms)
 {
     echofi_air_t *a = p;
@@ -82,8 +82,8 @@ int echofi_air_open(echofi_air_t *a, const echofi_air_cfg_t *cfg)
         log_(a, "conf", ret);
         goto fail;
     }
-    /* O certificado do ar NÃO é verificado (a cadeia da Samsung usa SHA-1 e
-     * a rede é a de casa); vale o ar aceitar o nosso certificado de cliente. */
+    /* The air conditioner certificate is NOT verified (Samsung's chain uses SHA-1 and the network
+     * is the home one); what matters is the air conditioner accepting our client certificate. */
     mbedtls_ssl_conf_authmode(&a->conf, MBEDTLS_SSL_VERIFY_NONE);
     mbedtls_ssl_conf_rng(&a->conf, mbedtls_ctr_drbg_random, &a->drbg);
     mbedtls_ssl_conf_ciphersuites(&a->conf, suites);
@@ -113,9 +113,9 @@ fail:
     return ret ? ret : -1;
 }
 
-/* Envia req e espera a resposta com o nosso token. tries = envios (GET: 3;
- * POST: 1, para nunca repetir um comando). Datagrama de outro pedido e WANT_READ (retransmissão
- * do ar, registro repetido) não contam como erro: continua lendo até o prazo. */
+/* Sends req and waits for the response with our token. tries = sends (GET: 3; POST: 1, so a command
+ * is never repeated). A datagram from another request and WANT_READ (retransmission from the air
+ * conditioner, repeated record) are not errors: keep reading until the deadline. */
 static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t mid,
                     const uint8_t *token, int tries, uint8_t *out, size_t out_max, int *code)
 {
@@ -132,7 +132,7 @@ static int exchange(echofi_air_t *a, const uint8_t *req, size_t rlen, uint16_t m
             if (n <= 0) { log_(a, "leitura", n); return -1; }
             echofi_rsp_t r;
             echofi_rsp_kind_t k = echofi_coap_parse(rsp, (size_t) n, mid, token, &r);
-            if (k == ECHOFI_RSP_EMPTY_ACK && !acked) { acked = 1; t0 = a->timer.millis(); } /* vem a seguir */
+            if (k == ECHOFI_RSP_EMPTY_ACK && !acked) { acked = 1; t0 = a->timer.millis(); } /* comes next */
             if (k != ECHOFI_RSP_DATA) continue;
             if (r.needs_ack) {
                 uint8_t ack[4];
@@ -171,7 +171,7 @@ int echofi_air_set_power(echofi_air_t *a, int on)
     a->sent = 1;
     int n = exchange(a, req, rlen, mid, token, 1, body, sizeof body, &code);
     if (n < 0) return -1;
-    if (code == 204 || code == 205) return 0; /* 2.04 Changed (ou 2.05) */
+    if (code == 204 || code == 205) return 0; /* 2.04 Changed (or 2.05) */
     log_(a, "comando recusado", code);
     return -1;
 }
@@ -206,18 +206,18 @@ int echofi_air_turn_off(echofi_air_t *a)
 {
     int p = echofi_air_read_power(a);
     if (p < 0) return -1;
-    if (p == 0) return 0; /* já desligado: não manda nada */
-    /* a resposta pode se perder e o ar ainda dizer "On" logo depois: quem decide é a leitura */
+    if (p == 0) return 0; /* already off: send nothing */
+    /* the response may get lost and the unit may still say "On" right after: the reading decides */
     int sent = echofi_air_set_power(a, 0);
     const char *step = a->step;
     int code = a->code;
-    for (int i = 0, mute = 0; i < ECHOFI_CONFIRM_TRIES && mute < 2; i++) { /* 2 falhas: conversa perdida */
+    for (int i = 0, mute = 0; i < ECHOFI_CONFIRM_TRIES && mute < 2; i++) { /* 2 failures: conversation lost */
         if (i && a->cfg->sleep_ms) a->cfg->sleep_ms(500u * (unsigned) i);
         p = echofi_air_read_power(a);
         if (p == 0) return 0;
         mute = p < 0 ? mute + 1 : 0;
     }
-    if (sent != 0) { a->step = step; a->code = code; } /* a causa primeira é o comando */
+    if (sent != 0) { a->step = step; a->code = code; } /* the root cause is the command */
     else if (p == 1) log_(a, "ar continua ligado", 0);
     return -1;
 }

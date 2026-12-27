@@ -105,7 +105,7 @@ void efb_init(efb_t *p, const efb_host_t *h)
 {
     memset(p, 0, sizeof *p);
     p->h = h;
-    p->rx_n = 0xFFFF; /* espera um pedaço "primeiro" */
+    p->rx_n = 0xFFFF; /* expects a "first" chunk */
 }
 
 void efb_free(efb_t *p)
@@ -115,23 +115,23 @@ void efb_free(efb_t *p)
     p->file_total = p->file_got = 0;
 }
 
-/* ---- entrada ---- */
+/* ---- input ---- */
 void efb_rx(efb_t *p, const uint8_t *data, size_t len)
 {
     if (len < 1) return;
     uint8_t flags = data[0], seq = flags & 0x3F;
     int first = (flags & 0x80) != 0, last = (flags & 0x40) != 0;
     if (first) {
-        if (p->ready) { /* ainda processando o quadro anterior */
+        if (p->ready) { /* still processing the previous frame */
             p->overrun = 1;
-            p->rx_n = 0xFFFF; /* ignora o resto deste quadro */
+            p->rx_n = 0xFFFF; /* ignore the rest of this frame */
             return;
         }
         p->rx_n = 0;
         p->rx_err = 0;
         p->rx_seq = seq;
     } else {
-        if (p->rx_n == 0xFFFF || p->ready) return; /* quadro descartado */
+        if (p->rx_n == 0xFFFF || p->ready) return; /* frame dropped */
         if (seq != (uint8_t) ((p->rx_seq + 1) & 0x3F)) p->rx_err = 1;
         p->rx_seq = seq;
     }
@@ -144,12 +144,12 @@ void efb_rx(efb_t *p, const uint8_t *data, size_t len)
     }
     if (last) {
         p->ready_n = p->rx_n;
-        p->rx_n = 0xFFFF; /* só um "primeiro" recomeça */
+        p->rx_n = 0xFFFF; /* only a "first" starts over */
         p->ready = 1;
     }
 }
 
-/* ---- saída ---- */
+/* ---- output ---- */
 int efb_send_frame(efb_t *p, uint8_t op, const char *payload, size_t n)
 {
     uint8_t chunk[EFB_CHUNK];
@@ -187,7 +187,7 @@ static int reply_err(efb_t *p, uint8_t op, const char *code)
 static uint16_t rd16(const uint8_t *b) { return (uint16_t) (b[0] | (b[1] << 8)); }
 
 
-/* ---- autenticação por senha (desafio e resposta; a senha nunca viaja) ---- */
+/* ---- password authentication (challenge and response; the password is never sent) ---- */
 static void hex(char *dst, const uint8_t *b, size_t n)
 {
     for (size_t i = 0; i < n; i++) sprintf(dst + 2 * i, "%02x", b[i]);
@@ -218,7 +218,7 @@ static void op_auth(efb_t *p, const uint8_t *d, size_t n)
     uint8_t want[32];
     if (!p->nonce_ok || n != 32) { reply_err(p, EFB_OP_AUTH, "bad_arg"); return; }
     efb_hmac_sha256((const uint8_t *) p->pass, strlen(p->pass), p->nonce, 8, want);
-    p->nonce_ok = 0; /* cada nonce vale uma tentativa */
+    p->nonce_ok = 0; /* each nonce is good for one attempt */
     uint8_t diff = 0;
     for (int i = 0; i < 32; i++) diff |= (uint8_t) (want[i] ^ d[i]);
     if (diff) {
@@ -226,7 +226,7 @@ static void op_auth(efb_t *p, const uint8_t *d, size_t n)
         p->fails++;
         snprintf(j, sizeof j, "{\"ok\":false,\"err\":\"auth\",\"left\":%d}", EFB_AUTH_TRIES - p->fails);
         reply_str(p, EFB_OP_AUTH, j);
-        if (p->fails >= EFB_AUTH_TRIES) p->h->exit_(p->h->ctx); /* trava a sessão */
+        if (p->fails >= EFB_AUTH_TRIES) p->h->exit_(p->h->ctx); /* locks the session */
         return;
     }
     p->authed = 1;
@@ -238,7 +238,7 @@ static void op_auth(efb_t *p, const uint8_t *d, size_t n)
     reply_str(p, EFB_OP_AUTH, j);
 }
 
-/* nova senha = bytes XOR HMAC(senha atual, n2 || "pw"): quem escuta o ar não lê a nova senha */
+/* new password = bytes XOR HMAC(current password, n2 || "pw"): whoever sniffs the radio can't read the new password */
 static void op_setpass(efb_t *p, const uint8_t *d, size_t n)
 {
     if (n < 1 || (size_t) d[0] + 1 != n || d[0] < EFB_PASS_MIN || d[0] > EFB_PASS_MAX) { reply_err(p, EFB_OP_SETPASS, "bad_arg"); return; }
@@ -255,7 +255,7 @@ static void op_setpass(efb_t *p, const uint8_t *d, size_t n)
     if (p->h->set_pass(p->h->ctx, np) != 0) { reply_err(p, EFB_OP_SETPASS, "fs"); return; }
     memcpy(p->pass, np, sizeof np);
     p->pass_default = 0;
-    new_nonce(p, p->n2); /* o keystream não se repete */
+    new_nonce(p, p->n2); /* the keystream does not repeat */
     char j[48], h[17];
     hex(h, p->n2, 8);
     snprintf(j, sizeof j, "{\"ok\":true,\"n2\":\"%s\"}", h);
@@ -263,7 +263,7 @@ static void op_setpass(efb_t *p, const uint8_t *d, size_t n)
     memset(np, 0, sizeof np);
 }
 
-/* ---- comandos ---- */
+/* ---- commands ---- */
 static void op_hello(efb_t *p)
 {
     char j[200], id[24], nh[17];
@@ -283,7 +283,7 @@ static void op_wifi(efb_t *p, const uint8_t *d, size_t n)
 {
     size_t sl = 0;
     while (sl < n && d[sl]) sl++;
-    if (sl == 0 || sl > 32 || sl >= n) { reply_err(p, EFB_OP_WIFI, "bad_arg"); return; } /* precisa do '\0' */
+    if (sl == 0 || sl > 32 || sl >= n) { reply_err(p, EFB_OP_WIFI, "bad_arg"); return; } /* needs the '\0' */
     size_t pl = n - sl - 1;
     if (pl != 0 && (pl < 8 || pl > 63)) { reply_err(p, EFB_OP_WIFI, "bad_arg"); return; }
     char ssid[33], pass[64];
@@ -384,7 +384,7 @@ int efb_poll(efb_t *p)
             if (p->h->scan(p->h->ctx, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
             else reply_str(p, op, p->tx);
             break;
-        case EFB_OP_PINS: /* [puxada], opcional */
+        case EFB_OP_PINS: /* [pull], optional */
             if (n > 1 || (n == 1 && d[0] != 1 && d[0] != 2)) reply_err(p, op, "bad_arg");
             else if (p->h->pins(p->h->ctx, n ? d[0] : 1, p->tx, sizeof p->tx) < 0) reply_err(p, op, "fail");
             else reply_str(p, op, p->tx);
@@ -403,7 +403,7 @@ int efb_poll(efb_t *p)
             reply_ok(p, op);
             p->h->exit_(p->h->ctx);
             break;
-        default: reply_err(p, 0x7F, "op"); break; /* resposta 0xFF */
+        default: reply_err(p, 0x7F, "op"); break; /* response 0xFF */
         }
     }
     p->ready = 0;

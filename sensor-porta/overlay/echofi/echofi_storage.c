@@ -20,14 +20,14 @@ int echofi_storage_write(const char *name, const void *data, int len)
     memset(&f, 0, sizeof f);
     if (lfs_file_open(&lfs, &f, name, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) < 0) return -1;
     int w = lfs_file_write(&lfs, &f, data, len);
-    int c = lfs_file_close(&lfs, &f); /* depois de uma escrita com erro, fechar não grava */
+    int c = lfs_file_close(&lfs, &f); /* after a write with an error, closing doesn't commit */
     return w == len && c >= 0 ? 0 : -1;
 }
 
 int echofi_storage_read_exact(const char *name, void *dst, int len)
 {
     lfs_file_t f;
-    char tmp[64]; /* o maior registro tem 16 bytes */
+    char tmp[64]; /* the largest record has 16 bytes */
     if (!lfs_present() || len > (int) sizeof tmp) return -1;
     memset(&f, 0, sizeof f);
     if (lfs_file_open(&lfs, &f, name, LFS_O_RDONLY) < 0) return -1;

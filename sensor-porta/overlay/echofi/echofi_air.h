@@ -1,9 +1,8 @@
-/* Cliente CoAP sobre DTLS 1.2 do ar Samsung WindFree (porta 49154),
- * ECDHE-ECDSA-AES128-GCM-SHA256, certificado de cliente autoassinado.
- * Só leitura nesta fase: /oic/d (di, nome) e /power/vs/0 (ligado/desligado).
- *
- * A E/S (socket UDP, relógio) é injetada por quem usa: o firmware passa
- * lwip, o teste de PC passa sockets POSIX/Winsock. mbedTLS 2.28.x. */
+/* CoAP client over DTLS 1.2 for the Samsung WindFree air conditioner (port 49154),
+ * ECDHE-ECDSA-AES128-GCM-SHA256, self-signed client certificate. Reads /oic/d (di, name) and
+ * /power/vs/0 (on/off) and turns it off with a POST.
+ * The I/O (UDP socket, clock) is injected by the caller: the firmware passes lwip, the PC test
+ * passes POSIX/Winsock sockets. mbedTLS 2.28.x. */
 #ifndef ECHOFI_AIR_H
 #define ECHOFI_AIR_H
 
@@ -17,15 +16,15 @@
 #include "mbedtls/x509_crt.h"
 
 typedef struct {
-    void *io_ctx;                         /* passado às funções abaixo */
+    void *io_ctx;                         /* passed to the functions below */
     mbedtls_ssl_send_t *io_send;
     mbedtls_ssl_recv_t *io_recv;
     mbedtls_ssl_recv_timeout_t *io_recv_timeout;
-    uint32_t (*millis)(void);             /* relógio monotônico em ms */
-    const char *cert_pem;                 /* certificado de cliente (PEM) */
-    const char *key_pem;                  /* chave privada (PEM) */
-    void (*log)(const char *msg, int code); /* opcional */
-    void (*sleep_ms)(uint32_t ms);       /* opcional: espera entre conferências */
+    uint32_t (*millis)(void);             /* monotonic clock in ms */
+    const char *cert_pem;                 /* client certificate (PEM) */
+    const char *key_pem;                  /* private key (PEM) */
+    void (*log)(const char *msg, int code); /* optional */
+    void (*sleep_ms)(uint32_t ms);       /* optional: wait between confirmations */
 } echofi_air_cfg_t;
 
 typedef struct {
@@ -38,34 +37,34 @@ typedef struct {
     struct { uint32_t (*millis)(void); uint32_t start, int_ms, fin_ms; } timer;
     const echofi_air_cfg_t *cfg;
     uint16_t next_mid;
-    const char *step; /* último passo que falhou (texto fixo), NULL = nenhum */
-    int code;         /* dele: código do mbedTLS (<0), código CoAP (>0) ou 0 */
-    int sent;         /* 1 = um comando foi enviado nesta conversa */
+    const char *step; /* last step that failed (fixed text), NULL = none */
+    int code;         /* its code: mbedTLS code (<0), CoAP code (>0) or 0 */
+    int sent;         /* 1 = a command was sent in this conversation */
 } echofi_air_t;
 
-/* Faz o handshake. 0 = ok, <0 = código do mbedTLS (ou -1 de uso). */
+/* Does the handshake. 0 = ok, <0 = mbedTLS code (or -1 for misuse). */
 int echofi_air_open(echofi_air_t *a, const echofi_air_cfg_t *cfg);
 void echofi_air_close(echofi_air_t *a);
 
-/* GET de um caminho; o payload CBOR vai para out. Devolve o tamanho do
- * payload (>= 0) ou < 0 em erro; *code = código CoAP (205 = 2.05). */
+/* GET of a path; the CBOR payload goes to out. Returns the payload size (>= 0) or < 0 on error;
+ * *code = CoAP code (205 = 2.05). */
 int echofi_air_get(echofi_air_t *a, const char *const *path, int nseg,
                    uint8_t *out, size_t out_max, int *code);
 
-/* GET /oic/d: copia di e nome (se achar). 0 = ok. */
+/* GET /oic/d: copies di and name (if found). 0 = ok. */
 int echofi_air_read_info(echofi_air_t *a, char di[37], char *name, size_t name_max);
 
-/* GET /power/vs/0: 1 = ligado, 0 = desligado, <0 = erro. */
+/* GET /power/vs/0: 1 = on, 0 = off, <0 = error. */
 int echofi_air_read_power(echofi_air_t *a);
 
-/* ATENÇÃO: manda comando ao ar. POST /power/vs/0 (uma vez só, nunca repete).
- * 0 = ok. O firmware só chega aqui por echofi_air_turn_off, quando a regra da
- * porta manda; o teste de PC só o usa contra o ar falso em 127.0.0.1. */
+/* WARNING: sends a command to the air conditioner. POST /power/vs/0 (only once, never repeats). 0 =
+ * ok. The firmware only gets here through echofi_air_turn_off, when the door rule says so; the PC
+ * test only uses it against the fake air conditioner on 127.0.0.1. */
 int echofi_air_set_power(echofi_air_t *a, int on);
 
-/* Lê o estado; se ligado, desliga (um POST só) e confere até ECHOFI_CONFIRM_TRIES vezes, mesmo
- * que a resposta do POST se perca. 0 = a leitura confirmou desligado, <0 = não confirmou (ver
- * step e code). Não manda nada se o ar já estiver desligado. */
+/* Reads the state; if on, turns it off (a single POST) and confirms up to ECHOFI_CONFIRM_TRIES
+ * times, even if the POST response gets lost. 0 = the reading confirmed it is off, <0 = not
+ * confirmed (see step and code). Sends nothing if the air conditioner is already off. */
 #define ECHOFI_CONFIRM_TRIES 5
 int echofi_air_turn_off(echofi_air_t *a);
 

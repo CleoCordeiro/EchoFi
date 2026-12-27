@@ -44,7 +44,8 @@ Sai em `out/bk7238-lean-com-chave/`, e o sensor já liga com a chave, sem enviá
 | `overlay/echofi/echofi_door.*` | A cada segundo: confirma o ímã, espera, pede Wi-Fi, manda desligar ou dorme. Sem E/S, testado no PC |
 | `overlay/echofi/web/index.html` | Página de configuração `/echofi` (layout aprovado pelo Cléo em 23/12): estado, Wi-Fi, ar + certificado + teste de leitura, regra. Vira `echofi_web.h` no build |
 | `overlay/echofi/echofi_settings.*` | Configuração em `echofi_config.json` (valida limites, JSON), testada no PC |
-| `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: lê o pino do ímã, dorme, desliga o ar; página, Bluetooth e comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
+| `overlay/echofi/drv_echofi.c` | Driver `EchoFi` do OpenBeken: início, passo de 1 s, regra da porta e sono, e comandos `EchoFiHeap` e `EchoFiAirRead <ip> [porta]` |
+| `overlay/echofi/echofi_{board,config_store,net,discovery,air_task,cloud_task,http,ble_host}.c` | Placa (pinos, pilhas, LED), ajustes e certificado, rede, busca do ar, tarefas do ar e da nuvem, página e Bluetooth (interface em `echofi_app.h`) |
 | `overlay/remove-files.txt` | Arquivos do OpenBeken que só compilam com MQTT ligado |
 
 O `build.sh` faz três remendos pequenos e idempotentes (`obk_config.h`, `drv_main.c`, `components.mk`); se uma atualização do OpenBeken quebrar um deles, o script para com erro.

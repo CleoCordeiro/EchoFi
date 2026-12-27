@@ -1,5 +1,5 @@
-/* Projeto Firebase "Ecofy" (plano Spark). Tudo aqui é público: a chave da API da web só
- * identifica o projeto; quem protege os dados são o login e firebase/database.rules.json. */
+/* Firebase project "Ecofy" (Spark plan). Everything here is public: the web API key only identifies
+ * the project; what protects the data is the login and firebase/database.rules.json. */
 #ifndef ECHOFI_CLOUD_CFG_H
 #define ECHOFI_CLOUD_CFG_H
 
@@ -8,7 +8,7 @@
 #define ECHOFI_FB_SIGNUP_HOST "identitytoolkit.googleapis.com"
 #define ECHOFI_FB_TOKEN_HOST "securetoken.googleapis.com"
 
-/* GTS Root R1 (Google Trust Services, válida até 2036), do pacote ca-certificates.
+/* GTS Root R1 (Google Trust Services, valid until 2036), from the ca-certificates package.
  * SHA-256 D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF */
 static const char echofi_fb_root_ca[] =
 "-----BEGIN CERTIFICATE-----\n"

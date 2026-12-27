@@ -1,11 +1,11 @@
-/* Texto para o JSON das respostas, sem cortar um caractere UTF-8 ao meio. */
+/* Text for the response JSON, without cutting a UTF-8 character in half. */
 #ifndef ECHOFI_TEXT_H
 #define ECHOFI_TEXT_H
 #include <stddef.h>
 
-size_t efb_json_escape(char *dst, size_t max, const char *src); /* "..." sem as aspas; devolve o tamanho */
+size_t efb_json_escape(char *dst, size_t max, const char *src); /* "..." without the quotes; returns the size */
 
-/* Tira do fim um caractere UTF-8 que ficou pela metade (snprintf corta por byte). */
+/* Removes from the end a UTF-8 character left in half (snprintf cuts by byte). */
 void echofi_utf8_trim(char *s);
 
 #endif

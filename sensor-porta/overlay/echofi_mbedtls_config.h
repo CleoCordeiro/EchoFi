@@ -1,28 +1,29 @@
-/* mbedTLS 2.28.5 para o EchoFi: SÓ cliente, DTLS 1.2 (ar) e TLS 1.2 (Firebase),
- * AES128-GCM-SHA256 (o ar só com ECDHE-ECDSA), curva P-256. RSA: certificado de
- * cliente do ar (RSA 2048) e assinaturas da cadeia do Google. A cadeia do ar não
- * é verificada; a do Firebase é (raiz em echofi_cloud_cfg.h), sem checar data. */
+/* mbedTLS 2.28.5 for EchoFi: client ONLY, DTLS 1.2 (air conditioner) and TLS 1.2 (Firebase),
+ * AES128-GCM-SHA256 (the air conditioner only with ECDHE-ECDSA), P-256 curve. RSA: client
+ * certificate for the air conditioner (RSA 2048) and signatures of Google's chain. The air
+ * conditioner chain is not verified; Firebase's is (root in echofi_cloud_cfg.h), without checking
+ * dates. */
 #ifndef ECHOFI_MBEDTLS_CONFIG_H
 #define ECHOFI_MBEDTLS_CONFIG_H
 
 #include "mbedtls/config.h"
 
-/* Plataforma */
+/* Platform */
 #undef  MBEDTLS_FS_IO
 #undef  MBEDTLS_NET_C
 #undef  MBEDTLS_TIMING_C
 #undef  MBEDTLS_HAVE_TIME
 #undef  MBEDTLS_HAVE_TIME_DATE
 #define MBEDTLS_NO_PLATFORM_ENTROPY
-#define MBEDTLS_ENTROPY_HARDWARE_ALT      /* mbedtls_hardware_poll em drv_echofi.c (bk_rand) */
+#define MBEDTLS_ENTROPY_HARDWARE_ALT      /* mbedtls_hardware_poll in echofi_net.c (bk_rand) */
 #define MBEDTLS_ENTROPY_FORCE_SHA256
 #define MBEDTLS_MPI_WINDOW_SIZE            1
 #define MBEDTLS_MPI_MAX_SIZE             512
 #define MBEDTLS_ECP_WINDOW_SIZE            2
-#define MBEDTLS_SSL_IN_CONTENT_LEN      8192 /* a cadeia do Google não cabe em 4 KB */
+#define MBEDTLS_SSL_IN_CONTENT_LEN      8192 /* Google's chain doesn't fit in 4 KB */
 #define MBEDTLS_SSL_OUT_CONTENT_LEN     1536
 
-/* Protocolo: só cliente, só a versão 1.2 */
+/* Protocol: client only, version 1.2 only */
 #define MBEDTLS_SSL_CLI_C
 #undef  MBEDTLS_SSL_SRV_C
 #undef  MBEDTLS_SSL_PROTO_SSL3
@@ -38,13 +39,13 @@
 #undef  MBEDTLS_SSL_CACHE_C
 #undef  MBEDTLS_SSL_TICKET_C
 #undef  MBEDTLS_SSL_SESSION_TICKETS
-#define MBEDTLS_SSL_SERVER_NAME_INDICATION /* o Google escolhe o certificado pelo nome */
+#define MBEDTLS_SSL_SERVER_NAME_INDICATION /* Google picks the certificate by name */
 #undef  MBEDTLS_SSL_ALPN
 #undef  MBEDTLS_SSL_RENEGOTIATION
 #undef  MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
 
-/* Cifras: AES-128-GCM e SHA-256. SHA-1 fica porque a cadeia do ar usa SHA-1
- * (só é lida, não verificada). */
+/* Ciphers: AES-128-GCM and SHA-256. SHA-1 stays because the air conditioner chain uses SHA-1 (only
+ * parsed, not verified). */
 #define MBEDTLS_AES_C
 #define MBEDTLS_AES_ROM_TABLES
 #define MBEDTLS_AES_FEWER_TABLES
@@ -52,7 +53,7 @@
 #define MBEDTLS_SHA256_C
 #define MBEDTLS_SHA256_SMALLER
 #define MBEDTLS_SHA1_C
-#define MBEDTLS_SHA512_C               /* a raiz do Google se assina com SHA-384 */
+#define MBEDTLS_SHA512_C               /* Google's root signs itself with SHA-384 */
 #undef  MBEDTLS_MD5_C
 #undef  MBEDTLS_ARC4_C
 #undef  MBEDTLS_BLOWFISH_C
@@ -77,7 +78,7 @@
 #define MBEDTLS_REMOVE_ARC4_CIPHERSUITES
 #undef  MBEDTLS_TLS_DEFAULT_ALLOW_SHA1_IN_KEY_EXCHANGE
 
-/* Curva: só P-256 */
+/* Curve: P-256 only */
 #define MBEDTLS_ECP_DP_SECP256R1_ENABLED
 #undef  MBEDTLS_ECP_DP_SECP192R1_ENABLED
 #undef  MBEDTLS_ECP_DP_SECP224R1_ENABLED
@@ -92,8 +93,8 @@
 #undef  MBEDTLS_ECP_DP_CURVE25519_ENABLED
 #undef  MBEDTLS_ECP_DP_CURVE448_ENABLED
 
-/* Troca de chaves: ECDHE-ECDSA (ar e login) e ECDHE-RSA (banco do Firebase);
- * assinaturas RSA v1.5 */
+/* Key exchange: ECDHE-ECDSA (air conditioner and login) and ECDHE-RSA (Firebase database); RSA v1.5
+ * signatures */
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
@@ -115,7 +116,7 @@
 #undef  MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
 
-/* Sem depuração, autotestes, PEM criptografado nem certificados de teste */
+/* No debug, self-tests, encrypted PEM or test certificates */
 #undef  MBEDTLS_DEBUG_C
 #undef  MBEDTLS_SELF_TEST
 #undef  MBEDTLS_SSL_ALL_ALERT_MESSAGES

@@ -10,7 +10,7 @@ static uint32_t le32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* grava o setor que está em f->sector, sem o cabeçalho (fica em f->head) */
+/* writes the sector in f->sector, without the header (which stays in f->head) */
 static void flush(echofi_fw *f, uint32_t off, uint32_t n)
 {
     uint32_t skip = 0;
@@ -54,7 +54,7 @@ void echofi_fw_data(echofi_fw *f, const uint8_t *d, uint32_t n)
     }
 }
 
-/* leitura do arquivo recebido: o começo vem da RAM, o resto da flash */
+/* reading of the received file: the start comes from RAM, the rest from flash */
 static void get(echofi_fw *f, uint32_t off, uint8_t *d, uint32_t n)
 {
     if (off < ECHOFI_FW_HEAD) {
@@ -83,7 +83,7 @@ static echofi_fw_err verify(echofi_fw *f, const uint8_t *key, uint32_t min_level
 
     mbedtls_sha256_init(&sha);
     ret = mbedtls_sha256_starts_ret(&sha, 0);
-    /* o setor de trabalho está livre agora: serve de buffer de leitura */
+    /* the work sector is free now: use it as the read buffer */
     for (off = 0; !ret && off < len; off += ECHOFI_FW_SECTOR) {
         uint32_t k = len - off < ECHOFI_FW_SECTOR ? len - off : ECHOFI_FW_SECTOR;
         get(f, off, f->sector, k);
@@ -119,7 +119,7 @@ echofi_fw_err echofi_fw_end(echofi_fw *f, const uint8_t *key, uint32_t min_level
     uint32_t rest = f->got % ECHOFI_FW_SECTOR;
 
     if (f->failed) return ECHOFI_FW_ESIZE;
-    f->failed = 1; /* um begin vale um end */
+    f->failed = 1; /* one begin is worth one end */
     if (f->total && f->got != f->total) return ECHOFI_FW_EINCOMPLETE;
     if (f->got < ECHOFI_FW_HEAD + ECHOFI_FW_TRAILER) return ECHOFI_FW_EFORMAT;
     if (rest) flush(f, f->got - rest, rest);
@@ -131,8 +131,9 @@ echofi_fw_err echofi_fw_end(echofi_fw *f, const uint8_t *key, uint32_t min_level
     return write_head(f) ? e : ECHOFI_FW_EFLASH;
 }
 
-/* Grava o cabeçalho e confere. Se não bater, refaz o primeiro setor inteiro (o resto é relido da
- * flash antes de apagar), até HEAD_TRIES vezes. Desistindo, apaga: nada ali pode ser aplicado. */
+/* Writes the header and checks it. If it doesn't match, redoes the whole first sector (the rest is
+ * read back from flash before erasing), up to HEAD_TRIES times. On giving up, erases: nothing there
+ * may be applied. */
 #define HEAD_TRIES 3
 static int write_head(echofi_fw *f)
 {
