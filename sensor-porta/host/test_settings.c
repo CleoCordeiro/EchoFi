@@ -68,6 +68,37 @@ int main(void)
     CHECK(q.door == 20 && q.btn == 8 && q.pull == 2);
     CHECK(echofi_pins_from_json(&q, "{\"btn_pin\":255}", mask) == 0 && q.btn == -1);
 
+    /* resposta da busca, com os nomes guardados no sensor */
+    echofi_found_t a[3] = {{"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", "192.168.1.106", 49154},
+                           {"e296de9c-34bf-e69a-6e16-e728c87fef44", "192.168.1.183", 49154},
+                           {"00000000-0000-0000-0000-000000007120", "192.168.1.190", 49154}};
+    const char *nomes = "{\"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22\":\"Su\u00edte \\\"A\\\"\","
+                        "\"e296de9c-34bf-e69a-6e16-e728c87fef44\":\"1234567890123456789012\u00e9\u00e9\u00e9\u00e9\"}";
+    char js[640];
+    CHECK(echofi_found_to_json(a, 3, nomes, "{", js, sizeof js) == (int) strlen(js));
+    CHECK(strstr(js, "\"name\":\"Su\u00edte \\\"A\\\"\"}") != NULL);
+    CHECK(strstr(js, "\"name\":\"1234567890123456789012\u00e9\u00e9\"}") != NULL); /* 24 caracteres */
+    CHECK(strstr(js, "7120\",\"ip\":\"192.168.1.190\",\"port\":49154,\"name\":\"Ar-condicionado\"}]}") != NULL);
+    CHECK(echofi_found_to_json(a, 3, NULL, "{\"ok\":true,", js, sizeof js) > 0 && !strncmp(js, "{\"ok\":true,\"found\":[{", 21));
+    CHECK(echofi_found_to_json(a, 0, nomes, "{", js, sizeof js) > 0 && !strcmp(js, "{\"found\":[]}"));
+    /* apertado: perde o nome antes de perder aparelho, e nunca sai JSON cortado */
+    int generico = echofi_found_to_json(a, 3, NULL, "{", js, sizeof js);
+    CHECK(echofi_found_to_json(a, 3, nomes, "{", js, (size_t) generico + 1) > 0);
+    CHECK(strstr(js, "9d22") && strstr(js, "ef44") && strstr(js, "7120"));
+    for (size_t m = 1; m < 420; m++) {
+        int l = echofi_found_to_json(a, 3, nomes, "{", js, m);
+        CHECK(l == -1 || ((size_t) l < m && !strcmp(js + l - 2, "]}")));
+    }
+
+    /* pilhas: calibração de fábrica do BK7238 (1 V = 1138, 2 V = 2281); o P20 vê metade */
+    CHECK(echofi_battery_mv(1138, 1138, 2281) == 2000);
+    CHECK(echofi_battery_mv(2281, 1138, 2281) == 4000);
+    CHECK(echofi_battery_mv(1709, 1138, 2281) == 2998);
+    CHECK(echofi_battery_mv(0, 1138, 2281) == -1 && echofi_battery_mv(-3, 1138, 2281) == -1);
+    CHECK(echofi_battery_mv(1500, 2281, 2281) == -1);
+    CHECK(echofi_battery_pct(-1) == -1 && echofi_battery_pct(2400) == 0 && echofi_battery_pct(3000) == 100);
+    CHECK(echofi_battery_pct(2700) == 50);
+
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;
 }

@@ -21,6 +21,14 @@ A atualização por Wi-Fi só aceita o `.rbl` (o arquivo começa com `RBL` e um 
 
 Ligação do adaptador CH340: `/mnt/project-files/echofi/sensor-porta/ligacao-cb3s-ch340.png` (no projeto).
 
+## Chave do ar embutida (só na compilação local)
+
+```
+ECHOFI_CERT_DIR=/caminho/fora/do/repo ./build.sh lean bk7238   # pasta com client.pem e client.key
+```
+
+Sai em `out/bk7238-lean-com-chave/`, e o sensor já liga com a chave, sem enviá-la pelo app. **Os arquivos dessa pasta contêm a chave: não publique, não anexe, não commite.** A variável é recusada na CI, e sem ela o firmware sai sem chave. Uma chave enviada depois (página ou Bluetooth) vale mais que a embutida. Atualizar por Wi-Fi com um `.rbl` sem chave tira a embutida.
+
 ## O que tem no overlay
 
 | Arquivo | Para quê |
@@ -87,14 +95,15 @@ A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap r
 
 ## Página de configuração
 
-`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver sempre inicia sozinho). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã; as pilhas continuam "sem leitura".
+`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver sempre inicia sozinho). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã. As pilhas são medidas no boot e a cada 60 s acordado (P23 em 1 liga o divisor só durante a leitura; P20 lê metade da tensão, o mesmo canal que o firmware original usa; 2,4 V = 0 %, 3,0 V = 100 %), em `battery_mv` e `battery_pct`; **não conferido no aparelho**.
 
 ## Porta, sono e ar
 
-1. Em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O mais simples é escolher pelo Bluetooth (`PINS` e `CFG`). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi, que inicia sempre. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
+1. No BK7238 os pinos já vêm de fábrica: ímã no P22 (puxada para cima, `door_inv: 0`, nível alto = porta aberta) e botão no P14. Para trocar: em `/cfg_pins`, o pino do ímã recebe `DoorSensorWithDeepSleep` (pull-up), `_pd` (pull-down) ou `_NoPup` (sem pull). O mais simples é escolher pelo Bluetooth (`PINS` e `CFG`). O `build.sh` troca o driver DoorSensor do OpenBeken pelo EchoFi, que inicia sempre. Nível baixo = porta fechada; se for o contrário, `door_inv: 1` em `POST /echofi/api/config`.
 2. Porta fechada: dorme até o ímã mudar. Porta aberta: dorme `wait_s` (180 s) e acorda; se ainda estiver aberta, conecta no Wi-Fi e desliga o ar. Se falhar, tenta de novo depois de `retry_s`, até `max_tries`.
 3. O comando só vai para o aparelho cujo `di` é o configurado. Se o endereço mudou, procura pelo `di` e guarda o novo.
-4. Só dorme depois de configurado (ar, certificado e chave). **Sem configurar fica acordado e gasta as pilhas.** Ao ligar ou reiniciar fica 10 minutos acordado para configurar; página ou Bluetooth em uso e atualização por Wi-Fi também seguram o sono.
+4. Dorme mesmo sem estar configurado, e aí só o ímã ou o botão acordam. Ao ligar ou reiniciar fica 2 minutos acordado para configurar; página em uso segura por 5 minutos, e Bluetooth em uso e atualização por Wi-Fi também seguram o sono. O botão segurado por 5 s acorda o sensor e abre o Bluetooth, menos enquanto ele dorme contando o tempo de porta aberta (aí feche a porta antes). O LED azul (P15, BK7238) pisca uma vez no toque curto do botão e a cada abertura ou fechamento da porta (também quando o ímã acorda o sensor), em ritmo médio (0,5 s) enquanto o Bluetooth de configuração está aberto, uma vez ao salvar ou ao conectar no Wi-Fi depois de ligar, e no resto fica apagado. Contando o tempo de porta aberta o botão não acorda o sensor, então o toque não pisca.
+5. Ao desligar o ar, o sensor manda o comando uma vez e só marca sucesso se uma leitura confirmar o ar desligado (repete a leitura e reconecta se preciso). A falha fica em `err` no `/echofi/api/state` (passo, código do mbedTLS ou do CoAP e heap livre), também depois do sono.
 5. Não existe aviso antes de desligar: aos 3 minutos o ar é desligado, sem mensagem.
 
 Tentativas e "pedido em andamento" ficam em `echofi_state` (2 bytes na flash, gravados só quando mudam).

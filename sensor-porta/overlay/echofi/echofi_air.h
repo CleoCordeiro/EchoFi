@@ -25,6 +25,7 @@ typedef struct {
     const char *cert_pem;                 /* certificado de cliente (PEM) */
     const char *key_pem;                  /* chave privada (PEM) */
     void (*log)(const char *msg, int code); /* opcional */
+    void (*sleep_ms)(uint32_t ms);       /* opcional: espera entre conferências */
 } echofi_air_cfg_t;
 
 typedef struct {
@@ -37,6 +38,8 @@ typedef struct {
     struct { uint32_t (*millis)(void); uint32_t start, int_ms, fin_ms; } timer;
     const echofi_air_cfg_t *cfg;
     uint16_t next_mid;
+    const char *step; /* último passo que falhou (texto fixo), NULL = nenhum */
+    int code;         /* dele: código do mbedTLS (<0), código CoAP (>0) ou 0 */
 } echofi_air_t;
 
 /* Faz o handshake. 0 = ok, <0 = código do mbedTLS (ou -1 de uso). */
@@ -59,8 +62,10 @@ int echofi_air_read_power(echofi_air_t *a);
  * porta manda; o teste de PC só o usa contra o ar falso em 127.0.0.1. */
 int echofi_air_set_power(echofi_air_t *a, int on);
 
-/* Lê o estado; se ligado, desliga e confere. 0 = desligado (ou já estava),
- * <0 = não conseguiu. Não faz nada se o ar já estiver desligado. */
+/* Lê o estado; se ligado, desliga (um POST só) e confere até ECHOFI_CONFIRM_TRIES vezes, mesmo
+ * que a resposta do POST se perca. 0 = a leitura confirmou desligado, <0 = não confirmou (ver
+ * step e code). Não manda nada se o ar já estiver desligado. */
+#define ECHOFI_CONFIRM_TRIES 5
 int echofi_air_turn_off(echofi_air_t *a);
 
 #endif

@@ -6,9 +6,13 @@
  * Porta: lê o ímã, dorme entre eventos e desliga o ar pela regra de echofi_logic (porta ainda
  * aberta depois de wait_s). Inicia sozinho quando há um pino com papel DoorSensorWithDeepSleep;
  * sem esse pino, `startDriver EchoFi` só abre a página.
- * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS
- * (a página envia pelo /api/lfs/ do OpenBeken).
- * O único POST ao ar é o de desligar, em air_off_task. */
+ * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS (a página envia pelo
+ * /api/lfs/ do OpenBeken); sem eles, a cópia embutida na compilação local, se houver
+ * (ECHOFI_CERT_DIR no build.sh).
+ * De fábrica (BK7238): ímã no P22 com puxada para cima e botão no P14.
+ * O único POST ao ar é o de desligar, em air_off_task.
+ * Nuvem: com um dono configurado, cada abertura/fechamento e cada desligamento vão ao Firebase
+ * (echofi_cloud.h, docs/firebase.md). É sempre secundário: o ar nunca espera por isso. */
 #include "../../new_common.h"
 #include "../../new_pins.h"
 #include "../../new_cfg.h"
@@ -25,16 +29,34 @@
 
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
+#include "lwip/netdb.h"
+#include <errno.h>
 #include "echofi_air.h"
+#include "echofi_cloud.h"
 #include "echofi_coap.h"
 #include "echofi_door.h"
 #include "echofi_hold.h"
+#include "echofi_led.h"
 #include "echofi_settings.h"
+#if PLATFORM_BK7238
+#define LED_PIN 15
+#define DOOR_PIN_FACTORY 22
+#define BTN_PIN_FACTORY 14
+#define BATT_EN_PIN 23  /* em 1 liga o divisor das pilhas */
+/* P20 (ADC3): metade da tensão das pilhas. O firmware original pede o canal de índice 2, que no
+ * adaptador da Tuya é o canal 3 do conversor, ou seja o P20, e não o P24 (ADC2). */
+#define BATT_ADC_PIN 20
+#include "../../hal/hal_adc.h"
+#include <include.h>
+#include <saradc_pub.h>
+#define BATT_EVERY_S 60
+#endif
 #if ECHOFI_BLE
 #include "echofi_ble.h"
-#include "../../littlefs/our_lfs.h"
 #endif
+#include "../../littlefs/our_lfs.h"
 #include "echofi_web.h" /* gerado pelo build.sh a partir de web/index.html */
+#include "echofi_cred.h" /* gerado pelo build.sh; vazio sem ECHOFI_CERT_DIR */
 
 /* ---- entropia: o gerador aleatório do chip (bk_rand), não srand(tempo) ---- */
 extern int bk_rand(void);
@@ -79,11 +101,15 @@ static void air_log(const char *m, int code)
 /* ---- configuração e estado ---- */
 #define CONFIG_FILE "echofi_config.json"
 static echofi_settings_t g_set;
+static echofi_led_t g_led; /* a página e o Bluetooth pedem a piscada de confirmação */
 static char g_test_text[112];
 static volatile int g_test_state; /* 0 parado, 1 rodando, 2 pronto */
 static volatile int g_busy;
 static size_t g_heap_min = (size_t) -1;
 static char g_last[40];
+static volatile int g_cloud_abort; /* o ar vai começar: o envio à nuvem desiste */
+static int g_batt_mv = -1;
+static void cloud_load(void);
 
 static void heap_note(void)
 {
@@ -116,17 +142,74 @@ static int file_exists(const char *name)
     return 1;
 }
 
-/* ---- descoberta OCF (multicast + varredura unicast da /24), só leitura ---- */
-typedef struct { char di[37]; char ip[16]; uint16_t port; } found_t;
+/* Certificado e chave do ar. O arquivo no LittleFS (página ou Bluetooth) vale mais que a cópia
+ * embutida, que fica só na memória do programa: não é copiada para o LittleFS. */
+static byte *cred_read(const char *name, const char *built_in)
+{
+    byte *b = LFS_ReadFile(name);
+    if (b || !built_in[0]) return b;
+    size_t n = strlen(built_in) + 1;
+    b = malloc(n);
+    if (b) memcpy(b, built_in, n);
+    return b;
+}
 
-static int discover(found_t *out, int max, const char *want_di)
+static int cred_has(const char *name, const char *built_in)
+{
+    return built_in[0] || file_exists(name);
+}
+
+/* ---- descoberta OCF (multicast + varredura unicast da /24), só leitura ---- */
+#define FOUND_MAX 16       /* aparelhos Samsung na rede, antes de separar os ar-condicionados */
+#define LATE_MS 3000       /* depois da varredura: há ar que leva 2 a 3 s para responder */
+#define KIND_TRIES 3
+#define KIND_WAIT_MS 1500  /* por tentativa de GET /oic/d */
+
+/* 1 = chegou um datagrama em até 20 ms. */
+static int udp_poll(int sock, uint8_t *buf, size_t max, size_t *n, struct sockaddr_in *src)
+{
+    struct timeval tv = {0, 20000};
+    fd_set rs;
+    FD_ZERO(&rs);
+    FD_SET(sock, &rs);
+    if (select(sock + 1, &rs, NULL, NULL, &tv) <= 0) return 0;
+    socklen_t sl = sizeof *src;
+    int r = recvfrom(sock, buf, max, 0, (struct sockaddr *) src, &sl);
+    if (r <= 0) return 0;
+    *n = (size_t) r;
+    return 1;
+}
+
+/* Junta as respostas que chegarem em `ms`. Com want_di, só guarda esse e para quando achar. */
+static int collect(int sock, uint32_t ms, echofi_found_t *out, int found, int max, const char *want_di)
+{
+    uint8_t rsp[400];
+    uint32_t end = millis_() + ms;
+    while ((int32_t) (end - millis_()) > 0 && !(want_di && found)) {
+        struct sockaddr_in src;
+        size_t r;
+        echofi_found_t f;
+        if (!udp_poll(sock, rsp, sizeof rsp, &r, &src)) continue;
+        if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, r, f.di, &f.port) != 0 || !f.port) continue;
+        if (want_di && strcmp(f.di, want_di)) continue;
+        int dup = 0;
+        for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
+        if (dup) continue;
+        inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
+        out[found++] = f;
+    }
+    return found;
+}
+
+static int discover(echofi_found_t *out, int max, const char *want_di)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
     if (sock < 0) return 0;
-    uint8_t pkt[64], rsp[400], token[8];
+    uint8_t pkt[64], token[8];
     int found = 0;
     for (int i = 0; i < 8; i++) token[i] = (uint8_t) (bk_rand() >> 4);
-    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token);
+    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token,
+                                          ECHOFI_RT_DOXM);
 
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
@@ -136,40 +219,71 @@ static int discover(found_t *out, int max, const char *want_di)
 
     uint32_t me = ntohl(inet_addr(HAL_GetMyIPString()));
     uint32_t base = me & 0xFFFFFF00u;
-    for (uint32_t first = 1; first < 255; first += 8) {
+    for (uint32_t first = 1; first < 255 && !(want_di && found) && found < max; first += 8) {
         for (int round = 0; round < 2 && me; round++) { /* 1ª rodada resolve o ARP, 2ª entrega */
             for (uint32_t h = first; h < first + 8 && h < 255; h++) {
                 if ((base | h) == me) continue;
                 dst.sin_addr.s_addr = htonl(base | h);
                 sendto(sock, pkt, n, 0, (struct sockaddr *) &dst, sizeof dst);
             }
-            uint32_t end = millis_() + (round ? 250 : 150);
-            while ((int32_t) (end - millis_()) > 0) {
-                struct timeval tv = {0, 20000};
-                fd_set rs;
-                FD_ZERO(&rs);
-                FD_SET(sock, &rs);
-                if (select(sock + 1, &rs, NULL, NULL, &tv) <= 0) continue;
-                struct sockaddr_in src;
-                socklen_t sl = sizeof src;
-                int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
-                found_t f;
-                if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, (size_t) r, f.di, &f.port) != 0) continue;
-                int dup = 0;
-                for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
-                if (dup) continue;
-                inet_ntop(AF_INET, &src.sin_addr, f.ip, sizeof f.ip);
-                out[found++] = f;
-            }
+            found = collect(sock, round ? 250 : 150, out, found, max, want_di);
         }
-        if (want_di && found) {
-            for (int k = 0; k < found; k++) if (!strcmp(out[k].di, want_di)) goto done;
-        }
-        if (found >= max) break;
     }
-done:
+    found = collect(sock, LATE_MS, out, found, max, want_di); /* os lentos do fim da varredura */
     close(sock);
     return found;
+}
+
+/* Deixa em `f` só quem se declara ar-condicionado em GET /oic/d (sem segurança, porta 5683, só
+ * leitura). Pergunta a todos de uma vez; quem não responde fica de fora. */
+static int only_ac(echofi_found_t *f, int n)
+{
+    static const char *const path[] = {"oic", "d"};
+    uint8_t *rsp = malloc(768);
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    uint8_t token[ECHOFI_COAP_TOKEN_LEN], req[32], kind[FOUND_MAX] = {0}; /* 0 sem resposta, 1 ar, 2 outro */
+    uint16_t mid = (uint16_t) bk_rand();
+    int answered = 0, kept = 0;
+    for (int i = 0; i < ECHOFI_COAP_TOKEN_LEN; i++) token[i] = (uint8_t) (bk_rand() >> 4);
+    size_t len = echofi_coap_build_get(req, sizeof req, mid, token, path, 2);
+    if (len) req[0] = (uint8_t) ((req[0] & 0xCF) | 0x10); /* NON, como o app */
+    for (int t = 0; rsp && sock >= 0 && len && t < KIND_TRIES && answered < n; t++) {
+        for (int i = 0; i < n; i++) {
+            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(5683)};
+            a.sin_addr.s_addr = inet_addr(f[i].ip);
+            if (!kind[i]) sendto(sock, req, len, 0, (struct sockaddr *) &a, sizeof a);
+        }
+        uint32_t end = millis_() + KIND_WAIT_MS;
+        while ((int32_t) (end - millis_()) > 0 && answered < n) {
+            struct sockaddr_in src;
+            size_t r;
+            echofi_rsp_t o;
+            if (!udp_poll(sock, rsp, 768, &r, &src)) continue;
+            if (echofi_coap_parse(rsp, r, mid, token, &o) != ECHOFI_RSP_DATA || o.code != 205) continue;
+            for (int i = 0; i < n; i++) { /* a resposta pode sair de outra porta do mesmo aparelho */
+                if (kind[i] || inet_addr(f[i].ip) != src.sin_addr.s_addr) continue;
+                kind[i] = echofi_oic_is_ac(o.payload, o.payload_len) ? 1 : 2;
+                answered++;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) if (kind[i] == 1) f[kept++] = f[i];
+    if (sock >= 0) close(sock);
+    free(rsp);
+    return kept;
+}
+
+/* Busca para a página e o Bluetooth: só ar-condicionado, com o nome guardado no sensor. */
+static int scan_json(const char *head, char *out, size_t max)
+{
+    echofi_found_t *f = malloc(FOUND_MAX * sizeof *f);
+    if (!f) return -1;
+    int n = only_ac(f, discover(f, FOUND_MAX, NULL));
+    byte *names = LFS_ReadFile("echofi/nomes.json");
+    int len = echofi_found_to_json(f, n, (const char *) names, head, out, max);
+    free(names);
+    free(f);
+    return len;
 }
 
 /* ---- leitura do ar (tarefa própria: pilha grande) ---- */
@@ -189,17 +303,39 @@ static void test_set(const char *fmt, ...)
 static echofi_air_t g_air;
 static int g_air_fd = -1;
 
-/* Handshake com t_ip:t_port. 0 = ok, -1 = socket, -2 = DTLS. */
+static void sleep_ms_(uint32_t ms) { rtos_delay_milliseconds(ms); }
+
+/* Passo que falhou na última conversa, para o estado e o texto do teste (sobrevive ao sono). */
+#define ERR_FILE "echofi_err"
+static char g_err[48];
+
+static void err_set(const char *step, int code)
+{
+    if (!step) g_err[0] = 0;
+    else if (code < 0) snprintf(g_err, sizeof g_err, "%s -0x%04x, heap %u", step, (unsigned) -code, (unsigned) xPortGetFreeHeapSize());
+    else snprintf(g_err, sizeof g_err, "%s %d, heap %u", step, code, (unsigned) xPortGetFreeHeapSize());
+}
+
+static void err_save(void)
+{
+    if (g_err[0]) LFS_WriteFile(ERR_FILE, (const byte *) g_err, (int) strlen(g_err), false);
+    else if (file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
+}
+
+/* Handshake com t_ip:t_port. 0 = ok, -1 = socket, -2 = DTLS (ver g_air.step e g_air.code). */
 static int air_connect(const char *cert, const char *key)
 {
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(t_port)};
     a.sin_addr.s_addr = inet_addr(t_ip);
+    g_air.step = "socket UDP";
+    g_air.code = 0;
     g_air_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (g_air_fd < 0) return -1;
     if (connect(g_air_fd, (struct sockaddr *) &a, sizeof a) == 0) {
-        echofi_air_cfg_t cfg = {.io_ctx = &g_air_fd, .io_send = net_send, .io_recv = net_recv,
-                                .io_recv_timeout = net_recv_timeout, .millis = millis_,
-                                .cert_pem = cert, .key_pem = key, .log = air_log};
+        static echofi_air_cfg_t cfg; /* g_air guarda o ponteiro depois que esta função volta */
+        cfg = (echofi_air_cfg_t) {.io_ctx = &g_air_fd, .io_send = net_send, .io_recv = net_recv,
+                                  .io_recv_timeout = net_recv_timeout, .millis = millis_,
+                                  .cert_pem = cert, .key_pem = key, .log = air_log, .sleep_ms = sleep_ms_};
         if (echofi_air_open(&g_air, &cfg) == 0) return 0;
         close(g_air_fd);
         g_air_fd = -1;
@@ -221,38 +357,43 @@ static void air_read_task(beken_thread_arg_t arg)
 {
     (void) arg;
     size_t h0 = xPortGetFreeHeapSize();
-    byte *cert = LFS_ReadFile("echofi/client.pem");
-    byte *key = LFS_ReadFile("echofi/client.key");
+    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
+    byte *key = cred_read("echofi/client.key", echofi_cred_key);
     if (!cert || !key) {
         test_set("faltam client.pem e client.key");
         goto out;
     }
     if (!t_ip[0]) { /* sem IP guardado: acha pelo di */
-        found_t f[4];
-        int n = discover(f, 4, t_di);
-        for (int k = 0; k < n; k++) if (!strcmp(f[k].di, t_di)) { strcpy(t_ip, f[k].ip); t_port = f[k].port; }
+        echofi_found_t f;
+        if (discover(&f, 1, t_di)) { strcpy(t_ip, f.ip); t_port = f.port; }
         if (!t_ip[0]) { test_set("ar com esse di não apareceu na rede"); goto out; }
     }
     uint32_t t0 = millis_();
     int e = air_connect((const char *) cert, (const char *) key);
-    if (e == -2) test_set("handshake DTLS falhou (porta ou certificado)");
-    else if (e != 0) test_set("socket UDP para %s:%d falhou", t_ip, t_port);
-    if (e != 0) goto out;
+    if (e != 0) {
+        err_set(g_air.step, g_air.code);
+        if (e == -2) test_set("handshake DTLS falhou: %s", g_err);
+        else test_set("socket UDP para %s:%d falhou", t_ip, t_port);
+        goto out;
+    }
     heap_note();
     size_t h1 = xPortGetFreeHeapSize();
     char di[37] = "", nome[48] = "";
     int info = echofi_air_read_info(&g_air, di, nome, sizeof nome);
     int p = echofi_air_read_power(&g_air);
+    if (info != 0 || p < 0) err_set(g_air.step, g_air.code);
+    else err_set(NULL, 0);
     air_disconnect();
     int match = info == 0 && (t_di[0] == 0 || !strcmp(di, t_di));
     test_set("handshake %u ms · %s · %s", (unsigned) (millis_() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
-             p < 0 ? "estado: falhou" : (p ? "ar ligado" : "ar desligado"));
+             p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
     ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: %s; heap livre %u -> %u (DTLS usa %u)", g_test_text,
                 (unsigned) h0, (unsigned) h1, (unsigned) (h0 - h1));
 out:
     free(cert);
     free(key);
+    err_save();
     heap_note();
     g_test_state = 2;
     g_busy = 0;
@@ -278,6 +419,28 @@ static int start_air_read(const char *ip, int port, const char *di)
         return -1;
     }
     return 0;
+}
+
+static int is_button(int role)
+{
+    return role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n;
+}
+
+extern bool BTN_ShouldInvert(int index); /* new_pins.c */
+
+/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
+static int button_pressed(void)
+{
+    int found = -1;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int role = PIN_GetPinRoleForPinIndex(i);
+        if (is_button(role)) {
+            int v = HAL_PIN_ReadDigitalInput(i);
+            if (BTN_ShouldInvert(i) ? v : !v) return 1;
+            found = 0;
+        }
+    }
+    return found;
 }
 
 /* ---- porta: ímã, sono e desligar o ar ---- */
@@ -327,36 +490,79 @@ static void last_set(const char *t)
 }
 
 /* Desliga o ar configurado. Tenta conectar no endereço guardado e, se não der, procura pelo di.
- * Só manda o comando ao aparelho cujo di é exatamente o configurado, e uma vez por chamada:
- * repetir é decisão da regra (retry_s, max_tries). */
+ * Só manda o comando ao aparelho cujo di é exatamente o configurado, e um POST só por chamada:
+ * repetir é decisão da regra (retry_s, max_tries). Sem confirmação, reconecta e só LÊ o estado.
+ * Nenhuma tentativa nova começa depois de AIR_DEADLINE_MS (a regra espera ECHOFI_AIR_MAX_S). */
+#define AIR_TRIES 2 /* handshakes por endereço, e reconexões para conferir */
+#define AIR_DEADLINE_MS 90000
+
+/* Conecta e confere o di. 1 = é o ar configurado (fica conectado), 0 = é outro, -1 = falhou. */
+static int air_open_ours(const char *cert, const char *key)
+{
+    if (air_connect(cert, key) != 0) {
+        err_set(g_air.step, g_air.code);
+        return -1;
+    }
+    heap_note();
+    char di[37] = "", nome[48] = "";
+    if (echofi_air_read_info(&g_air, di, nome, sizeof nome) != 0) {
+        err_set(g_air.step, g_air.code);
+        air_disconnect();
+        return -1;
+    }
+    if (strcmp(di, t_di)) {
+        err_set("di de outro ar", 0);
+        air_disconnect();
+        return 0;
+    }
+    return 1;
+}
+
 static void air_off_task(beken_thread_arg_t arg)
 {
     (void) arg;
-    int result = ECHOFI_AIR_FAIL;
-    byte *cert = LFS_ReadFile("echofi/client.pem");
-    byte *key = LFS_ReadFile("echofi/client.key");
-    for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2; k++) {
+    int result = ECHOFI_AIR_FAIL, ours = 0;
+    uint32_t t0 = millis_();
+    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
+    byte *key = cred_read("echofi/client.key", echofi_cred_key);
+    if (!cert || !key) err_set("sem certificado", 0);
+    else err_set("ar nao achado na rede", 0);
+    for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2 && !ours; k++) {
         if (k == 1) {
-            found_t f[4];
-            int n = discover(f, 4, t_di), hit = -1;
-            for (int i = 0; i < n; i++) if (!strcmp(f[i].di, t_di)) hit = i;
-            if (hit < 0) break;
-            strcpy(t_ip, f[hit].ip);
-            t_port = f[hit].port;
+            echofi_found_t f;
+            if (!discover(&f, 1, t_di)) break;
+            strcpy(t_ip, f.ip);
+            t_port = f.port;
         }
-        if (air_connect((const char *) cert, (const char *) key) != 0) continue;
-        heap_note();
-        char di[37] = "", nome[48] = "";
-        int same = echofi_air_read_info(&g_air, di, nome, sizeof nome) == 0 && !strcmp(di, t_di);
-        if (same && echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
-        air_disconnect();
-        if (same) {
-            if (k == 1) g_new_ip = 1;
+        for (int t = 0; t < AIR_TRIES && millis_() - t0 < AIR_DEADLINE_MS; t++) {
+            if (t) rtos_delay_milliseconds(2000);
+            int o = air_open_ours((const char *) cert, (const char *) key);
+            if (o < 0) continue;
+            if (o == 1) {
+                ours = 1;
+                if (k == 1) g_new_ip = 1;
+                if (echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
+                else err_set(g_air.step, g_air.code);
+                air_disconnect();
+            }
             break;
         }
     }
+    /* achou o ar mas não confirmou: conversa nova, só leitura */
+    for (int t = 0; ours && result != ECHOFI_AIR_OK && t < AIR_TRIES && millis_() - t0 < AIR_DEADLINE_MS; t++) {
+        rtos_delay_milliseconds(2000);
+        if (air_open_ours((const char *) cert, (const char *) key) != 1) continue;
+        int p = echofi_air_read_power(&g_air);
+        if (p == 0) result = ECHOFI_AIR_OK;
+        else if (p < 0) err_set(g_air.step, g_air.code);
+        else err_set("ar continua ligado", 0);
+        air_disconnect();
+    }
     free(cert);
     free(key);
+    if (result == ECHOFI_AIR_OK) err_set(NULL, 0);
+    else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: desligar o ar: %s", g_err);
+    err_save();
     heap_note();
     last_set(result == ECHOFI_AIR_OK ? "porta aberta: ar desligado" : "não consegui desligar o ar");
     g_air_result = result;
@@ -371,6 +577,7 @@ static void start_air_off(void)
     t_port = g_set.port;
     g_new_ip = 0;
     g_busy = 1;
+    g_cloud_abort = 1; /* o ar tem prioridade: o envio em curso desiste e é refeito depois */
     beken_thread_t th;
     if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiOff",
                            (beken_thread_function_t) air_off_task, 8192, 0) != kNoErr) {
@@ -379,10 +586,41 @@ static void start_air_off(void)
     }
 }
 
+/* Pinos de fábrica: só preenche o que falta. Não troca pino escolhido pela página ou pelo
+ * Bluetooth, nem toma um pino que já tem outra função. */
+static void factory_pins(void)
+{
+#ifdef DOOR_PIN_FACTORY
+    int door = 0, btn = 0, changed = 0;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int r = PIN_GetPinRoleForPinIndex(i);
+        door |= r == IOR_DoorSensorWithDeepSleep || r == IOR_DoorSensorWithDeepSleep_NoPup ||
+                r == IOR_DoorSensorWithDeepSleep_pd;
+        btn |= r == IOR_Button || r == IOR_Button_n || r == IOR_Button_pd || r == IOR_Button_pd_n;
+    }
+    if (!door && PIN_GetPinRoleForPinIndex(DOOR_PIN_FACTORY) == IOR_None) {
+        PIN_SetPinRoleForPinIndex(DOOR_PIN_FACTORY, IOR_DoorSensorWithDeepSleep);
+        changed = 1;
+    }
+    if (!btn && PIN_GetPinRoleForPinIndex(BTN_PIN_FACTORY) == IOR_None) {
+        PIN_SetPinRoleForPinIndex(BTN_PIN_FACTORY, IOR_Button);
+        changed = 1;
+    }
+    if (changed) CFG_Save_SetupTimer();
+#endif
+}
+
 static void door_init(void)
 {
+    factory_pins();
     door_pin_setup();
-    byte *b = LFS_ReadFile(DOOR_FILE);
+    cloud_load();
+    byte *b = LFS_ReadFile(ERR_FILE);
+    if (b) {
+        snprintf(g_err, sizeof g_err, "%s", (const char *) b);
+        free(b);
+    }
+    b = LFS_ReadFile(DOOR_FILE);
     if (b) { /* sempre gravado com 2 bytes */
         g_saved.tries = b[0];
         g_saved.in_air = b[1] == 1;
@@ -392,6 +630,202 @@ static void door_init(void)
                          : g_rebootReason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
     /* energia ou reinício pedido: fica um tempo acordado para configurar; travamento, não */
     echofi_door_start(&g_door, &g_set.rule, &g_saved, wake, g_rebootReason == 0 || g_rebootReason == 1);
+}
+
+/* ---- nuvem (Firebase) ----
+ * A tarefa EchoFiCloud só usa a rede; a flash é lida e gravada na thread de um segundo. */
+#define OWNER_FILE "echofi_owner" /* uid de quem pode ler; sem o arquivo nada é enviado */
+#define AUTH_FILE "echofi_auth"   /* echofi_auth_t: a identidade do sensor */
+#define SENT_FILE "echofi_sent"   /* {porta já enviada (255 = nenhuma), desligamento pendente} */
+#define CLOUD_HOLD_S 30           /* no máximo isto acordado, por mudança, esperando enviar */
+#define CONNECT_MS 5000
+
+static char g_owner[ECHOFI_UID_MAX];
+static echofi_auth_t *g_auth;
+static uint8_t g_sent[2] = {255, 0};
+static volatile int g_cloud_busy, g_cloud_done; /* done: 1 = ok, -1 = falhou */
+static int g_auth_changed;
+static echofi_event_t g_event;
+static char g_event_ip[16], g_event_owner[ECHOFI_UID_MAX], g_cloud_err[48];
+static int g_cloud_fd = -1;
+
+static int auth_ready(void);
+static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
+
+static void cloud_load(void)
+{
+    byte *b = LFS_ReadFile(OWNER_FILE);
+    if (b) {
+        snprintf(g_owner, sizeof g_owner, "%s", (const char *) b);
+        free(b);
+    }
+    if (g_owner[0]) auth_ready();
+    b = LFS_ReadFile(SENT_FILE);
+    if (b) { /* sempre gravado com 2 bytes */
+        g_sent[0] = b[0];
+        g_sent[1] = b[1] < 3 ? b[1] : 0;
+        free(b);
+    }
+}
+
+/* A identidade é três linhas: uid, refresh token e id token. */
+static int auth_ready(void)
+{
+    if (g_auth) return 1;
+    g_auth = malloc(sizeof *g_auth);
+    if (!g_auth) return 0;
+    memset(g_auth, 0, sizeof *g_auth);
+    byte *b = LFS_ReadFile(AUTH_FILE);
+    if (!b) return 1;
+    char *uid = (char *) b, *ref = strchr(uid, '\n'), *tok = ref ? strchr(ref + 1, '\n') : NULL;
+    if (ref && tok) {
+        *ref++ = 0;
+        *tok++ = 0;
+        snprintf(g_auth->uid, sizeof g_auth->uid, "%s", uid);
+        snprintf(g_auth->refresh, sizeof g_auth->refresh, "%s", ref);
+        snprintf(g_auth->id_token, sizeof g_auth->id_token, "%s", tok);
+    }
+    free(b);
+    return 1;
+}
+
+static void auth_save(void)
+{
+    size_t max = sizeof *g_auth + 4;
+    char *b = malloc(max);
+    if (!b) return;
+    int n = snprintf(b, max, "%s\n%s\n%s", g_auth->uid, g_auth->refresh, g_auth->id_token);
+    LFS_WriteFile(AUTH_FILE, (const byte *) b, n, false);
+    free(b);
+}
+
+static int owner_set(const char *uid)
+{
+    if (!strcmp(uid, g_owner)) return 0;
+    init_lfs(1);
+    if (LFS_WriteFile(OWNER_FILE, (const byte *) uid, (int) strlen(uid), false) < 0) return -1;
+    snprintf(g_owner, sizeof g_owner, "%s", uid);
+    g_sent[0] = 255; /* dono novo: manda o estado atual */
+    sent_save();
+    return 0;
+}
+
+static int cloud_stop(void *ctx) { (void) ctx; return g_cloud_abort; }
+
+static void cloud_close(void *ctx)
+{
+    (void) ctx;
+    if (g_cloud_fd >= 0) close(g_cloud_fd);
+    g_cloud_fd = -1;
+}
+
+/* DNS e TCP na porta 443, sem passar de CONNECT_MS no connect. */
+static int cloud_open(void *ctx, const char *host)
+{
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *a = NULL;
+    if (getaddrinfo(host, "443", &hints, &a) != 0 || !a) return -1;
+    int ok = 0;
+    g_cloud_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (g_cloud_fd >= 0) {
+        fcntl(g_cloud_fd, F_SETFL, fcntl(g_cloud_fd, F_GETFL, 0) | O_NONBLOCK);
+        int r = connect(g_cloud_fd, a->ai_addr, a->ai_addrlen);
+        ok = r == 0;
+        for (int t = 0; !ok && errno == EINPROGRESS && t < CONNECT_MS / 200 && !cloud_stop(ctx); t++) {
+            struct timeval tv = {0, 200000};
+            fd_set ws;
+            FD_ZERO(&ws);
+            FD_SET(g_cloud_fd, &ws);
+            if (select(g_cloud_fd + 1, NULL, &ws, NULL, &tv) > 0) {
+                int e = 0;
+                socklen_t el = sizeof e;
+                getsockopt(g_cloud_fd, SOL_SOCKET, SO_ERROR, &e, &el);
+                ok = e == 0;
+                break;
+            }
+        }
+    }
+    freeaddrinfo(a);
+    if (!ok) { cloud_close(ctx); return -1; }
+    return 0;
+}
+
+static int cloud_send_io(void *ctx, const unsigned char *buf, size_t len)
+{
+    (void) ctx;
+    int r = send(g_cloud_fd, buf, len, 0);
+    if (r >= 0) return r;
+    return errno == EAGAIN || errno == EWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+static int cloud_recv_io(void *ctx, unsigned char *buf, size_t len, uint32_t ms)
+{
+    return net_recv_timeout(&g_cloud_fd, buf, len, ms);
+}
+
+static void cloud_task(beken_thread_arg_t arg)
+{
+    (void) arg;
+    static const echofi_net_t net = {NULL, cloud_open, cloud_close, cloud_send_io, cloud_recv_io, millis_, cloud_stop};
+    int r = echofi_cloud_send(&net, g_auth, &g_event, &g_auth_changed, g_cloud_err, sizeof g_cloud_err);
+    if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "EchoFi: nuvem: %s", g_cloud_err);
+    heap_note();
+    g_cloud_done = r == 0 ? 1 : -1;
+    rtos_delete_thread(NULL);
+}
+
+static int cloud_start(int door)
+{
+    if (!auth_ready()) return -1;
+    snprintf(g_event_owner, sizeof g_event_owner, "%s", g_owner);
+    snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
+    g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
+                                .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
+                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1]};
+    g_cloud_abort = 0;
+    g_cloud_done = 0;
+    g_cloud_busy = 1;
+    beken_thread_t th;
+    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiCloud",
+                           (beken_thread_function_t) cloud_task, 8192, 0) != kNoErr) {
+        g_cloud_busy = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* Um passo por segundo. Devolve 1 enquanto vale a pena continuar acordado por causa da nuvem.
+ * Falhou: desiste até a porta mudar de novo ou o sensor acordar outra vez (fica pendente). */
+static int cloud_second(int raw)
+{
+    static int waited, gave_up, seen = -100;
+    if (g_cloud_done) {
+        if (g_auth_changed) auth_save();
+        if (g_cloud_done > 0) {
+            if (g_event.door >= 0) g_sent[0] = (uint8_t) g_event.door;
+            if (g_sent[1] == g_event.air) g_sent[1] = 0;
+            if (strcmp(g_event_owner, g_owner)) g_sent[0] = 255;
+            sent_save();
+        } else if (!g_cloud_abort) {
+            gave_up = 1;
+        }
+        g_cloud_done = 0;
+        g_cloud_busy = 0;
+    }
+    if (!g_owner[0]) return g_cloud_busy;
+    int what = raw * 4 + g_sent[1];
+    if (what != seen) { /* novidade (porta ou desligamento): tenta outra vez */
+        seen = what;
+        waited = gave_up = 0;
+    }
+    int pending = g_sent[1] || (raw >= 0 && raw != g_sent[0]);
+    if (g_cloud_busy) return 1;
+    if (!pending) { waited = gave_up = 0; return 0; }
+    if (g_busy) return 1; /* conversa com o ar: não conta como espera */
+    if (gave_up || ++waited > CLOUD_HOLD_S) return 0;
+    /* só com a leitura confirmada, e nunca durante uma conversa com o ar */
+    if (Main_HasWiFiConnected() && g_door.open >= 0 && g_door.open == raw && cloud_start(raw) != 0)
+        gave_up = 1;
+    return 1;
 }
 
 static void door_second(void)
@@ -410,13 +844,19 @@ static void door_second(void)
     g_touched = 0;
     if (touched || (!configured && --check <= 0)) {
         check = CONFIG_CHECK_S;
-        configured = g_set.di[0] && file_exists("echofi/client.pem") && file_exists("echofi/client.key");
+        configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
     }
     int result = g_air_result;
-    if (result != ECHOFI_AIR_NONE) g_air_result = ECHOFI_AIR_NONE;
-    echofi_door_in_t in = {.open = door_read(), .configured = configured,
+    if (result != ECHOFI_AIR_NONE) {
+        g_air_result = ECHOFI_AIR_NONE;
+        g_sent[1] = result == ECHOFI_AIR_OK ? 1 : 2; /* vai junto no próximo envio */
+        sent_save();
+    }
+    int raw = door_read();
+    int cloud_hold = cloud_second(raw);
+    echofi_door_in_t in = {.open = raw, .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !g_busy,
-                           .keep_awake = g_busy || OTA_GetProgress() != -1,
+                           .keep_awake = g_busy || cloud_hold || OTA_GetProgress() != -1,
                            .touched = touched, .air_result = result};
 #if ECHOFI_BLE
     if (EchoFiBle_Active() || g_btn_busy) in.keep_awake = 1;
@@ -435,6 +875,49 @@ static void door_second(void)
         g_pinDeepSleepWakeUp = out.sleep_s;
         g_bWantPinDeepSleep = true;
     }
+}
+
+/* ---- pilhas ---- */
+/* Liga o divisor só durante a leitura, para não gastar pilha. Chamada apenas pela thread de um
+ * segundo; se o conversor estiver ocupado, fica a leitura anterior. */
+static void battery_read(void)
+{
+#ifdef BATT_EN_PIN
+    if (PIN_GetPinRoleForPinIndex(BATT_EN_PIN) != IOR_None || PIN_GetPinRoleForPinIndex(BATT_ADC_PIN) != IOR_None ||
+        g_pin == BATT_EN_PIN || g_pin == BATT_ADC_PIN) return;
+    HAL_PIN_Setup_Output(BATT_EN_PIN);
+    HAL_PIN_SetOutputValue(BATT_EN_PIN, 1);
+    /* como o firmware original: espera o divisor assentar, até 5 leituras seguidas quase iguais
+     * (11 contagens = 10 mV no pino). Sem assentar em 0,5 s, vale a última. */
+    int raw = -1, prev = -1, sum = 0, same = 0;
+    for (int i = 0; i < 25 && same < 5; i++) {
+        rtos_delay_milliseconds(20);
+        raw = HAL_ADC_Read(BATT_ADC_PIN);
+        if (raw > 0 && prev > 0 && raw - prev <= 11 && prev - raw <= 11) {
+            same++;
+            sum += raw;
+        } else {
+            same = raw > 0;
+            sum = same ? raw : 0;
+        }
+        prev = raw;
+    }
+    HAL_PIN_SetOutputValue(BATT_EN_PIN, 0);
+    if (same == 5) raw = sum / 5;
+    int mv = echofi_battery_mv(raw, saradc_val.low, saradc_val.high);
+    if (mv >= 0) g_batt_mv = mv;
+    else ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: pilhas sem leitura (%d)", raw);
+#endif
+}
+
+static void battery_second(void)
+{
+    static int wait;
+    if (g_sleeping || --wait > 0) return;
+#ifdef BATT_EVERY_S
+    wait = BATT_EVERY_S;
+#endif
+    battery_read();
 }
 
 /* ---- página /echofi e API JSON ---- */
@@ -460,23 +943,24 @@ static int send_page(http_request_t *r)
 
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(768);
+    char *j = malloc(1152);
     if (!j) return json_reply(r, 500, "{}");
     char cfgj[200];
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     heap_note();
-    /* pilhas: sem leitura até o ADC ser conferido no sensor */
-    snprintf(j, 768,
-             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":-1,\"last\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
+    snprintf(j, 1152,
+             "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
-             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"}}",
+             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
+             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"}}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
-             g_last, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
+             g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
              Main_HasWiFiConnected() ? "true" : "false", cfgj,
-             file_exists("echofi/client.pem") ? "true" : "false",
-             file_exists("echofi/client.key") ? "true" : "false",
-             g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text);
+             cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
+             cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
+             g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
+             g_auth ? g_auth->uid : "", g_owner, g_cloud_err);
     json_reply(r, 200, j);
     free(j);
     return 0;
@@ -484,16 +968,9 @@ static int api_state(http_request_t *r)
 
 static int api_scan(http_request_t *r)
 {
-    found_t *f = malloc(6 * sizeof(found_t));
-    char *j = malloc(768);
-    if (!f || !j) { free(f); free(j); return json_reply(r, 500, "{}"); }
-    int n = discover(f, 6, NULL), len = snprintf(j, 768, "{\"found\":[");
-    for (int i = 0; i < n && len < 640; i++)
-        len += snprintf(j + len, 768 - len, "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u,\"name\":\"Ar-condicionado\"}",
-                        i ? "," : "", f[i].di, f[i].ip, (unsigned) f[i].port);
-    snprintf(j + len, 768 - len, "]}");
+    char *j = malloc(1536);
+    if (!j || scan_json("{", j, 1536) < 0) { free(j); return json_reply(r, 500, "{}"); }
     json_reply(r, 200, j);
-    free(f);
     free(j);
     return 0;
 }
@@ -511,7 +988,11 @@ static int echofi_http(http_request_t *r)
             if (n <= 0) return json_reply(r, 400, "{}");
             memcpy(body, r->bodystart, n);
             body[n] = 0;
-            if (echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
+            char owner[ECHOFI_UID_MAX];
+            int has = echofi_owner_from_json(body, owner);
+            if (has < 0 || echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
+            if (has && owner_set(owner) != 0) return json_reply(r, 500, "{}");
+            echofi_led_confirm(&g_led);
             return json_reply(r, 200, "{}");
         }
         if (!strncmp(u, "echofi/api/air/test", 19)) {
@@ -543,11 +1024,6 @@ static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSens
 
 static int g_pull;            /* puxada atual dos pinos sem função: 0 = como o boot deixou, 1 cima, 2 baixo */
 static int g_held_pin = -1;   /* pino sem função que a pessoa segurou para abrir o Bluetooth */
-
-static int is_button(int role)
-{
-    return role == IOR_Button || role == IOR_Button_n || role == IOR_Button_pd || role == IOR_Button_pd_n;
-}
 
 static echofi_pins_t pins_get(void)
 {
@@ -586,6 +1062,9 @@ static uint32_t pins_free(void)
     uint32_t m = 0;
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
         if (((PIN_MASK >> i) & 1) && PIN_GetPinRoleForPinIndex(i) == IOR_None) m |= 1u << i;
+#ifdef LED_PIN
+    m &= ~(1u << LED_PIN); /* o LED não é botão nem ímã */
+#endif
     return m;
 }
 
@@ -628,16 +1107,23 @@ static int ble_get_state(void *ctx, char *out, size_t max)
     echofi_pins_t pins = pins_get();
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
-    int n = snprintf(out, max,
+    int n = 0;
+    for (int short_ = 0; short_ < 2; short_++) { /* não coube: vai sem o texto do teste */
+    n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
                      "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u}",
+                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
+                     "\"battery_mv\":%d,\"battery_pct\":%d,\"cloud_id\":\"%s\",\"owner\":%s}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
                      g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
-                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), file_exists("echofi/client.pem") ? "true" : "false",
-                     file_exists("echofi/client.key") ? "true" : "false",
-                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
-                     file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
+                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
+                     cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
+                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), short_ ? "" : g_test_text,
+                     file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft(),
+                     g_batt_mv, echofi_battery_pct(g_batt_mv),
+                     g_auth ? g_auth->uid : "", g_owner[0] ? "true" : "false");
+    if (n >= 0 && (size_t) n < max) break;
+    }
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
@@ -679,12 +1165,14 @@ static int ble_set_cfg(void *ctx, const char *json)
 {
     (void) ctx;
     echofi_pins_t pins = pins_get();
-    if (echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
+    char owner[ECHOFI_UID_MAX];
+    int has = echofi_owner_from_json(json, owner);
+    if (has < 0 || echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
     /* o app não achou o botão, mas ele foi usado para abrir esta sessão */
     if (pins.btn < 0 && pins.door >= 0 && pins.door != g_held_pin) pins.btn = g_held_pin;
     if (echofi_settings_from_json(&g_set, json) != 0 || !settings_save()) return -1;
     pins_apply(&pins);
-    return 0;
+    return has ? owner_set(owner) : 0;
 }
 
 static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
@@ -699,15 +1187,7 @@ static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
 static int ble_scan(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    found_t *f = malloc(5 * sizeof(found_t));
-    if (!f) return -1;
-    int n = discover(f, 5, NULL), len = snprintf(out, max, "{\"ok\":true,\"found\":[");
-    for (int i = 0; i < n && len + 120 < (int) max; i++)
-        len += snprintf(out + len, max - len, "%s{\"di\":\"%s\",\"ip\":\"%s\",\"port\":%u}", i ? "," : "", f[i].di, f[i].ip,
-                        (unsigned) f[i].port);
-    len += snprintf(out + len, max - len, "]}");
-    free(f);
-    return len < (int) max ? len : -1;
+    return scan_json("{\"ok\":true,", out, max);
 }
 
 static int ble_test(void *ctx)
@@ -726,6 +1206,7 @@ static int ble_save(void *ctx)
         HAL_DisableEnhancedFastConnect(); /* rede nova: sem atalho de canal/chave */
     }
     memset(g_wifi_pass, 0, sizeof g_wifi_pass);
+    echofi_led_confirm(&g_led);
     RESET_ScheduleModuleReset(2); /* salva e reinicia daqui a 2 s (a resposta sai antes) */
     return 0;
 }
@@ -758,23 +1239,6 @@ static void ble_from_button(void)
     if (LFS_WriteFile(BLE_NEXT_FILE, &one, 1, false) < 0) return;
     g_btn_busy = 2;
     RESET_ScheduleModuleReset(1);
-}
-
-extern bool BTN_ShouldInvert(int index); /* new_pins.c */
-
-/* Botão com pino conhecido: 1 apertado, 0 solto. -1 = nenhum pino tem a função Button. */
-static int button_pressed(void)
-{
-    int found = -1;
-    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
-        int role = PIN_GetPinRoleForPinIndex(i);
-        if (is_button(role)) {
-            int v = HAL_PIN_ReadDigitalInput(i);
-            if (BTN_ShouldInvert(i) ? v : !v) return 1;
-            found = 0;
-        }
-    }
-    return found;
 }
 
 /* Segurar o botão ECHOFI_HOLD_S segundos liga o Bluetooth. Sem pino conhecido, vale qualquer pino
@@ -822,8 +1286,8 @@ static void ble_auto(void)
 {
     static int s;
     if (s >= BLE_AUTO_S || ++s < BLE_AUTO_S) return;
-    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !file_exists("echofi/client.pem") ||
-                  !file_exists("echofi/client.key");
+    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !cred_has("echofi/client.pem", echofi_cred_pem) ||
+                  !cred_has("echofi/client.key", echofi_cred_key);
     int asked = file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* vale para um boot só */
     if (g_rebootReason == 0 || (g_rebootReason == 1 && (missing || asked))) ble_start();
@@ -859,10 +1323,49 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
     return CMD_RES_OK;
 }
 
+/* LED azul do sensor de porta (acende em nível 0). Quando acende: ver echofi_led.h. No sono o
+ * pino fica solto, o que também não acende. Não mexe se o pino for o do botão ou o do ímã.
+ * Um timer de 100 ms: o passo de 1 s perderia um toque curto e não faria as piscadas. */
+static beken_timer_t g_led_timer;
+
+static void led_tick(void *arg)
+{
+    (void) arg;
+#ifdef LED_PIN
+    if (g_pin == LED_PIN || PIN_GetPinRoleForPinIndex(LED_PIN) == IOR_Button) return;
+    if (PIN_GetPinRoleForPinIndex(LED_PIN) != IOR_None) PIN_SetPinRoleForPinIndex(LED_PIN, IOR_None);
+    int config = 0;
+#if ECHOFI_BLE
+    config = EchoFiBle_Active();
+#endif
+    int on = echofi_led_step(&g_led, config, button_pressed() == 1, door_read());
+    HAL_PIN_Setup_Output(LED_PIN);
+    HAL_PIN_SetOutputValue(LED_PIN, !on);
+#endif
+}
+
+static void led_init(void)
+{
+    /* 3 = acordou por um pino (ímã ou botão): a mudança já aconteceu, não há como vê-la nas leituras */
+    if (g_rebootReason == 3) echofi_led_blink(&g_led);
+    led_tick(NULL);
+    if (rtos_init_timer(&g_led_timer, ECHOFI_LED_TICK_MS, led_tick, NULL) == kNoErr) rtos_start_timer(&g_led_timer);
+}
+
+/* Depois de ligar ou de salvar (nunca ao acordar do sono): uma piscada quando o Wi-Fi conectar. */
+static void led_wifi_second(void)
+{
+    static int done;
+    if (done || !Main_HasWiFiConnected()) return;
+    done = 1;
+    if (g_rebootReason == 0 || g_rebootReason == 1) echofi_led_confirm(&g_led);
+}
+
 void EchoFi_Init(void)
 {
     settings_load();
     door_init();
+    led_init();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
     CMD_RegisterCommand("EchoFiAirRead", CMD_AirRead, NULL);
 #if ECHOFI_BLE
@@ -880,6 +1383,8 @@ void EchoFi_OnEverySecond(void)
         button_second(); /* antes da porta: botão apertado segura o sono */
     }
 #endif
+    led_wifi_second();
+    battery_second();
     door_second();
 }
 

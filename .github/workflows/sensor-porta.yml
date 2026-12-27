@@ -50,7 +50,9 @@ jobs:
           ./test_logic
           ./test_settings
           ./test_door
+          ./test_led
           ./test_ble_proto
+          ./test_cloud
           printf 'x' > /tmp/p.pem; printf 'y' > /tmp/p.key
           python3 ../tools/echofi_ble.py --sim run get 'pins 1' 'wifi Casa senha12345' 'cfg {"door_pin":8}' 'cert /tmp/p.pem /tmp/p.key' save | tee /tmp/ble.txt
           if grep -q '^{"ok": false' /tmp/ble.txt; then exit 1; fi
@@ -65,3 +67,8 @@ jobs:
           # comando (POST) só contra o ar falso em 127.0.0.1: tem de mandar exatamente um POST
           "$H/test_post" 49154 c.pem c.key
           test "$(grep -c '^POST recebido' fa.log)" = 1
+          # resposta do POST perdida e ar ainda dizendo "On": confere de novo, sem repetir o comando
+          "$H/fake_air" 49155 s.pem s.key on 2 mudo 2>fb.log &
+          sleep 1
+          "$H/test_post" 49155 c.pem c.key
+          test "$(grep -c '^POST recebido' fb.log)" = 1

@@ -70,7 +70,7 @@ int main(void)
 
     /* descoberta OCF: pedido e resposta (token de 8) */
     const uint8_t t8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    n = echofi_ocf_build_discovery(b, sizeof b, 0x0a0b, t8);
+    n = echofi_ocf_build_discovery(b, sizeof b, 0x0a0b, t8, ECHOFI_RT_DOXM);
     CHECK(n == 4 + 8 + 4 + 4 + 15 + 2 && b[0] == 0x58 && b[n - 1] == 0x3c);
     CHECK(memcmp(b + 12 + 1, "oic", 3) == 0);
     uint8_t dr[96]; size_t dl = 0;
@@ -85,6 +85,13 @@ int main(void)
     CHECK(port == 0xc002 && strcmp(di, "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22") == 0);
     for (size_t k = 0; k < dl; k++) (void) echofi_ocf_parse_discovery(dr, k, di, &port);
     CHECK(echofi_ocf_parse_discovery(r, rn, di, &port) == -1); /* resposta de potência não é descoberta */
+
+    /* tipo do aparelho em /oic/d */
+    const char ac[] = "\xbf" "bn" "\x61x" "\x74oic.d.airconditioner" "\xff";
+    const char tv[] = "\xbf" "bn" "\x61x" "\x68oic.d.tv" "\xff";
+    CHECK(echofi_oic_is_ac((const uint8_t *) ac, sizeof ac - 1) == 1);
+    CHECK(echofi_oic_is_ac((const uint8_t *) tv, sizeof tv - 1) == 0);
+    CHECK(echofi_oic_is_ac((const uint8_t *) ac, 10) == 0);
 
     puts(fails ? "COM FALHAS" : "ok");
     return fails != 0;

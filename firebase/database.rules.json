@@ -1,0 +1,87 @@
+{
+  "rules": {
+    "sensores": {
+      "$sensor": {
+        ".read": "auth != null && (auth.uid === $sensor || data.child('dono').val() === auth.uid)",
+        ".write": "auth != null && auth.uid === $sensor",
+        "v": {
+          ".validate": "newData.val() === 1"
+        },
+        "dono": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "porta": {
+          ".validate": "newData.val() === 'aberta' || newData.val() === 'fechada'"
+        },
+        "porta_em": {
+          ".validate": "newData.isNumber()"
+        },
+        "visto_em": {
+          ".validate": "newData.isNumber()"
+        },
+        "bateria_mv": {
+          ".validate": "newData.isNumber()"
+        },
+        "bateria_pct": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+        },
+        "desligou": {
+          ".validate": "newData.val() === 'ok' || newData.val() === 'falhou'"
+        },
+        "desligou_em": {
+          ".validate": "newData.isNumber()"
+        },
+        "ip": {
+          ".validate": "newData.isString() && newData.val().length <= 15"
+        },
+        "aplicado": {
+          ".validate": "newData.isNumber()"
+        },
+        "$outro": {
+          ".validate": false
+        }
+      }
+    },
+    "usuarios": {
+      "$usuario": {
+        ".read": "auth != null && auth.uid === $usuario",
+        ".write": "auth != null && auth.uid === $usuario",
+        "sensores": {
+          "$sensor": {
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "$outro": {
+          ".validate": false
+        }
+      }
+    },
+    "ajustes": {
+      "$sensor": {
+        ".read": "(auth != null && auth.uid === $sensor) || (auth != null && root.child('sensores').child($sensor).child('dono').val() === auth.uid)",
+        ".write": "auth != null && root.child('sensores').child($sensor).child('dono').val() === auth.uid",
+        "versao": {
+          ".validate": "newData.isNumber()"
+        },
+        "di": {
+          ".validate": "newData.isString() && newData.val().matches(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/)"
+        },
+        "wait_s": {
+          ".validate": "newData.isNumber() && newData.val() >= 30 && newData.val() <= 3600"
+        },
+        "retry_s": {
+          ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 600"
+        },
+        "max_tries": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
+        },
+        "atualizar": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$outro": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

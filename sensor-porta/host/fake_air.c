@@ -2,7 +2,8 @@
  * (ECDHE-ECDSA-AES128-GCM-SHA256) que responde GET /oic/d e GET /power/vs/0.
  * Exige certificado de cliente, como o ar. Só para testes de bancada.
  *
- *   fake_air <porta> <server.pem> <server.key> [on|off]                  */
+ *   fake_air <porta> <server.pem> <server.key> [on|off] [n] [mudo]
+ * n = depois do POST, ainda responde "On" nas próximas n leituras; mudo = não responde o POST. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,8 @@
 
 #define DI "e296de9c-34bf-e69a-6e16-e728c87fef44"
 
+static int g_stale, g_left, g_mute;
+
 static size_t reply(uint8_t *o, const uint8_t *rq, size_t n, int *pon)
 {
     int on = *pon;
@@ -29,6 +32,8 @@ static size_t reply(uint8_t *o, const uint8_t *rq, size_t n, int *pon)
             if (rq[i] == 0x63 && rq[i + 1] == 'O' && rq[i + 2] == 'f') *pon = 0;
         }
         fprintf(stderr, "POST recebido -> ar %s\n", *pon ? "ligado" : "desligado");
+        g_left = g_stale;
+        if (g_mute) return 0;
         o[k++] = 0x44; o[k++] = rq[2]; o[k++] = rq[3];
         memcpy(o + k, rq + 4, tkl); k += tkl;
         return k;
@@ -45,6 +50,7 @@ static size_t reply(uint8_t *o, const uint8_t *rq, size_t n, int *pon)
         if (i + 4 < n && memcmp(rq + i, "power", 5) == 0) is_p = 1;
     }
     if (is_p) {
+        if (g_left > 0) { g_left--; on = 1; }
         o[k++] = 0x76; memcpy(o + k, "x.com.samsung.da.power", 22); k += 22;
         if (on) { o[k++] = 0x62; memcpy(o + k, "On", 2); k += 2; }
         else    { o[k++] = 0x63; memcpy(o + k, "Off", 3); k += 3; }
@@ -61,6 +67,9 @@ int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "uso: %s <porta> <server.pem> <server.key> [on|off]\n", argv[0]); return 1; }
     int on = !(argc > 4 && strcmp(argv[4], "off") == 0);
+
+    g_stale = argc > 5 ? atoi(argv[5]) : 0;
+    g_mute = argc > 6 && !strcmp(argv[6], "mudo");
 
     mbedtls_net_context lis, cli;
     mbedtls_ssl_context ssl;
@@ -96,7 +105,7 @@ int main(int argc, char **argv)
         mbedtls_ssl_set_bio(&ssl, &cli, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
         static mbedtls_timing_delay_context td;
         mbedtls_ssl_set_timer_cb(&ssl, &td, mbedtls_timing_set_delay, mbedtls_timing_get_delay);
-        mbedtls_ssl_conf_read_timeout(&conf, 3000);
+        mbedtls_ssl_conf_read_timeout(&conf, 20000); /* o sensor espera 4 s por uma resposta que se perdeu */
         while ((r = mbedtls_ssl_handshake(&ssl)) == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {}
         if (r) { fprintf(stderr, "handshake falhou -0x%04x\n", (unsigned) -r); continue; }
         if (mbedtls_ssl_get_peer_cert(&ssl) == NULL) { fprintf(stderr, "cliente sem certificado: recusado\n"); continue; }
@@ -105,7 +114,7 @@ int main(int argc, char **argv)
         int n;
         while ((n = mbedtls_ssl_read(&ssl, rq, sizeof rq)) > 0) {
             size_t k = reply(rs, rq, (size_t) n, &on);
-            mbedtls_ssl_write(&ssl, rs, k);
+            if (k) mbedtls_ssl_write(&ssl, rs, k);
         }
     }
 }

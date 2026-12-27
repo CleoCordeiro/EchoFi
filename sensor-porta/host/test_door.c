@@ -103,20 +103,24 @@ int main(void)
         CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == (k < 3 ? 60u : 0u));
     }
 
-    /* ligou com as pilhas: 10 min acordado; a regra vale acordado também */
+    /* ligou com as pilhas, porta aberta: 2 min acordado e dorme só o que falta */
     fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
-    n = run(400);
-    CHECK(n == 182 && out.what == ECHOFI_DO_AIR_OFF);
+    CHECK(run(400) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - (ECHOFI_BOOT_S - 2));
+
+    /* com a página em uso fica acordado, e a regra vale assim mesmo */
+    fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
+    in.touched = 1;
+    CHECK(run(400) == 182 && out.what == ECHOFI_DO_AIR_OFF);
     in.air_result = ECHOFI_AIR_OK;
     CHECK(sec() == ECHOFI_DO_NOTHING);
     in.air_result = ECHOFI_AIR_NONE;
-    CHECK(run(600) == ECHOFI_WINDOW_S - 183 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
+    CHECK(run(600) == ECHOFI_WINDOW_S + 1 - 183 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
-    /* a janela acaba no meio da contagem: dorme só o que falta */
+    /* ligou fechada e abriu dentro da janela */
     fresh(0); boot(ECHOFI_WAKE_BOOT, 1);
-    CHECK(run(500) == 501);
+    CHECK(run(50) == 51);
     in.open = 1;
-    CHECK(run(200) == 100 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - 98);
+    CHECK(run(200) == ECHOFI_BOOT_S - 50 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 180 - (ECHOFI_BOOT_S - 52));
 
     /* usar a página segura acordado; teste/Bluetooth/atualização também */
     fresh(0); boot(ECHOFI_WAKE_MAGNET, 0);
@@ -127,10 +131,15 @@ int main(void)
     in.keep_awake = 1;
     CHECK(run(50) == 51);
 
-    /* sem configurar: não dorme e não manda nada; sem pino: idem */
-    fresh(1); boot(ECHOFI_WAKE_BOOT, 0);
+    /* sem configurar: dorme sem timer (só ímã ou botão) e não manda nada */
+    fresh(1); boot(ECHOFI_WAKE_MAGNET, 0);
     in.configured = 0;
-    CHECK(run(2000) == 2001);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
+    fresh(1); boot(ECHOFI_WAKE_BOOT, 1);
+    in.configured = 0;
+    CHECK(run(500) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
+
+    /* sem pino do ímã: não dorme */
     fresh(-1); boot(ECHOFI_WAKE_BOOT, 0);
     CHECK(run(2000) == 2001 && d.open == -1);
 
