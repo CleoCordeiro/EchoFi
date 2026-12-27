@@ -6,8 +6,10 @@
  * Porta: lê o ímã, dorme entre eventos e desliga o ar pela regra de echofi_logic (porta ainda
  * aberta depois de wait_s). Inicia sozinho quando há um pino com papel DoorSensorWithDeepSleep;
  * sem esse pino, `startDriver EchoFi` só abre a página.
- * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS
- * (a página envia pelo /api/lfs/ do OpenBeken).
+ * Certificado do ar: echofi/client.pem e echofi/client.key no LittleFS (a página envia pelo
+ * /api/lfs/ do OpenBeken); sem eles, a cópia embutida na compilação local, se houver
+ * (ECHOFI_CERT_DIR no build.sh).
+ * De fábrica (BK7238): ímã no P22 com puxada para cima e botão no P14.
  * O único POST ao ar é o de desligar, em air_off_task. */
 #include "../../new_common.h"
 #include "../../new_pins.h"
@@ -32,12 +34,15 @@
 #include "echofi_settings.h"
 #if PLATFORM_BK7238
 #define LED_PIN 15
+#define DOOR_PIN_FACTORY 22
+#define BTN_PIN_FACTORY 14
 #endif
 #if ECHOFI_BLE
 #include "echofi_ble.h"
 #include "../../littlefs/our_lfs.h"
 #endif
 #include "echofi_web.h" /* gerado pelo build.sh a partir de web/index.html */
+#include "echofi_cred.h" /* gerado pelo build.sh; vazio sem ECHOFI_CERT_DIR */
 
 /* ---- entropia: o gerador aleatório do chip (bk_rand), não srand(tempo) ---- */
 extern int bk_rand(void);
@@ -117,6 +122,23 @@ static int file_exists(const char *name)
     if (!b) return 0;
     free(b);
     return 1;
+}
+
+/* Certificado e chave do ar. O arquivo no LittleFS (página ou Bluetooth) vale mais que a cópia
+ * embutida, que fica só na memória do programa: não é copiada para o LittleFS. */
+static byte *cred_read(const char *name, const char *built_in)
+{
+    byte *b = LFS_ReadFile(name);
+    if (b || !built_in[0]) return b;
+    size_t n = strlen(built_in) + 1;
+    b = malloc(n);
+    if (b) memcpy(b, built_in, n);
+    return b;
+}
+
+static int cred_has(const char *name, const char *built_in)
+{
+    return built_in[0] || file_exists(name);
 }
 
 /* ---- descoberta OCF (multicast + varredura unicast da /24), só leitura ---- */
@@ -295,8 +317,8 @@ static void air_read_task(beken_thread_arg_t arg)
 {
     (void) arg;
     size_t h0 = xPortGetFreeHeapSize();
-    byte *cert = LFS_ReadFile("echofi/client.pem");
-    byte *key = LFS_ReadFile("echofi/client.key");
+    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
+    byte *key = cred_read("echofi/client.key", echofi_cred_key);
     if (!cert || !key) {
         test_set("faltam client.pem e client.key");
         goto out;
@@ -406,8 +428,8 @@ static void air_off_task(beken_thread_arg_t arg)
 {
     (void) arg;
     int result = ECHOFI_AIR_FAIL;
-    byte *cert = LFS_ReadFile("echofi/client.pem");
-    byte *key = LFS_ReadFile("echofi/client.key");
+    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
+    byte *key = cred_read("echofi/client.key", echofi_cred_key);
     for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2; k++) {
         if (k == 1) {
             echofi_found_t f;
@@ -450,8 +472,33 @@ static void start_air_off(void)
     }
 }
 
+/* Pinos de fábrica: só preenche o que falta. Não troca pino escolhido pela página ou pelo
+ * Bluetooth, nem toma um pino que já tem outra função. */
+static void factory_pins(void)
+{
+#ifdef DOOR_PIN_FACTORY
+    int door = 0, btn = 0, changed = 0;
+    for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+        int r = PIN_GetPinRoleForPinIndex(i);
+        door |= r == IOR_DoorSensorWithDeepSleep || r == IOR_DoorSensorWithDeepSleep_NoPup ||
+                r == IOR_DoorSensorWithDeepSleep_pd;
+        btn |= r == IOR_Button || r == IOR_Button_n || r == IOR_Button_pd || r == IOR_Button_pd_n;
+    }
+    if (!door && PIN_GetPinRoleForPinIndex(DOOR_PIN_FACTORY) == IOR_None) {
+        PIN_SetPinRoleForPinIndex(DOOR_PIN_FACTORY, IOR_DoorSensorWithDeepSleep);
+        changed = 1;
+    }
+    if (!btn && PIN_GetPinRoleForPinIndex(BTN_PIN_FACTORY) == IOR_None) {
+        PIN_SetPinRoleForPinIndex(BTN_PIN_FACTORY, IOR_Button);
+        changed = 1;
+    }
+    if (changed) CFG_Save_SetupTimer();
+#endif
+}
+
 static void door_init(void)
 {
+    factory_pins();
     door_pin_setup();
     byte *b = LFS_ReadFile(DOOR_FILE);
     if (b) { /* sempre gravado com 2 bytes */
@@ -481,7 +528,7 @@ static void door_second(void)
     g_touched = 0;
     if (touched || (!configured && --check <= 0)) {
         check = CONFIG_CHECK_S;
-        configured = g_set.di[0] && file_exists("echofi/client.pem") && file_exists("echofi/client.key");
+        configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
     }
     int result = g_air_result;
     if (result != ECHOFI_AIR_NONE) g_air_result = ECHOFI_AIR_NONE;
@@ -545,8 +592,8 @@ static int api_state(http_request_t *r)
              g_last, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
              Main_HasWiFiConnected() ? "true" : "false", cfgj,
-             file_exists("echofi/client.pem") ? "true" : "false",
-             file_exists("echofi/client.key") ? "true" : "false",
+             cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
+             cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
              g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text);
     json_reply(r, 200, j);
     free(j);
@@ -701,8 +748,8 @@ static int ble_get_state(void *ctx, char *out, size_t max)
                      "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
                      g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
-                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), file_exists("echofi/client.pem") ? "true" : "false",
-                     file_exists("echofi/client.key") ? "true" : "false",
+                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
+                     cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
                      g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
                      file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft());
     return (n < 0 || (size_t) n >= max) ? -1 : n;
@@ -881,8 +928,8 @@ static void ble_auto(void)
 {
     static int s;
     if (s >= BLE_AUTO_S || ++s < BLE_AUTO_S) return;
-    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !file_exists("echofi/client.pem") ||
-                  !file_exists("echofi/client.key");
+    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !cred_has("echofi/client.pem", echofi_cred_pem) ||
+                  !cred_has("echofi/client.key", echofi_cred_key);
     int asked = file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* vale para um boot só */
     if (g_rebootReason == 0 || (g_rebootReason == 1 && (missing || asked))) ble_start();

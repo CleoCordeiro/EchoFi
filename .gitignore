@@ -19,3 +19,7 @@ sensor-porta/host/test_logic
 sensor-porta/host/test_settings
 sensor-porta/host/test_post
 sensor-porta/host/test_door
+
+# Sensor de porta: fontes baixados e saídas (as -com-chave contêm a chave do ar)
+sensor-porta/work/
+sensor-porta/out/
