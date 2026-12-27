@@ -255,7 +255,7 @@ rm -rf "output/$MODE"
 if [ "$CHIP" = bk7231n ]; then
   make -j"$(nproc)" OpenBK7231N OBK_VARIANT="$VARIANT" APP_VERSION="$MODE"
   P="output/$MODE/OpenBK7231N"
-  cp "$P"_"$MODE".{bin,map,axf} "$P"_QIO_"$MODE".bin "$P"_UA_"$MODE".bin "$OUT/"
+  cp "$P"_"$MODE".{bin,map,axf} "$P"_QIO_"$MODE".bin "$P"_UA_"$MODE".bin "$P"_"$MODE".rbl "$OUT/"
   QIO="$OUT/OpenBK7231N_QIO_$MODE.bin"; ELF="$OUT/OpenBK7231N_$MODE.axf"; APPBIN="$OUT/OpenBK7231N_$MODE.bin"
   SIZE="$SRC/sdk/OpenBK7231N/platforms/bk7231n/toolchain/gcc-arm-none-eabi-4_9-2015q1/bin/arm-none-eabi-size"
 else
@@ -267,5 +267,12 @@ else
   cp sdk/beken_freertos_sdk/out/bk7231_bsp.elf "$OUT/OpenBK7238_$MODE.elf"
   QIO="$OUT/OpenBK7238_QIO_$MODE.bin"; ELF="$OUT/OpenBK7238_$MODE.elf"; APPBIN="$OUT/OpenBK7238_$MODE.bin"
   SIZE="$SRC/sdk/beken_freertos_sdk/toolchain/arm-none-eabi/bin/arm-none-eabi-size"
+fi
+# arquivo da OTA (/ota e POST /api/ota): o bootloader só aceita o pacote RBL
+RBL="${APPBIN%.bin}.rbl"
+[ "$(head -c 4 "$RBL" | od -An -tx1 | tr -d ' \n')" = 52424c00 ] || { echo "$RBL não é um pacote RBL" >&2; exit 1; }
+# BK7238: a OTA começa em 0x132000 e o LittleFS em 0x1D8000; passar disso apagaria os arquivos (só o lean, que é o que usamos)
+if [ "$CHIP-$MODE" = bk7238-lean ] && [ "$(wc -c < "$RBL")" -gt $((0x1D8000 - 0x132000)) ]; then
+  echo "$RBL não cabe antes do LittleFS" >&2; exit 1
 fi
 "$HERE/tools/size_report.sh" "$SIZE" "$ELF" "$APPBIN" "$QIO" | tee "$OUT/tamanho.txt"
