@@ -11,6 +11,7 @@
 #ifndef ECHOFI_BLE_PROTO_H
 #define ECHOFI_BLE_PROTO_H
 
+#include "echofi_text.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -108,6 +109,6 @@ void efb_sha256(const uint8_t *d, size_t n, uint8_t out[32]);
 void efb_hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32]);
 
 uint32_t efb_crc32(const uint8_t *d, size_t n); /* mesmo CRC32 do zlib */
-size_t efb_json_escape(char *dst, size_t max, const char *src); /* "..." sem as aspas; devolve o tamanho */
+
 
 #endif

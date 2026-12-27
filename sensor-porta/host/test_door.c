@@ -189,6 +189,13 @@ int main(void)
     in.configured = 0;
     CHECK(run(500) == ECHOFI_BOOT_S && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0);
 
+    /* a porta mudou entre decidir dormir e o sono: o despertar de 1 s não é prazo vencido */
+    CHECK(echofi_door_wake(4, 0) == ECHOFI_WAKE_TIMER && echofi_door_wake(3, 0) == ECHOFI_WAKE_MAGNET);
+    CHECK(echofi_door_wake(0, 0) == ECHOFI_WAKE_BOOT && echofi_door_wake(1, 1) == ECHOFI_WAKE_BOOT);
+    CHECK(echofi_door_wake(4, 1) == ECHOFI_WAKE_MAGNET);
+    fresh(1); boot(echofi_door_wake(4, 1), 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == rule.wait_s);
+
     /* sem pino do ímã: não dorme */
     fresh(-1); boot(ECHOFI_WAKE_BOOT, 0);
     CHECK(run(2000) == 2001 && d.open == -1);

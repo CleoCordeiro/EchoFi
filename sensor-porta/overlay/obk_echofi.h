@@ -68,6 +68,7 @@
 #undef ENABLE_HTTP_FLAGS
 #undef ENABLE_HTTP_PING
 #undef ENABLE_PING_WATCHDOG
+#undef ENABLE_HTTP_OVERRIDE /* serviria qualquer arquivo do LittleFS pela URL */
 /* o build.sh usa isto para tirar rotas HTTP/REST do OpenBeken */
 #define ECHOFI_LEAN_WEB							1
 #define ECHOFI_LOG_LEVEL 2

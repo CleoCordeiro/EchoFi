@@ -197,7 +197,7 @@ def http_routes(s):
 patch(root + "/src/httpserver/new_http.c", http_routes)
 
 def rest_routes(s):
-    # fica: GET/POST api/lfs/ (certificado), POST api/ota e api/reboot. O resto da API sai.
+    # fica: GET/POST api/lfs/ (só os arquivos da lista do EchoFi), POST api/ota e api/reboot.
     def wrap(s, start, nth=0):
         i = -1
         for _ in range(nth + 1):
@@ -219,6 +219,15 @@ def rest_routes(s):
     tail = wrap(tail, '\tif (!strncmp(request->url, "api/flash/", 10)) {')
     tail = wrap(tail, '\tif (!strcmp(request->url, "api/cmnd")) {')
     tail = wrap(tail, '\tif (!strcmp(request->url, "api/fsblock")) {')
+    # a rota de arquivos do OpenBeken entrega a chave do ar sem senha: passa pela lista do driver
+    for name, part, write in (("http_rest_get_lfs_file", "mid", 0), ("http_rest_post_lfs_file", "tail", 1)):
+        old = "\t\treturn %s(request);\n" % name
+        new = ("#if ECHOFI_LEAN_WEB\n\t\textern int EchoFi_FileRequest(http_request_t *r, int write);\n"
+               "\t\treturn EchoFi_FileRequest(request, %d);\n#else\n%s#endif\n" % (write, old))
+        block = mid if part == "mid" else tail
+        assert block.count(old) == 1, name
+        if part == "mid": mid = mid.replace(old, new, 1)
+        else: tail = tail.replace(old, new, 1)
     return head + mid + tail
 patch(root + "/src/httpserver/rest_interface.c", rest_routes)
 
@@ -231,9 +240,13 @@ def home(s):
 patch(root + "/src/httpserver/http_fns.c", home)
 
 def routes2(s):
-    pat = '\tif (http_checkUrlBase(urlStr, "ota_exec"))\n\t\treturn http_fn_ota_exec(request);\n'
-    assert pat in s
-    return s.replace(pat, "#if !ECHOFI_LEAN_WEB\n" + pat + "#endif\n", 1)
+    # ota_exec baixa de uma URL; cmd_tool e startup_command rodam qualquer comando sem senha
+    # (inclusive lfs_format). Os comandos continuam na serial.
+    for name in ("ota_exec", "cmd_tool", "startup_command"):
+        pat = '\tif (http_checkUrlBase(urlStr, "%s"))\n\t\treturn http_fn_%s(request);\n' % (name, name)
+        assert pat in s, pat
+        s = s.replace(pat, "#if !ECHOFI_LEAN_WEB\n" + pat + "#endif\n", 1)
+    return s
 patch(root + "/src/httpserver/new_http.c", routes2)
 
 def init_calls(s):
@@ -269,6 +282,40 @@ def lfs_inline(s):
     assert s.count(a) == 1, "our_lfs.c mudou: cache do LittleFS"
     return s.replace(a, ".cache_size = 512,", 1)
 patch(root + "/src/littlefs/our_lfs.c", lfs_inline)
+
+def lfs_lock(s):
+    # várias tarefas gravam (1 s, HTTP, Bluetooth, ar): sem trava o LittleFS corrompe. Não muda o
+    # formato gravado. lfs.h precisa da definição antes das estruturas, para lfs.c e para quem inclui.
+    a = "#define LFS_H\n"
+    assert s.count(a) == 1, "lfs.h mudou"
+    return s.replace(a, a + "#define LFS_THREADSAFE\n", 1)
+patch(root + "/src/littlefs/lfs.h", lfs_lock)
+
+def lfs_mutex(s):
+    a = "// configuration of the filesystem is provided by this struct\n"
+    assert s.count(a) == 1
+    s = s.replace(a, "#if PLATFORM_BEKEN\n#include \"semphr.h\"\n"
+        "static SemaphoreHandle_t g_lfs_lock;\n"
+        "static int lfs_diskio_lock(const struct lfs_config *c) { xSemaphoreTake(g_lfs_lock, portMAX_DELAY); return 0; }\n"
+        "static int lfs_diskio_unlock(const struct lfs_config *c) { xSemaphoreGive(g_lfs_lock); return 0; }\n"
+        "#endif\n\n" + a, 1)
+    a = "#if PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW\n    .lock = lfs_diskio_lock,"
+    assert s.count(a) == 1
+    s = s.replace(a, a.replace("PLATFORM_BL_NEW", "PLATFORM_BL_NEW || PLATFORM_BEKEN"), 1)
+    a = "        int err = lfs_mount(&lfs, &cfg);\n"
+    assert s.count(a) == 1
+    return s.replace(a, "#if PLATFORM_BEKEN\n        if (!g_lfs_lock) g_lfs_lock = xSemaphoreCreateMutex();\n#endif\n" + a, 1)
+patch(root + "/src/littlefs/our_lfs.c", lfs_mutex)
+
+def sleep_check(s):
+    # a porta pode mudar entre a decisão de dormir e o sono: o driver confere de novo, já com a
+    # borda do despertar escolhida
+    a = '\taddLogAdv(LOG_INFO, LOG_FEATURE_GENERAL, "Index map: %i, edge: %i"'
+    f = s.index("void PINS_BeginDeepSleepWithPinWakeUp(")
+    i = s.index(a, f)
+    return s[:i] + ("#if ENABLE_DRIVER_ECHOFI\n\textern unsigned EchoFi_SleepCheck(unsigned sleep_s);\n"
+                    "\twakeUpTime = EchoFi_SleepCheck(wakeUpTime);\n#endif\n") + s[i:]
+patch(root + "/src/new_pins.c", sleep_check)
 
 def wifi_fast(s):
     # reconexão rápida (canal+BSSID+PSK guardados: sem varredura nem PBKDF2). Se o roteador

@@ -57,6 +57,11 @@ typedef struct {
     uint32_t counting; /* WAIT: o tempo da regra com que a contagem começou */
 } echofi_door_t;
 
+/* Motivo do despertar para a regra. reason = g_rebootReason (3 = pino, 4 = relógio). moved = a porta
+ * mudou entre a decisão de dormir e o sono, e o sensor marcou 1 s no relógio só para reavaliar:
+ * vale como mudança do ímã, nunca como prazo vencido. */
+echofi_wake_t echofi_door_wake(int reason, int moved);
+
 /* window: 1 = ligou ou reiniciou por pedido, fica acordado ECHOFI_BOOT_S. */
 void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
                        echofi_wake_t wake, int window);

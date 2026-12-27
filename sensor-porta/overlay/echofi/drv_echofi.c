@@ -39,6 +39,8 @@
 #include "echofi_hold.h"
 #include "echofi_led.h"
 #include "echofi_settings.h"
+#include "echofi_storage.h"
+#include "echofi_text.h"
 #if PLATFORM_BK7238
 #define LED_PIN 15
 #define DOOR_PIN_FACTORY 22
@@ -68,6 +70,9 @@ int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t 
     *olen = len;
     return 0;
 }
+
+/* echofi_ota_hal.inc: há uma atualização sendo recebida */
+extern int echofi_ota_active(void);
 
 static uint32_t millis_(void) { return (uint32_t) (xTaskGetTickCount() * portTICK_PERIOD_MS); }
 
@@ -101,7 +106,8 @@ static void air_log(const char *m, int code)
 
 /* ---- configuração e estado ---- */
 #define CONFIG_FILE "echofi_config.json"
-static echofi_settings_t g_set;
+static echofi_settings_t g_set; /* trocado só por settings_update; fora da tarefa de 1 s, ler com settings_get */
+static SemaphoreHandle_t g_set_lock;
 static echofi_led_t g_led; /* a página e o Bluetooth pedem a piscada de confirmação */
 static char g_test_text[112];
 static volatile int g_test_state; /* 0 parado, 1 rodando, 2 pronto */
@@ -124,19 +130,9 @@ static struct { uint32_t n, total_ms, max_ms, last_ms, off, fail; } g_checks;
 
 static void diag_load(void)
 {
-    byte *b = LFS_ReadFile(DIAG_FILE);
-    if (b) { /* sempre gravado inteiro */
-        memcpy(&g_diag, b, sizeof g_diag);
-        free(b);
-    }
+    echofi_storage_read_exact(DIAG_FILE, &g_diag, sizeof g_diag); /* de outro tamanho: começa do zero */
     g_diag.wakes++;
-    lfs_file_t f;
-    memset(&f, 0, sizeof f);
-    if (lfs_present() && lfs_file_open(&lfs, &f, CHECKS_FILE, LFS_O_RDONLY) >= 0) {
-        if (lfs_file_read(&lfs, &f, &g_checks, sizeof g_checks) != sizeof g_checks)
-            memset(&g_checks, 0, sizeof g_checks);
-        lfs_file_close(&lfs, &f);
-    }
+    echofi_storage_read_exact(CHECKS_FILE, &g_checks, sizeof g_checks);
 }
 
 static void heap_note(void)
@@ -155,20 +151,6 @@ static void settings_load(void)
     }
 }
 
-/* Grava sem remover antes: o LittleFS só troca o conteúdo ao fechar, então falta de espaço ou queda
- * de energia deixam o arquivo antigo. Até 512 B o arquivo fica junto do diretório, sem ocupar bloco. */
-static int save_small(const char *name, const void *data, int len)
-{
-    lfs_file_t f;
-    init_lfs(1);
-    if (!lfs_present()) return -1;
-    memset(&f, 0, sizeof f);
-    if (lfs_file_open(&lfs, &f, name, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC) < 0) return -1;
-    int w = lfs_file_write(&lfs, &f, data, len);
-    int c = lfs_file_close(&lfs, &f);
-    return w == len && c >= 0 ? 0 : -1;
-}
-
 /* Firmware anterior (cache de 16 B) deixava cada um destes num bloco de 4 KB. Regravar libera o bloco. */
 static void shrink_file(const char *name)
 {
@@ -176,16 +158,42 @@ static void shrink_file(const char *name)
     if (!lfs_present() || lfs_stat(&lfs, name, &info) < 0 || info.size <= 16 || info.size > 512) return;
     byte *b = LFS_ReadFile(name);
     if (!b) return;
-    if (save_small(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não regravou %s", name);
+    if (echofi_storage_write(name, b, (int) info.size) != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não regravou %s", name);
     free(b);
 }
 
-static int settings_save(void)
+static echofi_settings_t settings_get(void)
 {
-    char j[200];
-    int n = echofi_settings_to_json(&g_set, j, sizeof j);
-    return n > 0 && save_small(CONFIG_FILE, j, n) == 0;
+    xSemaphoreTake(g_set_lock, portMAX_DELAY);
+    echofi_settings_t s = g_set;
+    xSemaphoreGive(g_set_lock);
+    return s;
 }
+
+enum { SETTINGS_OK = 0, SETTINGS_EINVAL = -1, SETTINGS_EWRITE = -2 };
+typedef int (*settings_edit_t)(echofi_settings_t *s, const void *ctx); /* 0 = aceitar */
+
+/* Muda uma cópia, grava e só depois troca os ajustes em uso, sem outra tarefa no meio. */
+static int settings_update(settings_edit_t edit, const void *ctx)
+{
+    xSemaphoreTake(g_set_lock, portMAX_DELAY);
+    echofi_settings_t s = g_set;
+    int r = SETTINGS_EINVAL;
+    if (edit(&s, ctx) == 0) {
+        char j[200];
+        int n = echofi_settings_to_json(&s, j, sizeof j);
+        r = SETTINGS_EWRITE;
+        if (n > 0 && echofi_storage_write(CONFIG_FILE, j, n) == 0) {
+            g_set = s;
+            r = SETTINGS_OK;
+        }
+    }
+    xSemaphoreGive(g_set_lock);
+    return r;
+}
+
+static int edit_json(echofi_settings_t *s, const void *json) { return echofi_settings_from_json(s, json); }
+static int edit_remote(echofi_settings_t *s, const void *json) { return echofi_settings_from_remote(s, json); }
 
 static int file_exists(const char *name)
 {
@@ -332,7 +340,7 @@ static int scan_json(const char *head, char *out, size_t max)
     echofi_found_t *f = malloc(FOUND_MAX * sizeof *f);
     if (!f) return -1;
     int n = only_ac(f, discover(f, FOUND_MAX, NULL));
-    byte *names = LFS_ReadFile("echofi/nomes.json");
+    byte *names = LFS_ReadFile(ECHOFI_NAMES_FILE);
     int len = echofi_found_to_json(f, n, (const char *) names, head, out, max);
     free(names);
     free(f);
@@ -340,9 +348,21 @@ static int scan_json(const char *head, char *out, size_t max)
 }
 
 /* ---- leitura do ar (tarefa própria: pilha grande) ---- */
-static char t_ip[16];
-static int t_port;
-static char t_di[37];
+/* O pedido em curso. Só quem conseguiu a vez em air_claim() escreve aqui e em g_air. */
+static struct { char ip[16]; int port; char di[37]; } g_req;
+/* endereço novo do ar, achado pela busca do desligamento */
+static struct { char ip[16]; int port; char di[37]; } g_found;
+
+/* Uma conversa com o ar por vez: testa e marca sem outra tarefa no meio. 1 = a vez é sua. */
+static int air_claim(void)
+{
+    GLOBAL_INT_DECLARATION();
+    GLOBAL_INT_DISABLE();
+    int got = !g_busy;
+    g_busy = 1;
+    GLOBAL_INT_RESTORE();
+    return got;
+}
 
 static void test_set(const char *fmt, ...)
 {
@@ -350,6 +370,7 @@ static void test_set(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(g_test_text, sizeof g_test_text, fmt, ap);
     va_end(ap);
+    echofi_utf8_trim(g_test_text);
 }
 
 /* Conversa com o ar: uma por vez (g_busy). Grande, por isso fora da pilha. */
@@ -371,15 +392,17 @@ static void err_set(const char *step, int code)
 
 static void err_save(void)
 {
-    if (g_err[0]) LFS_WriteFile(ERR_FILE, (const byte *) g_err, (int) strlen(g_err), false);
-    else if (file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
+    if (g_err[0]) {
+        if (echofi_storage_write(ERR_FILE, g_err, (int) strlen(g_err)) != 0)
+            ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", ERR_FILE);
+    } else if (file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
 }
 
-/* Handshake com t_ip:t_port. 0 = ok, -1 = socket, -2 = DTLS (ver g_air.step e g_air.code). */
+/* Handshake com g_req.ip:port. 0 = ok, -1 = socket, -2 = DTLS (ver g_air.step e g_air.code). */
 static int air_connect(const char *cert, const char *key)
 {
-    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(t_port)};
-    a.sin_addr.s_addr = inet_addr(t_ip);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(g_req.port)};
+    a.sin_addr.s_addr = inet_addr(g_req.ip);
     g_air.step = "socket UDP";
     g_air.code = 0;
     g_air_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -410,23 +433,23 @@ static void air_read_task(beken_thread_arg_t arg)
 {
     (void) arg;
     size_t h0 = xPortGetFreeHeapSize();
-    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
-    byte *key = cred_read("echofi/client.key", echofi_cred_key);
+    byte *cert = cred_read(ECHOFI_CERT_FILE, echofi_cred_pem);
+    byte *key = cred_read(ECHOFI_KEY_FILE, echofi_cred_key);
     if (!cert || !key) {
         test_set("faltam client.pem e client.key");
         goto out;
     }
-    if (!t_ip[0]) { /* sem IP guardado: acha pelo di */
+    if (!g_req.ip[0]) { /* sem IP guardado: acha pelo di */
         echofi_found_t f;
-        if (discover(&f, 1, t_di)) { strcpy(t_ip, f.ip); t_port = f.port; }
-        if (!t_ip[0]) { test_set("ar com esse di não apareceu na rede"); goto out; }
+        if (discover(&f, 1, g_req.di)) { strcpy(g_req.ip, f.ip); g_req.port = f.port; }
+        if (!g_req.ip[0]) { test_set("ar com esse di não apareceu na rede"); goto out; }
     }
     uint32_t t0 = millis_();
     int e = air_connect((const char *) cert, (const char *) key);
     if (e != 0) {
         err_set(g_air.step, g_air.code);
         if (e == -2) test_set("handshake DTLS falhou: %s", g_err);
-        else test_set("socket UDP para %s:%d falhou", t_ip, t_port);
+        else test_set("socket UDP para %s:%d falhou", g_req.ip, g_req.port);
         goto out;
     }
     heap_note();
@@ -437,7 +460,7 @@ static void air_read_task(beken_thread_arg_t arg)
     if (info != 0 || p < 0) err_set(g_air.step, g_air.code);
     else err_set(NULL, 0);
     air_disconnect();
-    int match = info == 0 && (t_di[0] == 0 || !strcmp(di, t_di));
+    int match = info == 0 && (g_req.di[0] == 0 || !strcmp(di, g_req.di));
     test_set("handshake %u ms · %s · %s", (unsigned) (millis_() - t0),
              info != 0 ? "/oic/d falhou" : (match ? "di confere" : "ATENÇÃO: di diferente, é outro ar"),
              p < 0 ? g_err : (p ? "ar ligado" : "ar desligado"));
@@ -455,13 +478,10 @@ out:
 
 static int start_air_read(const char *ip, int port, const char *di)
 {
-    if (g_busy) return -1;
-    strncpy(t_ip, ip, sizeof t_ip - 1);
-    t_ip[sizeof t_ip - 1] = 0;
-    strncpy(t_di, di, sizeof t_di - 1);
-    t_di[sizeof t_di - 1] = 0;
-    t_port = port;
-    g_busy = 1;
+    if (!air_claim()) return -1;
+    snprintf(g_req.ip, sizeof g_req.ip, "%s", ip);
+    snprintf(g_req.di, sizeof g_req.di, "%s", di);
+    g_req.port = port;
     g_test_state = 1;
     g_test_text[0] = 0;
     beken_thread_t th;
@@ -503,10 +523,13 @@ static echofi_door_t g_door;
 static echofi_saved_t g_saved;
 static int g_pin = -1;
 static int g_sleeping;
+static int g_sleep_level = -1; /* nível do ímã usado na decisão de dormir */
+/* a porta mudou entre a decisão e o sono: o despertar de 1 s não é prazo vencido */
+#define MOVED_FILE "echofi_moved"
 static volatile int g_touched;
 static int g_btn_busy; /* botão apertado, ou reinício pedido por ele: não dormir */
 static volatile int g_air_result = ECHOFI_AIR_NONE;
-static volatile int g_new_ip; /* t_ip/t_port acharam o ar em outro endereço */
+static volatile int g_new_ip; /* g_found tem o ar em outro endereço */
 static volatile int g_air_sent; /* a última conversa mandou o comando de desligar */
 static int g_turned_off;        /* desligou de fato neste despertar */
 static int g_recheck_wake;      /* nº da conferência periódica que acordou o sensor; 0 = não é uma */
@@ -536,7 +559,7 @@ static void door_save(void)
     echofi_saved_t s = echofi_door_saved(&g_door);
     if (s.tries == g_saved.tries && s.in_air == g_saved.in_air && s.recheck == g_saved.recheck) return;
     byte b[3] = {s.tries, s.in_air, s.recheck};
-    if (save_small(DOOR_FILE, b, 3) == 0) g_saved = s;
+    if (echofi_storage_write(DOOR_FILE, b, 3) == 0) g_saved = s;
     else ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", DOOR_FILE);
 }
 
@@ -567,7 +590,7 @@ static int air_open_ours(const char *cert, const char *key)
         air_disconnect();
         return -1;
     }
-    if (strcmp(di, t_di)) {
+    if (strcmp(di, g_req.di)) {
         err_set("di de outro ar", 0);
         air_disconnect();
         return 0;
@@ -580,16 +603,16 @@ static void air_off_task(beken_thread_arg_t arg)
     (void) arg;
     int result = ECHOFI_AIR_FAIL, ours = 0;
     uint32_t t0 = millis_();
-    byte *cert = cred_read("echofi/client.pem", echofi_cred_pem);
-    byte *key = cred_read("echofi/client.key", echofi_cred_key);
+    byte *cert = cred_read(ECHOFI_CERT_FILE, echofi_cred_pem);
+    byte *key = cred_read(ECHOFI_KEY_FILE, echofi_cred_key);
     if (!cert || !key) err_set("sem certificado", 0);
     else err_set("ar nao achado na rede", 0);
-    for (int k = t_ip[0] ? 0 : 1; cert && key && k < 2 && !ours; k++) {
+    for (int k = g_req.ip[0] ? 0 : 1; cert && key && k < 2 && !ours; k++) {
         if (k == 1) {
             echofi_found_t f;
-            if (!discover(&f, 1, t_di)) break;
-            strcpy(t_ip, f.ip);
-            t_port = f.port;
+            if (!discover(&f, 1, g_req.di)) break;
+            strcpy(g_req.ip, f.ip);
+            g_req.port = f.port;
         }
         /* na conferência periódica, um handshake por endereço: a próxima vem em 10 min */
         for (int t = 0; t < (g_periodic ? 1 : AIR_TRIES) && millis_() - t0 < AIR_DEADLINE_MS; t++) {
@@ -598,7 +621,12 @@ static void air_off_task(beken_thread_arg_t arg)
             if (o < 0) continue;
             if (o == 1) {
                 ours = 1;
-                if (k == 1) g_new_ip = 1;
+                if (k == 1) {
+                    strcpy(g_found.ip, g_req.ip);
+                    strcpy(g_found.di, g_req.di);
+                    g_found.port = g_req.port;
+                    g_new_ip = 1;
+                }
                 if (echofi_air_turn_off(&g_air) == 0) result = ECHOFI_AIR_OK;
                 else err_set(g_air.step, g_air.code);
                 g_air_sent = g_air.sent;
@@ -632,13 +660,17 @@ static void air_off_task(beken_thread_arg_t arg)
 
 static void start_air_off(void)
 {
-    strcpy(t_ip, g_set.ip);
-    strcpy(t_di, g_set.di);
-    t_port = g_set.port;
-    g_new_ip = 0;
-    g_air_sent = 0;
     g_periodic = g_door.st.recheck != 0;
-    g_busy = 1;
+    g_air_sent = 0;
+    if (!air_claim()) { /* um teste acabou de começar: a regra tenta de novo */
+        g_air_result = ECHOFI_AIR_FAIL;
+        return;
+    }
+    echofi_settings_t set = settings_get();
+    strcpy(g_req.ip, set.ip);
+    strcpy(g_req.di, set.di);
+    g_req.port = set.port;
+    g_new_ip = 0;
     g_cloud_abort = 1; /* o ar tem prioridade: o envio em curso desiste e é refeito depois */
     beken_thread_t th;
     if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiOff",
@@ -682,21 +714,19 @@ static void door_init(void)
         snprintf(g_err, sizeof g_err, "%s", (const char *) b);
         free(b);
     }
-    b = LFS_ReadFile(DOOR_FILE);
-    if (b) { /* 3 bytes; o firmware anterior gravava 2 */
-        g_saved.tries = b[0];
-        g_saved.in_air = b[1] <= 2 ? b[1] : 0;
-        lfs_file_t f;
-        memset(&f, 0, sizeof f);
-        if (lfs_file_open(&lfs, &f, DOOR_FILE, LFS_O_RDONLY) >= 0) {
-            if (lfs_file_size(&lfs, &f) >= 3) g_saved.recheck = b[2];
-            lfs_file_close(&lfs, &f);
-        }
-        free(b);
+    byte st[3] = {0, 0, 0}; /* o firmware anterior gravava 2 bytes */
+    if (echofi_storage_read_exact(DOOR_FILE, st, 3) == 0 || echofi_storage_read_exact(DOOR_FILE, st, 2) == 0) {
+        g_saved.tries = st[0];
+        g_saved.in_air = st[1] <= 2 ? st[1] : 0;
+        g_saved.recheck = st[2];
+    }
+    int moved = file_exists(MOVED_FILE);
+    if (moved) {
+        lfs_remove(&lfs, MOVED_FILE);
+        if (g_rebootReason == 4) g_rebootReason = 3; /* para todos, foi o ímã */
     }
     if (g_rebootReason == 4) g_recheck_wake = g_saved.recheck;
-    echofi_wake_t wake = g_rebootReason == 3 ? ECHOFI_WAKE_MAGNET
-                         : g_rebootReason == 4 ? ECHOFI_WAKE_TIMER : ECHOFI_WAKE_BOOT;
+    echofi_wake_t wake = echofi_door_wake(g_rebootReason, moved);
     /* energia ou reinício pedido: fica um tempo acordado para configurar; travamento, não */
     echofi_door_start(&g_door, &g_set.rule, &g_saved, wake, g_rebootReason == 0 || g_rebootReason == 1);
 }
@@ -724,10 +754,14 @@ static int g_fetch;   /* busca antes do desligamento: 0 nada, 1 pedida, 2 em cur
 static int g_fetched; /* terminou: avisar a regra da porta */
 
 static int auth_ready(void);
-static void sent_save(void) { LFS_WriteFile(SENT_FILE, g_sent, 2, false); }
+static void sent_save(void)
+{
+    if (echofi_storage_write(SENT_FILE, g_sent, 2) != 0)
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", SENT_FILE);
+}
 static void applied_save(void)
 {
-    if (save_small(APPLIED_FILE, &g_applied, sizeof g_applied) != 0)
+    if (echofi_storage_write(APPLIED_FILE, &g_applied, sizeof g_applied) != 0)
         ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: não gravou %s", APPLIED_FILE);
 }
 
@@ -739,16 +773,11 @@ static void cloud_load(void)
         free(b);
     }
     if (g_owner[0]) auth_ready();
-    b = LFS_ReadFile(APPLIED_FILE);
-    if (b) { /* sempre gravado inteiro */
-        memcpy(&g_applied, b, sizeof g_applied);
-        free(b);
-    }
-    b = LFS_ReadFile(SENT_FILE);
-    if (b) { /* sempre gravado com 2 bytes */
-        g_sent[0] = b[0];
-        g_sent[1] = b[1] < 3 ? b[1] : 0;
-        free(b);
+    echofi_storage_read_exact(APPLIED_FILE, &g_applied, sizeof g_applied);
+    uint8_t sent[2];
+    if (echofi_storage_read_exact(SENT_FILE, sent, 2) == 0) {
+        g_sent[0] = sent[0];
+        g_sent[1] = sent[1] < 3 ? sent[1] : 0;
     }
 }
 
@@ -779,7 +808,7 @@ static void auth_save(void)
     char *b = malloc(max);
     if (!b) return;
     int n = snprintf(b, max, "%s\n%s\n%s", g_auth->uid, g_auth->refresh, g_auth->id_token);
-    if (LFS_WriteFile(AUTH_FILE, (const byte *) b, n, false) != n)
+    if (echofi_storage_write(AUTH_FILE, b, n) != 0)
         snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
     free(b);
 }
@@ -787,7 +816,7 @@ static void auth_save(void)
 static int owner_set(const char *uid)
 {
     if (!strcmp(uid, g_owner)) return 0;
-    if (save_small(OWNER_FILE, uid, (int) strlen(uid)) != 0) {
+    if (echofi_storage_write(OWNER_FILE, uid, (int) strlen(uid)) != 0) {
         snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
         return -1;
     }
@@ -896,14 +925,9 @@ static int remote_apply(void)
 {
     uint32_t v = echofi_version_from_json(g_res.remote);
     if (!v || v == g_applied.version) return 0;
-    echofi_settings_t old = g_set;
-    if (echofi_settings_from_remote(&g_set, g_res.remote) != 0) {
-        snprintf(g_cloud_err, sizeof g_cloud_err, "ajuste inválido");
-        return 0;
-    }
-    if (!settings_save()) {
-        g_set = old;
-        snprintf(g_cloud_err, sizeof g_cloud_err, "sem espaço na memória do sensor");
+    int r = settings_update(edit_remote, g_res.remote);
+    if (r != SETTINGS_OK) {
+        snprintf(g_cloud_err, sizeof g_cloud_err, r == SETTINGS_EINVAL ? "ajuste inválido" : "sem espaço na memória do sensor");
         return 0;
     }
     g_applied.version = v;
@@ -982,17 +1006,22 @@ static int cloud_second(int raw)
     return 1;
 }
 
+static int edit_address(echofi_settings_t *s, const void *ctx)
+{
+    (void) ctx;
+    if (strcmp(s->di, g_found.di)) return 1;
+    strcpy(s->ip, g_found.ip);
+    s->port = (uint16_t) g_found.port;
+    return 0;
+}
+
 static void door_second(void)
 {
     static int configured, check;
     if (g_sleeping) return;
-    if (g_new_ip && !g_busy) { /* o ar mudou de endereço: guarda, se ainda é o mesmo ar */
+    if (g_new_ip) { /* o ar mudou de endereço: guarda, se ainda é o mesmo ar */
         g_new_ip = 0;
-        if (!strcmp(g_set.di, t_di)) {
-            strcpy(g_set.ip, t_ip);
-            g_set.port = (uint16_t) t_port;
-            settings_save();
-        }
+        settings_update(edit_address, NULL);
     }
     int touched = g_touched;
     g_touched = 0;
@@ -1023,16 +1052,16 @@ static void door_second(void)
     }
     if (touched || (!configured && --check <= 0)) {
         check = CONFIG_CHECK_S;
-        configured = g_set.di[0] && cred_has("echofi/client.pem", echofi_cred_pem) && cred_has("echofi/client.key", echofi_cred_key);
+        configured = settings_get().di[0] && cred_has(ECHOFI_CERT_FILE, echofi_cred_pem) && cred_has(ECHOFI_KEY_FILE, echofi_cred_key);
     }
     echofi_door_in_t in = {.open = raw, .configured = configured,
                            .can_send = Main_HasWiFiConnected() && !g_busy,
-                           .keep_awake = g_busy || cloud_hold || OTA_GetProgress() != -1,
+                           .keep_awake = g_busy || cloud_hold || OTA_GetProgress() != -1 || echofi_ota_active(),
                            .touched = touched, .air_result = result, .fetched = fetched};
 #if ECHOFI_BLE
     if (EchoFiBle_Active() || g_btn_busy) in.keep_awake = 1;
 #endif
-    g_door.rule = g_set.rule;
+    g_door.rule = settings_get().rule;
     echofi_door_out_t out = echofi_door_second(&g_door, &in);
     if (g_door.open == 0) g_fetch = g_fetched = 0;
     door_save(); /* antes de falar com o ar ou dormir */
@@ -1048,23 +1077,36 @@ static void door_second(void)
         start_air_off();
     } else if (out.what == ECHOFI_DO_SLEEP) {
         g_sleeping = 1;
+        g_sleep_level = HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0;
+        if ((g_sleep_level ^ settings_get().door_inv) != g_door.open) g_sleep_level ^= 1; /* já mudou */
         /* dormir de propósito é um boot que deu certo; sem isto, 5 aberturas curtas da porta
          * (menos de 30 s acordado) poriam o OpenBeken em modo de segurança, sem driver nenhum */
         HAL_FlashVars_SaveBootComplete();
         g_diag.awake_s = millis_() / 1000;
-        save_small(DIAG_FILE, &g_diag, sizeof g_diag);
+        echofi_storage_write(DIAG_FILE, &g_diag, sizeof g_diag);
         if (g_rebootReason == 4) {
             uint32_t ms = millis_();
             g_checks.n++;
             g_checks.total_ms += ms;
             g_checks.last_ms = ms;
             if (ms > g_checks.max_ms) g_checks.max_ms = ms;
-            save_small(CHECKS_FILE, &g_checks, sizeof g_checks);
+            echofi_storage_write(CHECKS_FILE, &g_checks, sizeof g_checks);
         }
         ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: dormindo (%u s; 0 = só o ímã)", (unsigned) out.sleep_s);
         g_pinDeepSleepWakeUp = out.sleep_s;
         g_bWantPinDeepSleep = true;
     }
+}
+
+/* Chamada pelo remendo em new_pins.c (mesma tarefa do driver), logo antes de dormir, com a borda
+ * que acorda já escolhida. Se a porta mudou desde a decisão, o sensor esperaria a mudança errada:
+ * dorme só 1 s, para acordar e reavaliar. */
+unsigned EchoFi_SleepCheck(unsigned sleep_s)
+{
+    if (!g_sleeping || g_pin < 0 || (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0) == g_sleep_level) return sleep_s;
+    /* sem a marca, o despertar pareceria prazo vencido e desligaria o ar na hora */
+    if (echofi_storage_write(MOVED_FILE, "1", 1) != 0) return sleep_s;
+    return 1;
 }
 
 /* ---- pilhas ---- */
@@ -1134,14 +1176,17 @@ static int send_page(http_request_t *r)
     return 0;
 }
 
+#define STATE_MAX 1536
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(1344);
+    char *j = malloc(STATE_MAX);
     if (!j) return json_reply(r, 500, "{}");
-    char cfgj[200];
-    echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
+    char cfgj[200], ssid[200];
+    echofi_settings_t set = settings_get();
+    echofi_settings_to_json(&set, cfgj, sizeof cfgj);
+    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
     heap_note();
-    snprintf(j, 1344,
+    int n = snprintf(j, STATE_MAX,
              "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
              "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
@@ -1150,16 +1195,17 @@ static int api_state(http_request_t *r)
              "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
              g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
-             CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
+             ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(),
              Main_HasWiFiConnected() ? "true" : "false", cfgj,
-             cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
-             cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
+             cred_has(ECHOFI_CERT_FILE, echofi_cred_pem) ? "true" : "false",
+             cred_has(ECHOFI_KEY_FILE, echofi_cred_key) ? "true" : "false",
              g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
              g_auth ? g_auth->uid : "", g_owner, g_cloud_err,
              (unsigned) g_diag.wakes, (unsigned) g_diag.awake_s, (int) g_rebootReason,
              (unsigned) g_checks.n, (unsigned) g_checks.total_ms, (unsigned) g_checks.max_ms,
              (unsigned) g_checks.last_ms, (unsigned) g_checks.off, (unsigned) g_checks.fail);
-    json_reply(r, 200, j);
+    if (n < 0 || n >= STATE_MAX) json_reply(r, 500, "{}"); /* JSON cortado não serve */
+    else json_reply(r, 200, j);
     free(j);
     return 0;
 }
@@ -1173,6 +1219,57 @@ static int api_scan(http_request_t *r)
     return 0;
 }
 
+#define BODY_TIMEOUT_S 15
+
+/* Corpo inteiro do pedido em buf (termina em 0). Devolve o tamanho, -413 se não cabe ou -400 se
+ * faltou parte: o servidor só entrega o primeiro pacote. */
+static int read_body(http_request_t *r, char *buf, int max)
+{
+    int total = r->contentLength >= 0 ? r->contentLength : r->bodylen;
+    if (total > max - 1) return -413;
+    int n = r->bodylen < total ? r->bodylen : total;
+    if (n < 0) return -400;
+    memcpy(buf, r->bodystart, n);
+    struct timeval tv = {BODY_TIMEOUT_S, 0};
+    setsockopt(r->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    while (n < total) {
+        int k = recv(r->fd, buf + n, total - n, 0);
+        if (k <= 0) return -400;
+        n += k;
+    }
+    buf[n] = 0;
+    return n;
+}
+
+/* /api/lfs/: no lugar da rota do OpenBeken (remendo em rest_interface.c), que entregava e
+ * sobrescrevia qualquer arquivo sem senha. */
+int EchoFi_FileRequest(http_request_t *r, int write)
+{
+    const char *path = r->url + strlen("api/lfs/");
+    if (!echofi_storage_web_allowed(path, write)) return json_reply(r, write ? 403 : 404, "{}");
+    char name[32];
+    snprintf(name, sizeof name, "%.*s", (int) strcspn(path, "?"), path);
+    if (!write) {
+        byte *b = LFS_ReadFile(name);
+        if (!b) return json_reply(r, 404, "{}");
+        json_reply(r, 200, (const char *) b);
+        free(b);
+        return 0;
+    }
+    char *body = malloc(ECHOFI_UPLOAD_MAX + 1);
+    if (!body) return json_reply(r, 500, "{}");
+    int n = read_body(r, body, ECHOFI_UPLOAD_MAX + 1), code = 200;
+    if (n <= 0) code = n == -413 ? 413 : 400;
+    else {
+        init_lfs(1);
+        if (lfs_present()) lfs_mkdir(&lfs, "echofi"); /* já existir não é erro */
+        if (echofi_storage_write(name, body, n) != 0) code = 500;
+    }
+    memset(body, 0, ECHOFI_UPLOAD_MAX + 1); /* pode ser a chave */
+    free(body);
+    return json_reply(r, code, code == 500 ? "{\"err\":\"sem espaço na memória do sensor\"}" : "{}");
+}
+
 static int echofi_http(http_request_t *r)
 {
     const char *u = r->url; /* "echofi", "echofi/api/state", ... */
@@ -1181,22 +1278,22 @@ static int echofi_http(http_request_t *r)
     if (!strncmp(u, "echofi/api/air/scan", 19)) return api_scan(r);
     if (r->method == HTTP_POST) {
         if (!strncmp(u, "echofi/api/config", 17)) {
-            char body[256];
-            int n = r->bodylen < (int) sizeof body - 1 ? r->bodylen : (int) sizeof body - 1;
-            if (n <= 0) return json_reply(r, 400, "{}");
-            memcpy(body, r->bodystart, n);
-            body[n] = 0;
+            char body[512];
+            int n = read_body(r, body, sizeof body);
+            if (n <= 0) return json_reply(r, n == -413 ? 413 : 400, "{}");
             char owner[ECHOFI_UID_MAX];
             int has = echofi_owner_from_json(body, owner);
-            if (has < 0 || echofi_settings_from_json(&g_set, body) != 0) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
-            if (!settings_save() || (has && owner_set(owner) != 0))
+            int saved = has < 0 ? SETTINGS_EINVAL : settings_update(edit_json, body);
+            if (saved == SETTINGS_EINVAL) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
+            if (saved != SETTINGS_OK || (has && owner_set(owner) != 0))
                 return json_reply(r, 500, "{\"err\":\"sem espaço na memória do sensor\"}");
             echofi_led_confirm(&g_led);
             return json_reply(r, 200, "{}");
         }
         if (!strncmp(u, "echofi/api/air/test", 19)) {
-            if (!g_set.ip[0] && !g_set.di[0]) return json_reply(r, 400, "{}");
-            return json_reply(r, start_air_read(g_set.ip, g_set.port, g_set.di) == 0 ? 200 : 409, "{}");
+            echofi_settings_t set = settings_get();
+            if (!set.ip[0] && !set.di[0]) return json_reply(r, 400, "{}");
+            return json_reply(r, start_air_read(set.ip, set.port, set.di) == 0 ? 200 : 409, "{}");
         }
         if (!strncmp(u, "echofi/api/save", 15)) {
             json_reply(r, 200, "{}");
@@ -1302,22 +1399,25 @@ static int ble_pins(void *ctx, int pull, char *out, size_t max)
 static int ble_get_state(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    char cfgj[200], ssid[72];
+    char cfgj[200], ssid[72], test[81];
     echofi_pins_t pins = pins_get();
-    echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
+    echofi_settings_t set = settings_get();
+    echofi_settings_to_json(&set, cfgj, sizeof cfgj);
+    snprintf(test, sizeof test, "%s", g_test_text);
+    echofi_utf8_trim(test);
     efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
     int n = 0;
     for (int short_ = 0; short_ < 2; short_++) { /* não coube: vai sem o texto do teste */
     n = snprintf(out, max,
                      "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
                      "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%.80s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
+                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
                      "\"battery_mv\":%d,\"battery_pct\":%d,\"cloud_id\":\"%s\",\"owner\":%s}",
                      ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
                      g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
-                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
-                     cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
-                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), short_ ? "" : g_test_text,
+                     g_pin < 0 ? -1 : (HAL_PIN_ReadDigitalInput(g_pin) ? 1 : 0), cred_has(ECHOFI_CERT_FILE, echofi_cred_pem) ? "true" : "false",
+                     cred_has(ECHOFI_KEY_FILE, echofi_cred_key) ? "true" : "false",
+                     g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), short_ ? "" : test,
                      file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft(),
                      g_batt_mv, echofi_battery_pct(g_batt_mv),
                      g_auth ? g_auth->uid : "", g_owner[0] ? "true" : "false");
@@ -1342,7 +1442,7 @@ static int ble_get_pass(void *ctx, char *out, size_t max)
 static int ble_set_pass(void *ctx, const char *pass)
 {
     (void) ctx;
-    return LFS_WriteFile(BLE_PASS_FILE, (const byte *) pass, (int) strlen(pass), false) >= 0 ? 0 : -1;
+    return echofi_storage_write(BLE_PASS_FILE, pass, (int) strlen(pass));
 }
 
 static void ble_random(void *ctx, uint8_t *out, size_t n)
@@ -1369,7 +1469,7 @@ static int ble_set_cfg(void *ctx, const char *json)
     if (has < 0 || echofi_pins_from_json(&pins, json, PIN_MASK) != 0) return -1; /* confere tudo antes de mudar algo */
     /* o app não achou o botão, mas ele foi usado para abrir esta sessão */
     if (pins.btn < 0 && pins.door >= 0 && pins.door != g_held_pin) pins.btn = g_held_pin;
-    if (echofi_settings_from_json(&g_set, json) != 0 || !settings_save()) return -1;
+    if (settings_update(edit_json, json) != SETTINGS_OK) return -1;
     pins_apply(&pins);
     return has ? owner_set(owner) : 0;
 }
@@ -1380,7 +1480,7 @@ static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
     init_lfs(1);
     if (!lfs_present()) return -1;
     lfs_mkdir(&lfs, "echofi"); /* já existir não é erro */
-    return LFS_WriteFile(slot == EFB_SLOT_PEM ? "echofi/client.pem" : "echofi/client.key", data, (int) len, false) >= 0 ? 0 : -1;
+    return echofi_storage_write(slot == EFB_SLOT_PEM ? ECHOFI_CERT_FILE : ECHOFI_KEY_FILE, data, (int) len);
 }
 
 static int ble_scan(void *ctx, char *out, size_t max)
@@ -1392,8 +1492,9 @@ static int ble_scan(void *ctx, char *out, size_t max)
 static int ble_test(void *ctx)
 {
     (void) ctx;
-    if (!g_set.ip[0] && !g_set.di[0]) return 2; /* escolha o ar antes */
-    return start_air_read(g_set.ip, g_set.port, g_set.di) == 0 ? 0 : 1;
+    echofi_settings_t set = settings_get();
+    if (!set.ip[0] && !set.di[0]) return 2; /* escolha o ar antes */
+    return start_air_read(set.ip, set.port, set.di) == 0 ? 0 : 1;
 }
 
 static int ble_save(void *ctx)
@@ -1434,8 +1535,7 @@ static void ble_from_button(void)
 {
     if (!EchoFiBle_Used()) { ble_start(); return; }
     byte one = 1;
-    init_lfs(1);
-    if (LFS_WriteFile(BLE_NEXT_FILE, &one, 1, false) < 0) return;
+    if (echofi_storage_write(BLE_NEXT_FILE, &one, 1) != 0) return;
     g_btn_busy = 2;
     RESET_ScheduleModuleReset(1);
 }
@@ -1487,8 +1587,8 @@ static void ble_auto(void)
 {
     static int s;
     if (s >= BLE_AUTO_S || ++s < BLE_AUTO_S) return;
-    int missing = !CFG_GetWiFiSSID()[0] || !g_set.di[0] || g_pin < 0 || !cred_has("echofi/client.pem", echofi_cred_pem) ||
-                  !cred_has("echofi/client.key", echofi_cred_key);
+    int missing = !CFG_GetWiFiSSID()[0] || !settings_get().di[0] || g_pin < 0 || !cred_has(ECHOFI_CERT_FILE, echofi_cred_pem) ||
+                  !cred_has(ECHOFI_KEY_FILE, echofi_cred_key);
     int asked = file_exists(BLE_NEXT_FILE);
     if (asked) lfs_remove(&lfs, BLE_NEXT_FILE); /* vale para um boot só */
     if ((g_rebootReason == 0 || g_rebootReason == 1) && (missing || asked)) ble_start();
@@ -1564,10 +1664,11 @@ static void led_wifi_second(void)
 
 void EchoFi_Init(void)
 {
+    g_set_lock = xSemaphoreCreateMutex();
     settings_load();
     if (g_rebootReason != 3 && g_rebootReason != 4) { /* não a cada despertar, para poupar a flash */
         shrink_file(CONFIG_FILE);
-        shrink_file("echofi/nomes.json");
+        shrink_file(ECHOFI_NAMES_FILE);
     }
     door_init();
     diag_load();
