@@ -13,7 +13,9 @@ O app nunca liga nem desliga o ar. O botão "Testar conexão" só lê o estado d
 ## Limites
 
 - O sensor dorme, então o app só conecta nos cerca de 10 minutos depois de recolocar as pilhas.
-- A atualização usa o arquivo **`.rbl`** do build. O `UA_lean.bin` serve só para gravar pela serial, e o app o recusa.
+- A atualização usa o arquivo **`.rbl`** do build. O app recusa outros
+  arquivos e os maiores que 679.936 bytes, porque depois disso começa a área dos ajustes (LittleFS) do BK7238.
+- O programa de partida original da Tuya não parece aceitar o `.rbl`: a gravação pelos fios precisa trocá-lo também.
 - O sensor não se anuncia na rede: o app tenta o último endereço e depois varre a rede do Wi-Fi.
 - A conversa por Bluetooth e por HTTP não é criptografada. A senha do sensor só protege o Bluetooth.
 - Android 8 ou mais novo.

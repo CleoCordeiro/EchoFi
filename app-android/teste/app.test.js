@@ -103,7 +103,9 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await tap("Atualizar o sensor");
   answers.firm = {name: "OpenBK7238_UA_lean.bin", size: 5, magic: "00000000"};
   await tap("Escolher arquivo"); await see("Este não é um arquivo de atualização");
-  answers.firm = {name: "OpenBK7238_lean.rbl", size: 597000, magic: "52424c00"};
+  answers.firm = {name: "OpenBK7238_full.rbl", size: 679937, magic: "52424c00"};
+  await tap("Escolher arquivo"); await see("grande demais para o sensor");
+  answers.firm = {name: "OpenBK7238_lean.rbl", size: 554336, magic: "52424c00"};
   await tap("Escolher arquivo"); await see("OpenBK7238_lean.rbl"); await foto("atualizar");
   await tap("Enviar para o sensor"); await see("O sensor voltou depois da atualização.");
   assert.ok(sensor.log.includes("POST /api/ota") && sensor.log.includes("POST /api/reboot"));

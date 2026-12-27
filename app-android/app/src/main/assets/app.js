@@ -9,6 +9,7 @@ const TITLES = ["", "Acordar o sensor", "", "Tempo de espera", "Ar-condicionado"
 const LIMITS = {wait_s: [30, 3600, 30], max_tries: [1, 10, 1], retry_s: [10, 600, 10]};
 const NAMES = {wait_s: "tempo", max_tries: "tentativas", retry_s: "intervalo"};
 const CFG_KEYS = ["di", "ip", "port", "wait_s", "retry_s", "max_tries"];
+const MAX_RBL = 679936; // no BK7238, depois disso começa o LittleFS com os ajustes
 
 // guardado no celular: último sensor, nomes dados aos ares, senha do Bluetooth
 const store = JSON.parse(localStorage.getItem("echofi") || "{}");
@@ -333,6 +334,7 @@ const ACTIONS = {
       const f = await Native.call("pickFirmware");
       if (!f) return;
       if (f.magic !== "52424c00") { S.err = "Este não é um arquivo de atualização. Escolha o que termina em .rbl."; return; }
+      if (f.size > MAX_RBL) { S.err = "Este arquivo é grande demais para o sensor."; return; }
       S.firm = f;
     });
   },

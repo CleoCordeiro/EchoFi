@@ -1,6 +1,7 @@
 name: app-android
 on:
   push:
+    branches: [main]
     paths: ['app-android/**', 'sensor-porta/host/**', 'sensor-porta/overlay/echofi/**', '.github/workflows/app-android.yml']
   pull_request:
     paths: ['app-android/**', 'sensor-porta/host/**', 'sensor-porta/overlay/echofi/**', '.github/workflows/app-android.yml']
