@@ -1,0 +1,58 @@
+name: app-android
+on:
+  push:
+    branches: [main]
+    paths: ['app-android/**', 'sensor-porta/host/**', 'sensor-porta/overlay/echofi/**', '.github/workflows/app-android.yml']
+  pull_request:
+    paths: ['app-android/**', 'sensor-porta/host/**', 'sensor-porta/overlay/echofi/**', '.github/workflows/app-android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: 8.10.2}
+      - name: Compila e confere
+        working-directory: app-android
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Rede em Java contra um servidor local
+        working-directory: app-android
+        run: |
+          O="$(mktemp -d)"; A="$ANDROID_HOME/platforms/android-35/android.jar"
+          curl -fsSLo "$O/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+          javac --release 8 -encoding UTF-8 -cp "$A" -d "$O" app/src/main/java/br/echofi/app/Net.java teste/java/br/echofi/app/NetTest.java
+          java -cp "$O:$O/json.jar:$A" br.echofi.app.NetTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EchoFi-apk
+          path: app-android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  telas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: make -C sensor-porta/host ble_sim
+      - name: Protocolo do Bluetooth contra o código do firmware
+        run: node --test app-android/teste/proto.test.js
+      - name: Percurso pelas telas
+        working-directory: app-android/teste
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/fotos"
+          node app.test.js "$RUNNER_TEMP/fotos"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas
+          path: ${{ runner.temp }}/fotos
