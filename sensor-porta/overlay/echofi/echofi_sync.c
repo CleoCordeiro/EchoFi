@@ -33,7 +33,7 @@ echofi_sync_out_t echofi_sync_step(echofi_sync_t *s, const echofi_sync_in_t *in)
         s->seen = what;
         s->waited = s->gave_up = 0;
     }
-    int pending = in->off_pending || !in->applied_reported || (in->raw >= 0 && in->raw != in->sent_door);
+    int pending = in->check_due || in->off_pending || !in->applied_reported || (in->raw >= 0 && in->raw != in->sent_door);
     if (in->busy) return hold;
     if (!pending) {
         s->waited = s->gave_up = 0;

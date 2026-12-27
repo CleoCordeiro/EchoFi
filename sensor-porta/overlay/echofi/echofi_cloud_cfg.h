@@ -7,9 +7,15 @@
 #define ECHOFI_FB_DB_HOST "ecofy-479d7-default-rtdb.firebaseio.com"
 #define ECHOFI_FB_SIGNUP_HOST "identitytoolkit.googleapis.com"
 #define ECHOFI_FB_TOKEN_HOST "securetoken.googleapis.com"
+/* Firebase Hosting: signed firmware, /fw/bk7238-<version>.rbl (published by tools/publicar.py) */
+#define ECHOFI_FB_FW_HOST "ecofy-479d7.web.app"
+#define ECHOFI_FB_FW_PATH "/fw/bk7238-%u.rbl"
 
 /* GTS Root R1 (Google Trust Services, valid until 2036), from the ca-certificates package.
  * SHA-256 D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF */
+#ifdef ECHOFI_TEST_ROOT_CA /* host/test_download.py */
+#include ECHOFI_TEST_ROOT_CA
+#else
 static const char echofi_fb_root_ca[] = "-----BEGIN CERTIFICATE-----\n"
                                         "MIIFVzCCAz+gAwIBAgINAgPlk28xsBNJiGuiFzANBgkqhkiG9w0BAQwFADBHMQsw\n"
                                         "CQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEU\n"
@@ -41,5 +47,6 @@ static const char echofi_fb_root_ca[] = "-----BEGIN CERTIFICATE-----\n"
                                         "2tIMPNuzjsmhDYAPexZ3FL//2wmUspO8IFgV6dtxQ/PeEMMA3KgqlbbC1j+Qa3bb\n"
                                         "bP6MvPJwNQzcmRk13NfIRmPVNnGuV/u3gm3c\n"
                                         "-----END CERTIFICATE-----\n";
+#endif
 
 #endif

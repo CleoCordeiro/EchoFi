@@ -100,6 +100,18 @@ void ef_store_init(void)
 
 int ef_door_inv(void) { return g_set.door_inv; }
 
+static int cred_keep(const char *name, const char *built_in)
+{
+    if (!built_in[0] || ef_file_exists(name)) return 0;
+    return ef_upload_write(name, built_in, (int) strlen(built_in));
+}
+
+int ef_cred_keep(void)
+{
+    int pem = cred_keep(ECHOFI_CERT_FILE, echofi_cred_pem), key = cred_keep(ECHOFI_KEY_FILE, echofi_cred_key);
+    return pem || key ? -1 : 0;
+}
+
 byte *ef_cert_read(void) { return cred_read(ECHOFI_CERT_FILE, echofi_cred_pem); }
 byte *ef_key_read(void) { return cred_read(ECHOFI_KEY_FILE, echofi_cred_key); }
 int ef_cert_present(void) { return cred_has(ECHOFI_CERT_FILE, echofi_cred_pem); }

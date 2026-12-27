@@ -23,6 +23,7 @@ sensor-porta/host/test_cloud
 sensor-porta/host/test_hold
 sensor-porta/host/test_led
 sensor-porta/host/test_sync
+sensor-porta/host/test_update
 sensor-porta/host/test_text
 sensor-porta/host/test_storage
 
@@ -37,3 +38,8 @@ app-android/teste/node_modules/
 # Sensor de porta: fontes baixados e saídas (as -com-chave contêm a chave do ar)
 sensor-porta/work/
 sensor-porta/out/
+
+# firmware preparado para publicar (tools/publicar.py)
+firebase/public/
+firebase/.firebase/
+sensor-porta/host/test_download

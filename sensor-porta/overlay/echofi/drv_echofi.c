@@ -135,6 +135,8 @@ static int is_configured(int touched, int reconfigure)
 /* Saves what measures battery use and asks OpenBeken to sleep (sleep_s 0 = magnet only). */
 static void go_to_sleep(uint32_t sleep_s)
 {
+    /* door closed and an account: wake up now and then to see whether the app asked for something */
+    if (!sleep_s && g_door.open == 0 && ef_cloud_owner()[0]) sleep_s = ECHOFI_CHECK_S;
     g_sleeping = 1;
     g_sleep_level = ef_door_level();
     if ((g_sleep_level ^ ef_settings_get().door_inv) != g_door.open) g_sleep_level ^= 1; /* already changed */
@@ -143,7 +145,7 @@ static void go_to_sleep(uint32_t sleep_s)
     HAL_FlashVars_SaveBootComplete();
     g_diag.awake_s = ef_millis() / 1000;
     echofi_storage_write(DIAG_FILE, &g_diag, sizeof g_diag);
-    if (g_rebootReason == ECHOFI_REASON_TIMER) {
+    if (g_rebootReason == ECHOFI_REASON_TIMER && g_door.open != 0) { /* air conditioner checks */
         uint32_t ms = ef_millis();
         g_checks.n++;
         g_checks.total_ms += ms;
@@ -232,6 +234,7 @@ void EchoFi_Init(void)
         ef_shrink_file(ECHOFI_NAMES_FILE);
     }
     door_init();
+    ef_cred_keep();
     diag_load();
     ef_battery_read(); /* after door_init, which tells which pin is the magnet's */
     ef_led_init();

@@ -30,6 +30,7 @@ jobs:
           make test_storage
           ./test_storage
           python3 -I test_fw.py ../out/bk7238-lean/OpenBK7238_lean.rbl
+          python3 -I test_download.py
       - name: Tamanho no resumo do job
         run: |
           { echo "### ${{ matrix.chip }} ${{ matrix.mode }}"; echo '```'; cat sensor-porta/out/${{ matrix.chip }}-${{ matrix.mode }}/tamanho.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

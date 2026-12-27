@@ -19,6 +19,14 @@ static void check(echofi_sync_t *s, echofi_sync_in_t in, int hold, int upload)
 
 int main(void)
 {
+    { /* woke up with nothing new: still looks at the cloud once */
+        echofi_sync_t w = ECHOFI_SYNC_INIT;
+        echofi_sync_in_t idle = open_door();
+        idle.raw = idle.door_open = idle.sent_door = 0;
+        check(&w, idle, 0, 0);
+        idle.check_due = 1;
+        check(&w, idle, 1, 1);
+    }
     echofi_sync_t s = ECHOFI_SYNC_INIT;
     echofi_sync_in_t in = open_door();
     check(&s, in, 1, 1); /* a change: upload */

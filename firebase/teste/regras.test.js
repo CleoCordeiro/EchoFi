@@ -71,3 +71,11 @@ test("os nomes antigos continuam valendo até o sensor e o app serem atualizados
   await assertSucceeds(set(ref(db("cleo"), "ajustes/SENSOR2"), {versao: 1, wait_s: 60}));
   await assertSucceeds(update(ref(db("cleo"), "usuarios/cleo"), {"casa/nome": "Porta", "sensores/SENSOR2": true}));
 });
+
+test("atualização: o dono pede uma versão e só o sensor diz em que pé está", async () => {
+  await assertSucceeds(update(ref(db("cleo"), "settings/SENSOR1"), {update: 2, update_id: 1800000000}));
+  await assertFails(update(ref(db("cleo"), "settings/SENSOR1"), {update: true}));
+  await assertFails(update(ref(db("outra"), "settings/SENSOR1"), {update: 2, update_id: 1800000001}));
+  await assertSucceeds(update(ref(db("SENSOR1"), "sensors/SENSOR1"), {fw: 1, fw_req: 1800000000, fw_state: "downloading", fw_err: ""}));
+  await assertFails(update(ref(db("cleo"), "sensors/SENSOR1"), {fw: 3}));
+});

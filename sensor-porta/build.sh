@@ -130,6 +130,10 @@ if [ "$MODE" = lean ]; then
   rm -rf "$SRC/src/driver/echofi/web"
   cp "$HERE"/overlay/echofi/*.inc "$SRC/src/driver/echofi/"
   python3 -I "$HERE/tools/gen_fw_key.py" "$FW_PUB" "$ECHOFI_FW_LEVEL" "$FW_TRIAL" "$SRC/src/driver/echofi/echofi_fw_key.h"
+  # versão e se há chave pública de verdade (sem ela, ou no ensaio, não há atualização pela internet)
+  printf '/* gerado por build.sh */\n#define ECHOFI_FW_VERSION %uu\n#define ECHOFI_FW_CLOUD %d\n' \
+    "$ECHOFI_FW_VERSION" "$([ -n "$FW_PUB" ] && [ "$FW_TRIAL" = 0 ] && echo 1 || echo 0)" \
+    > "$SRC/src/driver/echofi/echofi_version.h"
   # sempre gerado (vazio sem ECHOFI_CERT_DIR): não sobra chave de um build anterior
   python3 -I "$HERE/tools/gen_cred.py" "$CERT_DIR" "$SRC/src/driver/echofi/echofi_cred.h"
   # a página vira um vetor de bytes em C (echofi_web.h)
@@ -171,6 +175,11 @@ fi
 # arquivo da OTA (/ota e POST /api/ota): o bootloader só aceita o pacote RBL
 RBL="${APPBIN%.bin}.rbl"
 [ "$(head -c 4 "$RBL" | od -An -tx1 | tr -d ' \n')" = 52424c00 ] || { echo "$RBL não é um pacote RBL" >&2; exit 1; }
+# marca da versão no fim do .rbl ("EFV1" + u32): entra na assinatura, e o sensor confere antes de
+# aplicar o que baixou. O bootloader ignora (ele lê só o tamanho do cabeçalho).
+if [ "$MODE" = lean ]; then
+  python3 -I -c 'import struct,sys; open(sys.argv[1],"ab").write(b"EFV1"+struct.pack("<I",int(sys.argv[2])))' "$RBL" "$ECHOFI_FW_VERSION"
+fi
 # BK7238: a OTA começa em 0x132000 e o LittleFS em 0x1D8000; passar disso apagaria os arquivos (só o lean, que é o que usamos)
 if [ "$CHIP-$MODE" = bk7238-lean ] && [ "$(wc -c < "$RBL")" -gt $((0x1D8000 - 0x132000 - 76)) ]; then
   echo "$RBL não cabe antes do LittleFS" >&2; exit 1

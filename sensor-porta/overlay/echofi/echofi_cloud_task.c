@@ -7,6 +7,9 @@
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
 #include <errno.h>
+#include "echofi_cloud_cfg.h"
+#include "echofi_fw.h"
+#include "echofi_version.h"
 #include "../../littlefs/our_lfs.h"
 
 /* ---- cloud (Firebase) ----
@@ -42,6 +45,27 @@ static int g_fetched; /* finished: tell the door rule */
 
 static echofi_sync_t g_sync = ECHOFI_SYNC_INIT;
 
+/* update asked by the app (echofi_update.h) */
+#define UPDATE_FILE "echofi_update"
+static echofi_update_t g_upd;
+static int g_check_due; /* talk to the cloud even with nothing new */
+static int g_upd_tried; /* one try per wake-up */
+static volatile int g_download; /* the cloud task is updating */
+static volatile int g_door_abort;
+static volatile int g_dl_why; /* 0 = applied; echofi_fw_err or ECHOFI_UPD_NET */
+static uint32_t g_dl_deadline;
+
+/* echofi_ota_hal.inc */
+extern int echofi_ota_begin(uint32_t total, uint32_t version);
+extern void echofi_ota_data(const uint8_t *d, uint32_t n);
+extern int echofi_ota_end(void);
+
+static void update_save(void)
+{
+    if (echofi_storage_write(UPDATE_FILE, &g_upd, sizeof g_upd) != 0)
+        ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: could not write %s", UPDATE_FILE);
+}
+
 static int auth_ready(void);
 static void fetch_step(void);
 
@@ -67,6 +91,12 @@ void ef_cloud_load(void)
     echofi_storage_read_exact(APPLIED_FILE, &g_applied, sizeof g_applied);
     if (echofi_storage_read_exact(SENT_FILE, &g_sent, sizeof g_sent) == 0 && g_sent.off > EF_OFF_FAILED)
         g_sent.off = EF_OFF_NONE;
+    echofi_storage_read_exact(UPDATE_FILE, &g_upd, sizeof g_upd);
+    g_check_due = g_owner[0] != 0;
+    if (g_upd.id && g_upd.version <= ECHOFI_FW_VERSION) { /* the new version booted: done */
+        memset(&g_upd, 0, sizeof g_upd);
+        update_save();
+    }
 }
 
 /* The identity is three lines: uid, refresh token and id token. */
@@ -119,7 +149,7 @@ int ef_cloud_owner_set(const char *uid)
 static int cloud_stop(void *ctx)
 {
     (void) ctx;
-    return g_cloud_abort;
+    return g_cloud_abort || (g_download && (int32_t) (ef_millis() - g_dl_deadline) > 0);
 }
 
 static void cloud_close(void *ctx)
@@ -175,6 +205,33 @@ static int cloud_recv_io(void *ctx, unsigned char *buf, size_t len, uint32_t ms)
     return ef_net_recv_timeout(&g_cloud_fd, buf, len, ms);
 }
 
+static int dl_begin(void *ctx, uint32_t total)
+{
+    *(int *) ctx = echofi_ota_begin(total, g_upd.version) == 0;
+    return *(int *) ctx ? 0 : -1;
+}
+
+static int dl_data(void *ctx, const uint8_t *d, uint32_t n)
+{
+    (void) ctx;
+    echofi_ota_data(d, n);
+    return 0;
+}
+
+/* Downloads and checks the file; the header is only written if everything matches. */
+static int download(const echofi_net_t *net)
+{
+    char path[48], err[48];
+    int open = 0;
+    const echofi_sink_t sink = {&open, dl_begin, dl_data};
+    snprintf(path, sizeof path, ECHOFI_FB_FW_PATH, (unsigned) g_upd.version);
+    int got = echofi_cloud_download(net, ECHOFI_FB_FW_HOST, path, &sink, err, sizeof err);
+    if (got != 0) snprintf(g_cloud_err, sizeof g_cloud_err, "%s", err);
+    if (!open) return ECHOFI_UPD_NET;
+    int why = echofi_ota_end(); /* also after a cut download: ends it without applying */
+    return got != 0 ? ECHOFI_UPD_NET : why;
+}
+
 static void cloud_task(beken_thread_arg_t arg)
 {
     (void) arg;
@@ -182,6 +239,7 @@ static void cloud_task(beken_thread_arg_t arg)
                                      cloud_recv_io, ef_millis,  cloud_stop};
     int r = echofi_cloud_send(&net, g_auth, &g_event, &g_res, g_cloud_err, sizeof g_cloud_err);
     if (r != 0) ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Ecofy: cloud: %s", g_cloud_err);
+    if (g_download) g_dl_why = r == 0 ? download(&net) : ECHOFI_UPD_NET;
     ef_heap_note();
     g_cloud_done = r == 0 ? CLOUD_OK : CLOUD_FAILED;
     rtos_delete_thread(NULL);
@@ -215,7 +273,13 @@ static int cloud_start(int door)
                                .wakes = ef_diag()->wakes,
                                .awake_s = ef_diag()->awake_s,
                                .reason = g_rebootReason,
-                               .applied = g_applied.reported ? 0 : g_applied.version};
+                               .applied = g_applied.reported ? 0 : g_applied.version,
+                               .fw = ECHOFI_FW_VERSION,
+                               .fw_req = g_upd.id,
+                               .fw_state = echofi_update_state(&g_upd),
+                               .fw_err = !g_upd.why ? ""
+                                         : g_upd.why == ECHOFI_UPD_NET ? "rede"
+                                                                       : echofi_fw_reason((echofi_fw_err) g_upd.why)};
     return cloud_spawn();
 }
 
@@ -273,6 +337,18 @@ static void cloud_finish(int raw)
     int ok = g_cloud_done == CLOUD_OK, fetch_only = g_event.fetch_only;
     int confirmation_only = ok && !fetch_only && upload_accepted(raw);
     echofi_sync_done(&g_sync, ok, g_cloud_abort, fetch_only, confirmation_only);
+    if (ok && !fetch_only) g_check_due = 0;
+    if (g_download) {
+        g_download = 0;
+        echofi_update_ended(&g_upd, g_dl_why, g_door_abort);
+        update_save();
+        g_check_due = 1; /* tell the app how it went */
+        echofi_sync_settings_applied(&g_sync);
+        if (!g_dl_why) {
+            ADDLOG_INFO(LOG_FEATURE_GENERAL, "Ecofy: update %u in place, restarting", (unsigned) g_upd.version);
+            CMD_ExecuteCommand("reboot", 0);
+        }
+    }
     if (fetch_only && g_fetch == FETCH_RUNNING) {
         g_fetch = FETCH_NONE;
         g_fetched = 1;
@@ -281,16 +357,58 @@ static void cloud_finish(int raw)
     g_cloud_busy = 0;
 }
 
+/* With nothing else to do: starts the update the app asked for. 1 = started or about to report. */
+static int update_step(int raw, int door_open)
+{
+    if (!ECHOFI_FW_CLOUD || g_upd_tried || !g_owner[0] || g_cloud_busy || ef_air_busy() || g_fetch != FETCH_NONE ||
+        !Main_HasWiFiConnected())
+        return 0;
+    int changed, due = echofi_update_due(&g_upd, ECHOFI_FW_VERSION, echofi_battery_pct(ef_battery_mv()),
+                                         raw == door_open ? door_open : -1, &changed);
+    if (changed) { /* gave up or weak batteries: tell the app */
+        update_save();
+        g_check_due = 1;
+        echofi_sync_settings_applied(&g_sync);
+        return 1;
+    }
+    if (!due || ef_battery_mv() < 0) return 0;
+    g_upd_tried = 1;
+    if (ef_cred_keep() != 0) { /* the new firmware has no built-in key: it must be in the files */
+        snprintf(g_cloud_err, sizeof g_cloud_err, EF_ERR_NO_SPACE);
+        return 0;
+    }
+    echofi_update_started(&g_upd);
+    update_save();
+    g_door_abort = 0;
+    g_dl_deadline = ef_millis() + ECHOFI_UPDATE_MAX_S * 1000u;
+    g_download = 1;
+    if (cloud_start(raw) != 0) {
+        g_download = 0;
+        echofi_update_ended(&g_upd, ECHOFI_UPD_NET, 0);
+        update_save();
+        return 0;
+    }
+    return 1;
+}
+
 /* One step per second. Returns 1 while it is worth staying awake for the cloud. Failed: gives up
  * until the door changes again or the sensor wakes up again (stays pending). */
 int ef_cloud_second(int raw, int door_open, int quiet_recheck)
 {
     cloud_finish(raw);
+    if (g_download && raw == 1 && !g_door_abort) { /* the door comes first */
+        g_door_abort = 1;
+        g_cloud_abort = 1;
+    }
     /* during a conversation with the air conditioner the settings wait: it uses the ones in effect when it started */
-    if (echofi_sync_take_fresh(&g_sync, ef_air_busy()) && g_owner[0] && !strcmp(g_event_owner, g_owner) &&
-        remote_apply()) {
-        echofi_sync_settings_applied(&g_sync);
-        g_reconfigure = 1;
+    if (echofi_sync_take_fresh(&g_sync, ef_air_busy()) && g_owner[0] && !strcmp(g_event_owner, g_owner)) {
+        if (remote_apply()) {
+            echofi_sync_settings_applied(&g_sync);
+            g_reconfigure = 1;
+        }
+        if (ECHOFI_FW_CLOUD && g_res.remote[0] &&
+            echofi_update_request(&g_upd, g_res.remote, ECHOFI_FW_VERSION))
+            update_save();
     }
     fetch_step();
     echofi_sync_in_t in = {.raw = raw,
@@ -303,10 +421,12 @@ int ef_cloud_second(int raw, int door_open, int quiet_recheck)
                            .off_pending = g_sent.off,
                            .sent_door = g_sent.door,
                            .air_busy = ef_air_busy(),
-                           .wifi = Main_HasWiFiConnected()};
+                           .wifi = Main_HasWiFiConnected(),
+                           .check_due = g_check_due};
     echofi_sync_out_t out = echofi_sync_step(&g_sync, &in);
     if (out.upload && cloud_start(raw) != 0) echofi_sync_start_failed(&g_sync);
-    return out.hold;
+    if (!out.hold && update_step(raw, door_open)) return 1;
+    return out.hold || g_cloud_busy;
 }
 
 void ef_cloud_abort(void) { g_cloud_abort = 1; }

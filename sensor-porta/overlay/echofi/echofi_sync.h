@@ -29,6 +29,7 @@ typedef struct {
     int sent_door; /* what the database has */
     int air_busy;
     int wifi;
+    int check_due; /* woke up (or has news about an update): talk to the cloud even with nothing new */
 } echofi_sync_in_t;
 
 typedef struct {

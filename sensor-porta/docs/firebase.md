@@ -33,6 +33,7 @@ configuração e a atualização.
 | `ip` | IP do sensor na rede local |
 | `wakeups`, `awake_s`, `wake_reason` | medida do gasto: total de despertares, segundos acordado no ciclo anterior e por que acordou (0 ligou, 1 reinício, 3 pino, 4 relógio) |
 | `applied`, `applied_at` | `version` dos ajustes aplicados por último e quando |
+| `fw`, `fw_req`, `fw_state`, `fw_err` | versão do firmware e andamento da atualização |
 
 O sensor não tem relógio: as horas são as da chegada ao servidor. Sem internet, a mudança fica
 pendente e vai no próximo despertar; `door_at` e `air_off_at` saem então atrasados.
@@ -66,7 +67,7 @@ As regras são testadas no emulador: `cd firebase/teste && npm install && npm te
 ## `settings/<id>` (grava o dono; lê o sensor e o dono)
 
 Campos: `version` (inteiro que o app aumenta a cada mudança: os segundos desde 1970), `di`, `wait_s`
-(30-3600), `retry_s` (10-600), `max_tries` (1-10) e `update` (booleano, o firmware ainda ignora). O app
+(30-3600), `retry_s` (10-600), `max_tries` (1-10), `update` e `update_id` (atualização: ver atualizacao-pela-internet.md). O app
 grava o conjunto inteiro, não só o que mudou.
 
 Depois de cada envio de estado, na mesma conexão, o sensor lê `settings/<id>`. Se `version` for diferente
@@ -89,9 +90,7 @@ e o app continua mostrando o ajuste como pendente.
 
 ## O que falta do desenho
 
-1. Atualização com o sensor dormindo: o app grava `update: true`. Ao acordar, o sensor confirma,
-   fica acordado (até 15 min) e o app envia o arquivo direto para `ip`. Só dorme depois de terminar.
-2. Primeira configuração: não dormir com o celular conectado; dormir ao concluir, em 2 min se ninguém
+1. Primeira configuração: não dormir com o celular conectado; dormir ao concluir, em 2 min se ninguém
    conectar e no máximo em 15 min.
 
 A janela de 300 s depois de usar a página ainda não foi encurtada.

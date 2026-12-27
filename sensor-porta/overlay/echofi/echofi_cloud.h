@@ -33,6 +33,10 @@ typedef struct {
     unsigned awake_s; /* seconds awake in the previous cycle */
     int reason; /* reason for this wake-up: 0 power-on, 1 restart, 3 pin, 4 timer */
     uint32_t applied; /* version of the applied settings, still to be confirmed in the database (0 = nothing) */
+    unsigned fw; /* running firmware version (0 = don't send) */
+    uint32_t fw_req; /* update request being handled (0 = none): sends the next two too */
+    const char *fw_state; /* "downloading", "waiting", "battery", "failed" or "" */
+    const char *fw_err; /* why it failed, or "" */
     int fetch_only; /* 1 = only read the settings (before turning the air off); the fields above are not sent */
 } echofi_event_t;
 
@@ -49,7 +53,7 @@ typedef struct {
 /* PATCH JSON. Returns the size or -1. */
 int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e);
 
-#define ECHOFI_REMOTE_MAX 256
+#define ECHOFI_REMOTE_MAX 384
 
 typedef struct {
     int auth_changed; /* 1 = `a` changed (store it, even if the upload fails) */
@@ -69,5 +73,19 @@ int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX]);
  * step that failed. */
 int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e, echofi_cloud_res_t *res,
                       char *err, size_t err_max);
+
+/* Where a downloaded file goes. begin gets the total size; both return 0 to go on. */
+typedef struct {
+    void *ctx;
+    int (*begin)(void *ctx, uint32_t total);
+    int (*data)(void *ctx, const uint8_t *d, uint32_t n);
+} echofi_sink_t;
+
+#define ECHOFI_CHUNK 4096u
+
+/* Downloads https://host/path in ECHOFI_CHUNK ranges over one connection, so no TLS record has to
+ * be bigger than our buffer. 0 = the whole file went to the sink. */
+int echofi_cloud_download(const echofi_net_t *net, const char *host, const char *path, const echofi_sink_t *sink,
+                          char *err, size_t err_max);
 
 #endif
