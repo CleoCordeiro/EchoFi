@@ -67,7 +67,11 @@ class SensorHttp {
     if (method !== "POST") return {status: 404, body: "{}"};
     if (url === "/echofi/api/config") {
       const c = JSON.parse(body);
-      if (c.owner !== undefined && this.fb) { this.owner = c.owner; delete c.owner; }
+      if (c.owner !== undefined && this.fb) { // mesmas recusas do firmware
+        if (!/^[A-Za-z0-9]{0,128}$/.test(c.owner)) return {status: 400, body: '{"err":"ajuste inválido"}'};
+        if (this.semEspaco) return {status: 500, body: '{"err":"sem espaço na memória do sensor"}'};
+        this.owner = c.owner; delete c.owner;
+      }
       const t = Object.assign({}, this.cfg, c);
       if (body.length > 255 || t.wait_s < 30 || t.wait_s > 3600 || t.retry_s < 10 || t.retry_s > 600 || t.max_tries < 1 || t.max_tries > 10) return {status: 400, body: "{}"};
       this.cfg = t;

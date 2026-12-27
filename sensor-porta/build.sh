@@ -240,6 +240,15 @@ def logs(s):
     return n
 patch(root + "/src/logging/logging.c", logs)
 
+def lfs_inline(s):
+    # LittleFS de 32 KB = 8 blocos de 4 KB. Com cache de 16 B, todo arquivo acima de 16 B ocupa um
+    # bloco inteiro e a memória enche (gravar o dono falhava com erro 500). Com 512 B os arquivos
+    # pequenos ficam junto do diretório. Os arquivos já gravados continuam válidos.
+    a = ".cache_size = 16,"
+    assert s.count(a) == 1, "our_lfs.c mudou: cache do LittleFS"
+    return s.replace(a, ".cache_size = 512,", 1)
+patch(root + "/src/littlefs/our_lfs.c", lfs_inline)
+
 def wifi_fast(s):
     # reconexão rápida (canal+BSSID+PSK guardados: sem varredura nem PBKDF2). Se o roteador
     # mudou de canal ou a senha mudou, apaga o que foi guardado e a próxima tentativa

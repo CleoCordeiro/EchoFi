@@ -187,6 +187,9 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   assert.ok(!JSON.stringify(await page.evaluate(() => Object.assign({}, localStorage))).includes("segredo9"), "a senha não é guardada");
   sensor.withCloud(fb);
   await page.evaluate(() => { App.cloudPause = 50; });
+  sensor.semEspaco = true;
+  await tap("Ligar o sensor à conta"); await see("O sensor recusou o pedido (500: sem espaço na memória do sensor).");
+  sensor.semEspaco = false;
   await tap("Ligar o sensor à conta"); await see("Sensor ligado à conta."); await see("Atualizar agora"); await foto("conta-ligada");
   assert.equal(fb.db.usuarios[sensor.owner].sensores.SENSOR1, true);
   await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Último aviso"); await see("Nenhum registrado"); await see("61%");

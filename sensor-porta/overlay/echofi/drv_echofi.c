@@ -703,7 +703,8 @@ static int owner_set(const char *uid)
 {
     if (!strcmp(uid, g_owner)) return 0;
     init_lfs(1);
-    if (LFS_WriteFile(OWNER_FILE, (const byte *) uid, (int) strlen(uid), false) < 0) return -1;
+    int len = (int) strlen(uid); /* sem espaço o LittleFS devolve erro negativo */
+    if (LFS_WriteFile(OWNER_FILE, (const byte *) uid, len, false) != len) return -1;
     snprintf(g_owner, sizeof g_owner, "%s", uid);
     g_sent[0] = 255; /* dono novo: manda o estado atual */
     sent_save();
@@ -990,8 +991,9 @@ static int echofi_http(http_request_t *r)
             body[n] = 0;
             char owner[ECHOFI_UID_MAX];
             int has = echofi_owner_from_json(body, owner);
-            if (has < 0 || echofi_settings_from_json(&g_set, body) != 0 || !settings_save()) return json_reply(r, 400, "{}");
-            if (has && owner_set(owner) != 0) return json_reply(r, 500, "{}");
+            if (has < 0 || echofi_settings_from_json(&g_set, body) != 0) return json_reply(r, 400, "{\"err\":\"ajuste inválido\"}");
+            if (!settings_save() || (has && owner_set(owner) != 0))
+                return json_reply(r, 500, "{\"err\":\"sem espaço na memória do sensor\"}");
             echofi_led_confirm(&g_led);
             return json_reply(r, 200, "{}");
         }

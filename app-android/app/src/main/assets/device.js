@@ -27,7 +27,11 @@ window.Native = Native;
 const Sensor = {
   async http(ip, method, path, body, timeout = 6000) {
     const r = await Native.call("http", {ip, method, path, body: body === undefined ? null : body, timeout});
-    if (r.status !== 200) throw Object.assign(new Error("HTTP " + r.status), {code: "http", status: r.status});
+    if (r.status !== 200) {
+      let why = ""; // o sensor diz o motivo em {"err": "..."}
+      try { why = String(JSON.parse(r.body).err || ""); } catch (e) { /* sem motivo */ }
+      throw Object.assign(new Error("HTTP " + r.status), {code: "http", status: r.status, why});
+    }
     return r.body;
   },
   async json(...a) { return JSON.parse(await this.http(...a)); },

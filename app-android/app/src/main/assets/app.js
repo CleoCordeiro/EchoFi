@@ -363,7 +363,7 @@ const MSG = {
 };
 const explain = e => MSG[e.code] || (String(e.code).startsWith("auth:") ? "A conta recusou o pedido (" + e.code.slice(5) + ")."
   : e.code === "no_id" ? "O sensor ainda não conseguiu falar com o Firebase" + (e.detail ? " (" + e.detail + ")" : "") + ". Tente de novo."
-  : e.code === "http" ? "O sensor recusou o pedido (" + e.status + ")." : "Algo deu errado: " + (e.code || e.message));
+  : e.code === "http" ? "O sensor recusou o pedido (" + e.status + (e.why ? ": " + e.why : "") + ")." : "Algo deu errado: " + (e.code || e.message));
 // Roda uma ação longa mostrando o estado; se a pessoa saiu da tela, não mexe nela.
 async function run(busy, fn) {
   const at = S.i;
@@ -562,7 +562,7 @@ const ACTIONS = {
     });
   },
   soonNote() { notice("Ainda não disponível", "Por enquanto o sensor só tem a regra de desligar o ar-condicionado com a porta aberta."); },
-  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.11. O nome do sensor na rede Bluetooth continua EchoFi."); },
+  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.12. O nome do sensor na rede Bluetooth continua EchoFi."); },
   btInfo() { notice("Senha do Bluetooth", "Ela só é pedida ao parear de novo. O app guarda a que você criou neste celular."); },
   async addMenu() {
     const choice = await ask({title: "Adicionar", input: false, ok: "", rows:
