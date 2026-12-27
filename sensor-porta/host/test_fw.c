@@ -1,11 +1,12 @@
 /* Atualização assinada no PC: o mesmo código do firmware (echofi_fw.c e os dois
  * .inc que entram no hal_ota) sobre uma flash e uma conexão de mentira.
- * uso: test_fw <chave 65 bytes|-> <arquivo> [chunk=N] [cut=N] [len=N] [level=N] [trial=1] [bad=N] [busy=1]
+ * uso: test_fw <chave 65 bytes|-> <arquivo> [chunk=N] [cut=N] [len=N] [level=N] [trial=1] [bad=N] [drop=N] [busy=1]
  * Saída: "<status> <motivo> applied=<0|1> fs=<ok|changed> flash=<ok|bad>"  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 
 #include "../overlay/echofi/echofi_fw.h"
 
@@ -16,7 +17,7 @@
 
 static uint8_t flash[FLASH];
 static const uint8_t *g_key;
-static int g_trial, g_bad = -1;
+static int g_trial, g_bad = -1, g_drop;
 static unsigned g_level = 1;
 #define ECHOFI_FW_KEY g_key
 #define ECHOFI_FW_HAS_KEY (g_key != 0)
@@ -25,16 +26,22 @@ static unsigned g_level = 1;
 
 #define CMD_FLASH_WRITE_ENABLE 1
 #define CMD_FLASH_ERASE_SECTOR 2
-#define FLASH_XTX_16M_SR_WRITE_ENABLE 0
+#define CMD_FLASH_SET_PROTECT 3
 #define FLASH_PROTECT_NONE 0
-#define FLASH_UNPROTECT_LAST_BLOCK 1
+#define FLASH_PROTECT_ALL 2
+#define GLOBAL_INT_DECLARATION() int irq_
+#define GLOBAL_INT_DISABLE() (irq_ = g_irq_off, g_irq_off = 1)
+#define GLOBAL_INT_RESTORE() (g_irq_off = irq_)
+static int g_irq_off;
 static int protected_flash = 1;
 static void die(const char *m) { fprintf(stderr, "ERRO DO TESTE: %s\n", m); exit(3); }
 static void flash_init(void) {}
-static void flash_protection_op(int m, int t) { (void)m; protected_flash = t != FLASH_PROTECT_NONE; }
 static void flash_ctrl(int cmd, void *p)
 {
+    if (cmd == CMD_FLASH_SET_PROTECT) { protected_flash = *(int *)p != FLASH_PROTECT_NONE; return; }
     if (cmd != CMD_FLASH_ERASE_SECTOR) return;
+    /* outra tarefa não pode proteger a flash entre liberar e apagar/gravar */
+    if (!g_irq_off) die("apagou com as interrupções ligadas");
     uint32_t a = *(uint32_t *)p;
     if (protected_flash || a % 4096 || a < OTA_START || a >= LFS_BLOCKS_END) die("apagou onde não devia");
     memset(flash + a, 0xff, 4096);
@@ -42,6 +49,8 @@ static void flash_ctrl(int cmd, void *p)
 static void flash_write(char *d, uint32_t n, uint32_t a)
 {
     if (protected_flash || a < OTA_START || a + n > LFS_BLOCKS_END) die("gravou onde não devia");
+    if (!g_irq_off || n > 256) die("gravou sem proteção contra outra tarefa");
+    if (a == OTA_START && g_drop) { g_drop--; return; } /* escrita ignorada sem erro */
     for (uint32_t i = 0; i < n; i++) flash[a + i] &= (uint8_t)d[i]; /* NOR: só 1 -> 0 */
     if (g_bad >= 0 && a <= OTA_START + g_bad && OTA_START + g_bad < a + n) flash[OTA_START + g_bad] ^= 0x10;
 }
@@ -65,6 +74,9 @@ static int fake_recv(int fd, char *buf, int max, int flags)
     return (int)n; /* 0 = o outro lado fechou */
 }
 #define recv fake_recv
+#define setsockopt(...) ((void)tv, 0)
+#define SOL_SOCKET 0
+#define SO_RCVTIMEO 0
 static int status = 200;
 static const char *reason = "ok";
 static int http_rest_error(http_request_t *r, int code, char *msg) { (void)r; status = code; reason = strdup(msg); return 0; }
@@ -106,6 +118,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "trial=", 6)) g_trial = x;
         else if (!strncmp(argv[i], "bad=", 4)) g_bad = x;
         else if (!strncmp(argv[i], "busy=", 5)) busy = x;
+        else if (!strncmp(argv[i], "drop=", 5)) g_drop = x;
         else die(argv[i]);
     }
     /* firmware atual, LittleFS e um pacote antigo pendente na área de OTA */
