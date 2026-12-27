@@ -22,6 +22,7 @@ sensor-porta/host/test_door
 sensor-porta/host/test_cloud
 sensor-porta/host/test_hold
 sensor-porta/host/test_led
+sensor-porta/host/test_sync
 sensor-porta/host/test_text
 sensor-porta/host/test_storage
 

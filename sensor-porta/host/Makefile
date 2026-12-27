@@ -5,7 +5,7 @@ MBEDTLS ?= /usr
 LFS_SRC ?= ../work/OpenBK7231T_App/src/littlefs
 STORAGE := $(if $(wildcard $(LFS_SRC)/lfs.c),test_storage)
 CORE := ../overlay/echofi
-CFLAGS += -std=c99 -Wall -Wextra -I$(CORE) -I$(MBEDTLS)/include
+CFLAGS += -std=c99 -Wall -Wextra -Werror -I$(CORE) -I$(MBEDTLS)/include
 LDLIBS += -L$(MBEDTLS)/lib -lmbedtls -lmbedx509 -lmbedcrypto
 
 all: read_air test_coap test_logic test_settings test_door test_hold test_led test_sync test_post test_cloud test_text fake_air test_ble_proto ble_sim $(STORAGE)
