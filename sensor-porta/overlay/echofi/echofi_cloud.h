@@ -30,6 +30,7 @@ typedef struct {
     unsigned awake_s;  /* segundos acordado no ciclo anterior */
     int reason;        /* motivo deste despertar: 0 ligou, 1 reinício, 3 pino, 4 relógio */
     uint32_t applied;  /* versao dos ajustes aplicados, ainda a confirmar no banco (0 = nada) */
+    int fetch_only;    /* 1 = só lê os ajustes (antes de desligar o ar); os campos acima não vão */
 } echofi_event_t;
 
 typedef struct {
@@ -64,6 +65,7 @@ int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX]);
 
 /* Cria a conta ou renova o token se preciso, manda o evento e, na mesma conexão, confirma
  * `applied` e lê os ajustes. 0 = evento gravado (os dois extras podem falhar: ver res).
+ * Com fetch_only, só lê os ajustes: 0 = lidos (res->remote vazio se não houver).
  * err: passo que falhou. */
 int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_event_t *e,
                       echofi_cloud_res_t *res, char *err, size_t err_max);

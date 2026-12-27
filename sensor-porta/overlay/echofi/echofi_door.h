@@ -11,11 +11,13 @@
 #define ECHOFI_WINDOW_S 300  /* acordado depois de usar a página */
 #define ECHOFI_WIFI_MAX_S 30 /* espera do Wi-Fi antes de contar como falha */
 #define ECHOFI_AIR_MAX_S 120 /* tempo máximo do pedido ao ar */
+#define ECHOFI_FETCH_MAX_S 15 /* espera pela automação do Firebase; depois vale a gravada */
 
 /* O que sobrevive ao deep sleep (o driver grava na flash quando muda). */
 typedef struct {
     uint8_t tries;
-    uint8_t in_air; /* 1 = pedido ao ar em andamento; se reiniciar assim, conta como falha */
+    uint8_t in_air; /* 1 = pedido ao ar em andamento; se reiniciar assim, conta como falha.
+                     * 2 = buscando a automação; se reiniciar assim, desliga sem buscar */
     uint8_t recheck; /* echofi_state_t.recheck */
 } echofi_saved_t;
 
@@ -28,9 +30,11 @@ typedef struct {
     int keep_awake; /* teste, atualização ou Bluetooth em andamento */
     int touched;    /* a página foi usada desde o último passo */
     int air_result; /* echofi_air_result_t */
+    int fetched;    /* a busca pedida por DO_FETCH terminou, com ou sem sucesso */
 } echofi_door_in_t;
 
-typedef enum { ECHOFI_DO_NOTHING, ECHOFI_DO_SLEEP, ECHOFI_DO_AIR_OFF } echofi_do_t;
+/* DO_FETCH: venceu o tempo; buscar a automação mais nova antes de desligar o ar. */
+typedef enum { ECHOFI_DO_NOTHING, ECHOFI_DO_SLEEP, ECHOFI_DO_AIR_OFF, ECHOFI_DO_FETCH } echofi_do_t;
 
 typedef struct {
     echofi_do_t what;
@@ -42,6 +46,8 @@ typedef struct {
     echofi_state_t st;
     echofi_wake_t wake;
     int crashed;     /* reiniciou no meio de um pedido ao ar */
+    int no_fetch;    /* reiniciou no meio de uma busca: neste boot não busca */
+    int fetched;     /* já buscou para o desligamento em curso */
     int phase;
     int raw;         /* última leitura crua */
     int open;        /* leitura confirmada: 1, 0 ou -1 */

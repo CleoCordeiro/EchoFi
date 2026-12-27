@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-enum { PH_START, PH_WAIT, PH_WIFI, PH_AIR };
+enum { PH_START, PH_WAIT, PH_WIFI, PH_FETCH, PH_AIR };
 
 void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
                        echofi_wake_t wake, int window)
@@ -12,7 +12,8 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
     d->st.tries = saved->tries < rule->max_tries ? saved->tries : 0;
     d->st.recheck = saved->recheck <= ECHOFI_RECHECK_CYCLE ? saved->recheck : 0;
     d->wake = wake;
-    d->crashed = saved->in_air && wake == ECHOFI_WAKE_BOOT;
+    d->crashed = saved->in_air == 1 && wake == ECHOFI_WAKE_BOOT;
+    d->no_fetch = saved->in_air == 2 && wake == ECHOFI_WAKE_BOOT;
     d->phase = PH_START;
     d->raw = d->open = -1;
     d->window = window ? ECHOFI_BOOT_S : 0;
@@ -25,6 +26,7 @@ static void apply(echofi_door_t *d, echofi_decision_t dec)
     if (dec.act == ECHOFI_ACT_TURN_OFF_AIR) {
         d->phase = PH_WIFI;
         d->left = ECHOFI_WIFI_MAX_S;
+        d->fetched = 0;
     } else {
         d->phase = PH_WAIT;
         d->left = dec.act == ECHOFI_ACT_SLEEP_TIMER ? dec.sleep_s : 0;
@@ -66,7 +68,7 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
 
     if (d->phase == PH_START) {
         if (d->crashed) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
-        else decide(d, d->wake);
+        else decide(d, d->no_fetch ? ECHOFI_WAKE_TIMER : d->wake); /* o tempo já tinha vencido */
         d->crashed = 0;
     } else if (d->phase == PH_AIR) {
         /* espera a resposta mesmo se a porta fechar: o pedido já saiu */
@@ -76,9 +78,26 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
         decide(d, ECHOFI_WAKE_MAGNET); /* fechou: esquece tudo; abriu: conta do zero */
     } else if (d->phase == PH_WAIT && d->left && --d->left == 0) {
         decide(d, ECHOFI_WAKE_TIMER);
+    } else if (d->phase == PH_FETCH && (in->fetched || --d->left == 0)) {
+        d->fetched = 1;
+        if (!d->st.tries && !d->st.recheck && d->door_s < d->rule.wait_s) {
+            /* a automação nova espera mais: falta a diferença */
+            d->phase = PH_WAIT;
+            d->left = d->rule.wait_s - d->door_s;
+            d->counting = d->rule.wait_s;
+        } else {
+            d->phase = PH_WIFI;
+            d->left = ECHOFI_WIFI_MAX_S;
+        }
     }
 
     if (d->phase == PH_WIFI) {
+        if (in->configured && in->can_send && !d->fetched && !d->no_fetch) {
+            d->phase = PH_FETCH;
+            d->left = ECHOFI_FETCH_MAX_S;
+            out.what = ECHOFI_DO_FETCH;
+            return out;
+        }
         if (in->configured && in->can_send) {
             d->phase = PH_AIR;
             d->left = ECHOFI_AIR_MAX_S;
@@ -97,6 +116,7 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
 
 echofi_saved_t echofi_door_saved(const echofi_door_t *d)
 {
-    echofi_saved_t s = {d->st.tries, d->phase == PH_AIR || d->crashed, d->st.recheck};
+    int fetching = d->phase == PH_FETCH || (d->phase == PH_START && d->no_fetch);
+    echofi_saved_t s = {d->st.tries, d->phase == PH_AIR || d->crashed ? 1 : fetching ? 2 : 0, d->st.recheck};
     return s;
 }

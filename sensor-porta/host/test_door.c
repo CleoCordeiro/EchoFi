@@ -19,10 +19,20 @@ static void boot(echofi_wake_t w, int window)
     in = (echofi_door_in_t){.open = in.open, .configured = 1, .can_send = 1, .air_result = ECHOFI_AIR_NONE};
 }
 
+static int auto_fetch = 1; /* a busca responde no passo seguinte, sem nada novo */
+
 static echofi_do_t sec(void)
 {
     out = echofi_door_second(&d, &in);
     in.touched = 0;
+    in.fetched = 0;
+    if (auto_fetch && out.what == ECHOFI_DO_FETCH) {
+        in.fetched = 1;
+        out = echofi_door_second(&d, &in);
+        in.fetched = 0;
+        d.door_s--; /* os testes contam como um passo só */
+        if (d.window) d.window++;
+    }
     flash = echofi_door_saved(&d);
     return out.what;
 }
@@ -206,6 +216,45 @@ int main(void)
     sec();
     d.rule.wait_s = 30;
     CHECK(sec() == ECHOFI_DO_NOTHING && d.left >= 1);
+
+    /* venceu o tempo: busca a automação antes de desligar */
+    auto_fetch = 0;
+    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH && flash.in_air == 2);
+    CHECK(run(3) == 4);
+    in.fetched = 1;
+    CHECK(sec() == ECHOFI_DO_AIR_OFF && flash.in_air == 1);
+
+    /* sem resposta: desliga com o que está gravado */
+    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
+    CHECK(run(30) == ECHOFI_FETCH_MAX_S && out.what == ECHOFI_DO_AIR_OFF);
+
+    /* cada nova tentativa e cada conferência buscam de novo */
+    in.air_result = ECHOFI_AIR_FAIL;
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s == 60);
+    in.air_result = ECHOFI_AIR_NONE;
+    boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
+
+    /* a automação nova espera mais: dorme o que falta e busca de novo quando vencer */
+    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
+    d.rule.wait_s = 600;
+    in.fetched = 1;
+    CHECK(sec() == ECHOFI_DO_SLEEP && out.sleep_s > 410 && out.sleep_s <= 420);
+
+    /* fechou durante a busca: não desliga */
+    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
+    in.open = 0;
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_SLEEP && out.sleep_s == 0 && flash.in_air == 0);
+
+    /* reiniciou no meio da busca: desliga direto, sem buscar */
+    fresh(1); boot(ECHOFI_WAKE_TIMER, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_FETCH);
+    boot(ECHOFI_WAKE_BOOT, 0);
+    CHECK(run(5) == 2 && out.what == ECHOFI_DO_AIR_OFF);
 
     printf(fails ? "test_door: %d falha(s)\n" : "test_door: ok\n", fails);
     return fails != 0;
