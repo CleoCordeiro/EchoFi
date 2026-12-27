@@ -34,6 +34,15 @@
         "ip": {
           ".validate": "newData.isString() && newData.val().length <= 15"
         },
+        "despertares": {
+          ".validate": "newData.isNumber()"
+        },
+        "acordado_s": {
+          ".validate": "newData.isNumber()"
+        },
+        "motivo": {
+          ".validate": "newData.isNumber()"
+        },
         "aplicado": {
           ".validate": "newData.isNumber()"
         },

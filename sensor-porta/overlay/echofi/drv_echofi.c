@@ -111,6 +111,21 @@ static volatile int g_cloud_abort; /* o ar vai começar: o envio à nuvem desist
 static int g_batt_mv = -1;
 static void cloud_load(void);
 
+/* Para medir o gasto de pilha: quantas vezes acordou e quanto durou o ciclo anterior. Gravado uma
+ * vez por ciclo, ao dormir (um ciclo que trava não entra). */
+#define DIAG_FILE "echofi_diag"
+static struct { uint32_t wakes, awake_s; } g_diag;
+
+static void diag_load(void)
+{
+    byte *b = LFS_ReadFile(DIAG_FILE);
+    if (b) { /* sempre gravado inteiro */
+        memcpy(&g_diag, b, sizeof g_diag);
+        free(b);
+    }
+    g_diag.wakes++;
+}
+
 static void heap_note(void)
 {
     size_t h = xPortGetFreeHeapSize();
@@ -808,7 +823,8 @@ static int cloud_start(int door)
     snprintf(g_event_ip, sizeof g_event_ip, "%s", HAL_GetMyIPString());
     g_event = (echofi_event_t) {.owner = g_event_owner, .ip = g_event_ip, .door = door,
                                 .door_changed = door != g_sent[0], .battery_mv = g_batt_mv,
-                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1]};
+                                .battery_pct = echofi_battery_pct(g_batt_mv), .air = g_sent[1],
+                                .wakes = g_diag.wakes, .awake_s = g_diag.awake_s, .reason = g_rebootReason};
     g_cloud_abort = 0;
     g_cloud_done = 0;
     g_cloud_busy = 1;
@@ -899,6 +915,8 @@ static void door_second(void)
         /* dormir de propósito é um boot que deu certo; sem isto, 5 aberturas curtas da porta
          * (menos de 30 s acordado) poriam o OpenBeken em modo de segurança, sem driver nenhum */
         HAL_FlashVars_SaveBootComplete();
+        g_diag.awake_s = millis_() / 1000;
+        save_small(DIAG_FILE, &g_diag, sizeof g_diag);
         ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: dormindo (%u s; 0 = só o ímã)", (unsigned) out.sleep_s);
         g_pinDeepSleepWakeUp = out.sleep_s;
         g_bWantPinDeepSleep = true;
@@ -906,8 +924,10 @@ static void door_second(void)
 }
 
 /* ---- pilhas ---- */
-/* Liga o divisor só durante a leitura, para não gastar pilha. Chamada apenas pela thread de um
- * segundo; se o conversor estiver ocupado, fica a leitura anterior. */
+static int g_batt_raw = -1;
+
+/* Liga o divisor só durante a leitura, para não gastar pilha. Chamada em EchoFi_Init, antes do Wi-Fi:
+ * com o rádio ligado a tensão das pilhas cai e a leitura sai baixa. */
 static void battery_read(void)
 {
 #ifdef BATT_EN_PIN
@@ -932,20 +952,21 @@ static void battery_read(void)
     }
     HAL_PIN_SetOutputValue(BATT_EN_PIN, 0);
     if (same == 5) raw = sum / 5;
-    int mv = echofi_battery_mv(raw, saradc_val.low, saradc_val.high);
-    if (mv >= 0) g_batt_mv = mv;
-    else ADDLOG_INFO(LOG_FEATURE_GENERAL, "EchoFi: pilhas sem leitura (%d)", raw);
+    g_batt_raw = raw;
 #endif
 }
 
+/* Converte a leitura feita antes do Wi-Fi. Só mede de novo (a cada BATT_EVERY_S) se ela falhou. */
 static void battery_second(void)
 {
+#ifdef BATT_EN_PIN
     static int wait;
-    if (g_sleeping || --wait > 0) return;
-#ifdef BATT_EVERY_S
+    if (g_sleeping || g_batt_mv >= 0) return;
+    g_batt_mv = echofi_battery_mv(g_batt_raw, saradc_val.low, saradc_val.high);
+    if (g_batt_mv >= 0 || --wait > 0) return;
     wait = BATT_EVERY_S;
-#endif
     battery_read();
+#endif
 }
 
 /* ---- página /echofi e API JSON ---- */
@@ -971,16 +992,17 @@ static int send_page(http_request_t *r)
 
 static int api_state(http_request_t *r)
 {
-    char *j = malloc(1152);
+    char *j = malloc(1216);
     if (!j) return json_reply(r, 500, "{}");
     char cfgj[200];
     echofi_settings_to_json(&g_set, cfgj, sizeof cfgj);
     heap_note();
-    snprintf(j, 1152,
+    snprintf(j, 1216,
              "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
              "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
              "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
-             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"}}",
+             "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
+             "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d}",
              g_door.open < 0 ? "unknown" : (g_door.open ? "open" : "closed"), (unsigned) g_door.door_s,
              g_batt_mv, echofi_battery_pct(g_batt_mv), g_last, g_err, (unsigned) xPortGetFreeHeapSize(), (unsigned) g_heap_min,
              CFG_GetWiFiSSID(), HAL_GetMyIPString(), HAL_GetWifiStrength(),
@@ -988,7 +1010,8 @@ static int api_state(http_request_t *r)
              cred_has("echofi/client.pem", echofi_cred_pem) ? "true" : "false",
              cred_has("echofi/client.key", echofi_cred_key) ? "true" : "false",
              g_test_state == 1 ? "running" : (g_test_state == 2 ? "done" : "idle"), g_test_text,
-             g_auth ? g_auth->uid : "", g_owner, g_cloud_err);
+             g_auth ? g_auth->uid : "", g_owner, g_cloud_err,
+             (unsigned) g_diag.wakes, (unsigned) g_diag.awake_s, (int) g_rebootReason);
     json_reply(r, 200, j);
     free(j);
     return 0;
@@ -1398,6 +1421,8 @@ void EchoFi_Init(void)
         shrink_file("echofi/nomes.json");
     }
     door_init();
+    diag_load();
+    battery_read(); /* depois de door_init, que diz qual pino é o do ímã */
     led_init();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
     CMD_RegisterCommand("EchoFiAirRead", CMD_AirRead, NULL);
