@@ -108,6 +108,19 @@ final class Net {
         return new JSONObject().put("status", Integer.parseInt(line[1])).put("body", new String(b, bodyAt, b.length - bodyAt, "UTF-8"));
     }
 
+    private LinkAddress address(Network net) {
+        LinkProperties lp = cm.getLinkProperties(net);
+        if (lp != null) for (LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address) return a;
+        return null;
+    }
+
+    /** Endereço deste celular no Wi-Fi. */
+    String myIp() throws Problem {
+        LinkAddress a = address(wifi());
+        if (a == null) throw new Problem("no_wifi");
+        return a.getAddress().getHostAddress();
+    }
+
     /** O sensor não se anuncia na rede: tenta o último endereço e depois todos os da rede do Wi-Fi. */
     JSONObject find(String last) throws Problem, InterruptedException {
         Network net = wifi();
@@ -116,13 +129,10 @@ final class Net {
             if (r != null) return r;
         }
         int me = 0, prefix = 24;
-        LinkProperties lp = cm.getLinkProperties(net);
-        if (lp != null) {
-            for (LinkAddress a : lp.getLinkAddresses()) {
-                if (!(a.getAddress() instanceof Inet4Address)) continue;
-                for (byte b : a.getAddress().getAddress()) me = me << 8 | (b & 0xFF);
-                prefix = Math.min(30, Math.max(22, a.getPrefixLength())); // no máximo 1022 endereços
-            }
+        LinkAddress own = address(net);
+        if (own != null) {
+            for (byte b : own.getAddress().getAddress()) me = me << 8 | (b & 0xFF);
+            prefix = Math.min(30, Math.max(22, own.getPrefixLength())); // no máximo 1022 endereços
         }
         if (me == 0) throw new Problem("no_wifi");
         int hosts = (1 << (32 - prefix)) - 1, base = me & ~hosts, asked = 0;

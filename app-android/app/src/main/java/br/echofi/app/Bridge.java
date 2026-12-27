@@ -163,6 +163,9 @@ final class Bridge {
                 work(r, () -> net.find(last));
                 break;
             }
+            case "myIp":
+                work(r, net::myIp);
+                break;
             case "pickText":
                 pick(true, a.getInt("max"), r);
                 break;

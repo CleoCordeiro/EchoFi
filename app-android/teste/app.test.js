@@ -25,7 +25,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   const HANDLERS = {
     bleScan() { setTimeout(() => event("found", {addr: "AA:BB", name: "EchoFi-SIM1", rssi: -50}), 100); return null; },
     bleScanStop: () => null,
-    openLocation: () => null,
+    openLocation: () => null, myIp: () => "192.168.1.176",
     bleConnect() { const s = sim = new BleSim(h => event("data", h), () => { bleLog += s.log; event("closed", null); }, "", ima); return null; },
     bleWrite({hex}) { sim.write(hex); return null; },
     bleClose() { if (sim) sim.close(); return null; },
@@ -90,7 +90,10 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   // escolher o ar pelo Wi-Fi
   await see("Qual ar você quer desligar?"); await see("192.168.1.124");
   assert.match(bleLog, /SENHA trocada[\s\S]*SAVE ssid=minhaRede/);
-  await tap(/192\.168\.1\.124/); await tap("Dar nome"); await page.fill("#resp", "Escritório"); await tap("Pronto");
+  await see("Sala"); await see("Ar-condicionado sem nome"); await foto("ares");
+  assert.equal(await page.getByText("192.168.1.176").count(), 0, "o celular não aparece como ar");
+  await see("Terminar depois");
+  await tap(/192\.168\.1\.124/); await foto("nome-do-ar"); await page.fill("#resp", "Escritório"); await tap("Pronto"); await foto("ar-com-nome");
   answers.text = [{name: "a", text: "-----BEGIN CERTIFICATE-----\nx"}];
   await tap("Escolher arquivos"); await see("Escolha os dois arquivos juntos");
   answers.text.push({name: "b", text: "-----BEGIN RSA PRIVATE KEY-----\ny"});

@@ -42,7 +42,8 @@ class SensorHttp {
     const ok = o => ({status: 200, body: typeof o === "string" ? o : JSON.stringify(o)}), u = new URL("http://x" + url);
     if (url === "/echofi/api/state") return ok(this.state());
     if (url === "/echofi/api/air/scan") return ok({found: [
-      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154, name: "Ar-condicionado"},
+      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154, name: "Sala"},
+      {di: "00000000-0000-0000-0000-000000009d94", ip: "192.168.1.176", port: 49154, name: "Ar-condicionado"}, // o próprio celular
       {di: "e296de9c-34bf-e69a-6e16-e728c87fef44", ip: "192.168.1.124", port: 49154, name: "Ar-condicionado"}]});
     if (method === "GET" && u.pathname === "/cfg_wifi_set") {
       this.wifi = u.searchParams.get("ssid"); this.pass = u.searchParams.get("pass");
