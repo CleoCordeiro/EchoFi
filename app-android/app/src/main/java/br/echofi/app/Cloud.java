@@ -37,11 +37,14 @@ import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -247,6 +250,123 @@ final class Cloud {
         main.postDelayed(() -> r.fail("offline"), 10000); // só vale se a resposta não veio antes
     }
 
+    private int pending; // leituras e gravações da conta em curso: não desconectar no meio
+
+    private Runnable online() {
+        pending++;
+        db.goOnline();
+        boolean[] done = {false};
+        return () -> {
+            if (done[0]) return;
+            done[0] = true;
+            if (--pending == 0 && watched == null) db.goOffline();
+        };
+    }
+
+    /** {casa, sensores: {id: estado, ou null se esta conta já não pode ler}} de quem está na conta. */
+    void home(Bridge.Reply r) {
+        FirebaseUser u = auth.getCurrentUser();
+        if (u == null) {
+            r.fail("signed_out");
+            return;
+        }
+        Runnable done = online();
+        Runnable offline = () -> {
+            done.run();
+            r.fail("offline");
+        };
+        main.postDelayed(offline, 10000);
+        Runnable stop = () -> main.removeCallbacks(offline);
+        JSONObject out = new JSONObject(), sensors = new JSONObject();
+        int[] left = {1};
+        Runnable next = () -> {
+            if (--left[0] > 0) return;
+            stop.run();
+            done.run();
+            r.ok(out);
+        };
+        Runnable failed = () -> {
+            stop.run();
+            done.run();
+            r.fail("cloud");
+        };
+        read(db.getReference("usuarios").child(u.getUid()), (user, error) -> {
+            if (error != null) {
+                failed.run();
+                return;
+            }
+            try {
+                Object casa = user.child("casa").getValue();
+                out.put("casa", casa == null ? JSONObject.NULL : JSONObject.wrap(casa)).put("sensores", sensors);
+            } catch (JSONException e) {
+                // não acontece: só texto, número e sim/não
+            }
+            for (DataSnapshot child : user.child("sensores").getChildren()) {
+                String id = child.getKey();
+                left[0]++;
+                read(db.getReference("sensores").child(id), (state, refused) -> {
+                    // só a recusa das regras diz que o sensor já não é desta conta; outra falha não diz nada
+                    if (refused != null && refused.getCode() != DatabaseError.PERMISSION_DENIED) {
+                        failed.run();
+                        return;
+                    }
+                    Object v = state == null ? null : state.getValue();
+                    try {
+                        sensors.put(id, v == null ? JSONObject.NULL : JSONObject.wrap(v));
+                    } catch (JSONException e) {
+                        // não acontece
+                    }
+                    next.run();
+                });
+            }
+            next.run();
+        });
+    }
+
+    private static void read(DatabaseReference at, BiConsumer<DataSnapshot, DatabaseError> then) {
+        at.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(DataSnapshot s) {
+                then.accept(s, null);
+            }
+
+            @Override
+            public void onCancelled(DatabaseError e) {
+                then.accept(null, e);
+            }
+        });
+    }
+
+    /** Grava campos dentro de usuarios/<uid>; a chave é o caminho ("casa/nome") e null apaga. */
+    void save(JSONObject values, Bridge.Reply r) throws JSONException {
+        FirebaseUser u = auth.getCurrentUser();
+        if (u == null) {
+            r.fail("signed_out");
+            return;
+        }
+        Map<String, Object> map = new HashMap<>();
+        for (Iterator<String> i = values.keys(); i.hasNext(); ) {
+            String k = i.next();
+            Object v = values.get(k);
+            if (v instanceof JSONArray) {
+                List<Object> list = new ArrayList<>();
+                for (int n = 0; n < ((JSONArray) v).length(); n++) list.add(((JSONArray) v).get(n));
+                v = list;
+            }
+            map.put(k, v == JSONObject.NULL ? null : v);
+        }
+        Runnable done = online();
+        db.getReference("usuarios").child(u.getUid()).updateChildren(map, (e, ref) -> {
+            done.run();
+            if (e == null) r.ok(null);
+            else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
+        });
+        main.postDelayed(() -> { // só vale se a resposta não veio antes
+            done.run();
+            r.fail("offline");
+        }, 10000);
+    }
+
     /** Escuta o estado do sensor; null desconecta (app em segundo plano ou sem conta). Repetir não faz nada. */
     void watch(String sensor) {
         if (sensor != null && watched != null && sensor.equals(watched.getKey())) return;
@@ -257,7 +377,7 @@ final class Cloud {
             watched = null;
         }
         if (sensor == null || auth.getCurrentUser() == null) {
-            db.goOffline();
+            if (pending == 0) db.goOffline();
             return;
         }
         db.goOnline();

@@ -22,10 +22,10 @@ store.sensor = Object.assign({name: "Sensor de porta", room: 0}, store.sensor);
 store.rooms = store.rooms && store.rooms.length ? store.rooms : ["Casa"];
 store.airRoom = store.airRoom || {};
 store.theme = store.theme || 0;
-const persist = () => localStorage.setItem("echofi", JSON.stringify(store));
+const persist = () => { localStorage.setItem("echofi", JSON.stringify(store)); Home.later(); }; // sync.js leva à conta
 
 const S = {i: START, busy: "", err: "", linkMail: "", ip: "", live: null, cfg: null, airs: [], nets: null, net: "", netNote: "",
-           found: [], pick: null, ble: null, mail: "", firm: null, progress: -1, test: "", filter: 0, draft: null, airFrom: SENSOR, firstSetup: false};
+           found: [], pick: null, ble: null, account: "", mail: "", firm: null, progress: -1, test: "", filter: 0, draft: null, airFrom: SENSOR, firstSetup: false};
 let misses = 0, liveAt = 0; // consultas seguidas sem resposta e hora da última leitura do sensor
 const fresh = () => !!S.live && Date.now() - liveAt < 7000; // leitura velha não vale como estado da porta atual
 // ligado: o sensor já recebeu o dono desta conta e tem identidade na nuvem. No dia a dia o app lê só o Firebase.
@@ -132,6 +132,9 @@ ${S.sent ? `<div role="status">${hint("Se houver uma conta com este e-mail, o li
   },
   [HOME]() {
     const top = `<div class="top">${brand}${circle("plus", "Adicionar dispositivo", "addMenu", "", "solid")}</div>`;
+    if (!paired() && S.account === "loading") return wrap(top, `<div class="card center" style="padding:36px 16px" role="status">${spinner()}<p style="margin-top:12px">Procurando o sensor da sua conta…</p></div>`, nav(HOME));
+    if (!paired() && S.account === "failed") return wrap(top, `<div class="card center" style="padding:28px 16px" role="status"><h3 style="margin:0 0 6px">Sem resposta da sua conta</h3><p>Não deu para ver se ela já tem um sensor. Confira a internet.</p></div>
+<div style="margin-top:14px">${btn("Tentar de novo", "retryAccount", "", "primary")}</div><div class="center" style="margin-top:8px">${btn("Configurar um sensor", "pairScreen")}</div>`, nav(HOME));
     if (!paired()) return wrap(top, `<div class="hero" style="min-height:190px">${art()}<h1 style="font-size:26px">Vamos começar</h1><p style="max-width:62%">Coloque o sensor na porta e configure uma vez. Depois ele trabalha sozinho.</p></div>
 <div style="margin-top:18px">${btn("Configurar o sensor " + ic("arrow"), "pairScreen", "", "primary")}</div><div class="center" style="margin-top:8px">${btn(S.busy ? spinner() + "Procurando…" : "Já está configurado", "find", "", "link", !!S.busy)}</div>${problem()}`, nav(HOME));
     const l = store.last, airs = knownAirs(), rooms = store.rooms;
@@ -340,7 +343,7 @@ async function claim() {
   if (c.id && c.registered !== me.uid) { await Cloud.register(c.id); c.registered = me.uid; persist(); }
 }
 let claiming = Promise.resolve();
-const claimLater = () => { claiming = claiming.then(claim).then(() => { if (!ask.cancel) render(); watchCloud(); }).catch(() => {}); }; // falhou: fica para a próxima conexão
+const claimLater = () => { claiming = claiming.then(claim).then(() => { if (!ask.cancel) render(); watchCloud(); Home.later(); }).catch(() => {}); }; // falhou: fica para a próxima conexão
 
 /* ---- desenho e navegação ---- */
 let shown = "", shownView = -1;
@@ -455,9 +458,21 @@ async function entered() {
   S.linkMail = "";
   if ($("pw")) $("pw").value = "";
   claimLater(); // se o sensor está acordado, já fica sabendo quem é o dono
-  // conta nova segue direto para o sensor; quem já tem um neste celular vai para a Casa
-  if (paired()) { go(HOME); peek(); }
-  else await ACTIONS.pairScreen();
+  // quem já tem o sensor neste celular ou na conta vai para a Casa; conta sem sensor segue para a configuração
+  const had = paired();
+  go(HOME);
+  if (had) peek();
+  if (await openAccount() === "none" && !had && S.i === HOME) await ACTIONS.pairScreen();
+}
+// Junta o celular com a conta: num celular novo traz o sensor, nos outros leva o que falta.
+async function openAccount() {
+  if (!Cloud.account() || [PAIR, WIFI, FINISH].includes(S.i)) return ""; // no meio da configuração não troca nada
+  if (!paired()) { S.account = "loading"; if (S.i === HOME) render(); }
+  const r = await Home.sync();
+  S.account = r === "failed" ? "failed" : "";
+  watchCloud();
+  if (!ask.cancel && !hidden) render();
+  return r;
 }
 // Liga o sensor acordado à conta: manda o dono, espera a identidade dele na nuvem e anota na conta.
 async function linkSensor(still) {
@@ -646,6 +661,7 @@ const ACTIONS = {
   back() { App.back(); },
   keep() {},
   filter(v) { S.filter = +v; render(); },
+  retryAccount() { openAccount(); },
   openSensor() { go(SENSOR); if (!fresh()) peek(); },
   signIn() { enter("signIn"); },
   signUp() { enter("signUp"); },
@@ -673,7 +689,7 @@ const ACTIONS = {
     await Cloud.signOut();
     watchCloud();
     if (store.cloud) { delete store.cloud.data; delete store.cloud.ajustes; delete store.cloud.checked; delete store.cloud.registered; persist(); }
-    S.mail = S.linkMail = "";
+    S.mail = S.linkMail = S.account = "";
     go(WELCOME);
   },
   link() {
@@ -683,7 +699,7 @@ const ACTIONS = {
     }).then(watchCloud);
   },
   soonNote() { notice("Ainda não disponível", "Por enquanto o sensor só tem a regra de desligar o ar-condicionado com a porta aberta."); },
-  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.16. O nome do sensor na rede Bluetooth continua EchoFi."); },
+  about() { notice("Ecofy", "Sensor de porta que desliga o ar-condicionado. Versão 0.18. O nome do sensor na rede Bluetooth continua EchoFi."); },
   btInfo() { notice("Senha do Bluetooth", "Só é pedida se este sensor já tiver uma senha. O app guarda a que foi digitada neste celular."); },
   async addMenu() {
     const choice = await ask({title: "Adicionar", input: false, ok: "", rows:
@@ -726,10 +742,9 @@ const ACTIONS = {
     toast("Ajustes salvos.");
   },
   async remove() {
-    if (await ask({title: "Remover sensor?", text: "O app esquece este sensor. O sensor continua com a configuração dele e segue funcionando.", input: false, ok: "Remover"}) === null) return;
-    delete store.last;
-    delete store.cloud;
-    store.sensor = {name: "Sensor de porta", room: 0};
+    if (await ask({title: "Remover sensor?", text: (linked() ? "Sua conta esquece este sensor, em todos os celulares." : "O app esquece este sensor.") + " O sensor continua com a configuração dele e segue funcionando.", input: false, ok: "Remover"}) === null) return;
+    if (linked()) store.removed = {uid: Cloud.account().uid, id: store.cloud.id};
+    Home.forget();
     persist();
     Object.assign(S, {ip: "", cfg: null, live: null, airs: [], wrong: "", filter: 0});
     go(HOME);
@@ -978,6 +993,7 @@ const App = {
     hidden = !on;
     if (!on) return watchCloud(); // segundo plano: desconecta
     render(); // o que estava na tela já pode estar velho
+    openAccount(); // pode ter mudado em outro celular
     poll();
     peek();
     watchCloud(); // app aberto de novo: conecta e recebe o último estado
@@ -1015,4 +1031,4 @@ document.addEventListener("input", e => {
 applyTheme();
 render();
 // só depois de saber a conta: com o sensor ligado a ela, o app não o consulta direto
-Cloud.load().catch(() => {}).then(() => { go(Cloud.account() ? HOME : WELCOME); peek(); });
+Cloud.load().catch(() => {}).then(() => { go(Cloud.account() ? HOME : WELCOME); peek(); openAccount(); });
