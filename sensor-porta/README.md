@@ -95,7 +95,7 @@ A pilha BLE do SDK pesa ~175 KB de flash e ~20 KB de RAM mesmo sem uso; o heap r
 
 ## Página de configuração
 
-`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver sempre inicia sozinho). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã; as pilhas continuam "sem leitura".
+`python3 host/portal_dev.py 8080` abre a **mesma página** no PC com dados falsos (`http://127.0.0.1:8080/echofi`); `node host/test_portal.js 8080` percorre a página num navegador (precisa de `playwright`). No aparelho: `http://<ip>/echofi` (o driver sempre inicia sozinho). Wi-Fi usa a busca e o salvamento do próprio OpenBeken (`/cfg_wifi`), o certificado sobe por `/api/lfs/echofi/` e a configuração fica em `echofi_config.json`. A porta aparece quando há um pino de ímã. As pilhas são medidas no boot e a cada 60 s acordado (P23 em 1 liga o divisor só durante a leitura; P20 lê metade da tensão, o mesmo canal que o firmware original usa; 2,4 V = 0 %, 3,0 V = 100 %), em `battery_mv` e `battery_pct`; **não conferido no aparelho**.
 
 ## Porta, sono e ar
 

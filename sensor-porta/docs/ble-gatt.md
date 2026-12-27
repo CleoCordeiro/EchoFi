@@ -60,7 +60,7 @@ Resposta = mesmo `op` com o bit 7 ligado (`op | 0x80`), com a carga em **JSON UT
 | op | Nome | Carga do pedido | Resposta (além de `ok`) |
 |---|---|---|---|
 | 0x01 | `HELLO` | 1 byte: versão do app (1) | `proto` (1), `id` ("AB12"), `nonce` (hex, para o `AUTH`), `authed`, `file_max` (3072), `data_max` (400), `left` (segundos até desligar) |
-| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries,door_inv}`, `pins{door,btn,pull,level}` (`-1` = sem pino; `level` é o nível atual do ímã), `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left` |
+| 0x02 | `GET` | — | `wifi{ssid,ip,rssi,ok,staged}`, `cfg{di,ip,port,wait_s,retry_s,max_tries,door_inv}`, `pins{door,btn,pull,level}` (`-1` = sem pino; `level` é o nível atual do ímã), `cert{pem,key}` (existem?), `test{state,text}`, `pass_default`, `heap`, `left`, `battery_mv` (tensão das pilhas) e `battery_pct` (0-100); `-1` = ainda sem leitura |
 | 0x03 | `WIFI` | `ssid` `0x00` `senha` (ssid 1-32 bytes; senha vazia = rede aberta, ou 8-63 bytes) | só guarda; vale no `SAVE` |
 | 0x04 | `CFG` | JSON de até 259 bytes com qualquer destes campos: `di`, `ip`, `port`, `wait_s` (30-3600), `retry_s` (10-600), `max_tries` (1-10), `door_inv` (0/1; 1 = pino em nível alto com a porta fechada), `door_pin` e `btn_pin` (número do GPIO; 255 = nenhum), `door_pull` (0 nenhuma, 1 para cima, 2 para baixo) | grava na hora (`echofi_config.json`) |
 | 0x05 | `FILE_BEGIN` | `slot`(1 byte: 1 = `client.pem`, 2 = `client.key`) `total`(u16 LE, ≤ 3072) `crc32`(u32 LE, o mesmo do zlib) | prepara |

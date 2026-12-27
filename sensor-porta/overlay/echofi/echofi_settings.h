@@ -64,4 +64,8 @@ int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json,
 /* Pilhas: mesma curva do firmware original (2400 mV = 0 %, 3000 mV = 100 %). -1 sem leitura. */
 int echofi_battery_pct(int mv);
 
+/* Tensão das pilhas em mV a partir da leitura do ADC (o P20 vê metade) e da calibração do chip
+ * (leituras que correspondem a 1 V e 2 V no pino). -1 se a leitura ou a calibração não servem. */
+int echofi_battery_mv(int raw, int cal_1v, int cal_2v);
+
 #endif

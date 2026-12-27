@@ -262,6 +262,13 @@ int echofi_found_to_json(const echofi_found_t *f, int n, const char *names_json,
     return len;
 }
 
+int echofi_battery_mv(int raw, int cal_1v, int cal_2v)
+{
+    if (raw <= 0 || cal_2v <= cal_1v) return -1;
+    int mv = 2 * (1000 + (raw - cal_1v) * 1000 / (cal_2v - cal_1v));
+    return mv > 0 ? mv : -1;
+}
+
 int echofi_battery_pct(int mv)
 {
     if (mv < 0) return -1;
