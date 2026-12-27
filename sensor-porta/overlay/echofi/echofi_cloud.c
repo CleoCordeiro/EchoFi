@@ -106,7 +106,9 @@ typedef struct {
     char rsp[RSP_MAX];
 } tls_t;
 
-static const int SUITES[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0};
+/* Os servidores de login têm certificado ECDSA; o do banco (firebaseio.com) só RSA. */
+static const int SUITES[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+                             MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 0};
 
 /* Repete enquanto for só espera. 0 = pode continuar. */
 static int again(const echofi_net_t *net, int r, uint32_t t0)
@@ -117,13 +119,16 @@ static int again(const echofi_net_t *net, int r, uint32_t t0)
 }
 
 /* Manda t->req (já montado, req_len bytes) e deixa a resposta inteira em t->rsp.
- * Devolve o status HTTP ou < 0; *step = passo que falhou, *code = erro do mbedTLS. */
-static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req_len, const char **step, int *code)
+ * Devolve o status HTTP ou < 0; *step = passo que falhou, *code = erro do mbedTLS,
+ * *info = número do alerta do servidor ou o motivo da recusa do certificado (0 = nenhum). */
+static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req_len, const char **step, int *code,
+                 unsigned *info)
 {
     uint32_t t0 = net->millis();
     int r, status = -1;
     size_t got = 0;
     *code = 0;
+    *info = 0;
     *step = "rede";
     if (net->stop && net->stop(net->ctx)) return -1;
     if (net->open(net->ctx, host) != 0) return -1;
@@ -151,7 +156,11 @@ static int https(const echofi_net_t *net, tls_t *t, const char *host, size_t req
 
     *step = "handshake TLS";
     while ((r = mbedtls_ssl_handshake(&t->ssl)) != 0)
-        if (again(net, r, t0)) goto fail;
+        if (again(net, r, t0)) {
+            if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) *info = t->ssl.in_msg[1];
+            else if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) *info = (unsigned) mbedtls_ssl_get_verify_result(&t->ssl);
+            goto fail;
+        }
 
     *step = "enviar";
     for (size_t off = 0; off < req_len; off += (size_t) (r > 0 ? r : 0)) {
@@ -202,7 +211,8 @@ static size_t request(tls_t *t, const char *method, const char *host, const char
 }
 
 /* Conta nova (refresh vazio) ou token novo. 0 = ok. */
-static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *changed, const char **step, int *code)
+static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *changed, const char **step, int *code,
+                unsigned *info)
 {
     const int fresh = !a->refresh[0];
     const char *host = fresh ? ECHOFI_FB_SIGNUP_HOST : ECHOFI_FB_TOKEN_HOST;
@@ -219,7 +229,7 @@ static int auth(const echofi_net_t *net, tls_t *t, echofi_auth_t *a, int *change
         free(body);
     }
     if (!n) return -1;
-    int status = https(net, t, host, n, step, code);
+    int status = https(net, t, host, n, step, code, info);
     if (status < 0) return -1;
     if (status != 200) {
         /* conta apagada ou token revogado: da próxima vez cria outra */
@@ -247,22 +257,23 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
 {
     const char *step = "memória";
     int code = 0, ret = -1, renewed = 0;
+    unsigned info = 0;
     char body[384];
     *auth_changed = 0;
     tls_t *t = malloc(sizeof *t);
     if (!t || echofi_cloud_body(body, sizeof body, e) < 0) goto out;
     if (!a->refresh[0] || !a->id_token[0]) {
-        if (auth(net, t, a, auth_changed, &step, &code) != 0) goto out;
+        if (auth(net, t, a, auth_changed, &step, &code, &info) != 0) goto out;
         renewed = 1;
     }
     for (;;) {
         size_t n = request(t, "PATCH", ECHOFI_FB_DB_HOST, "/sensores/%s.json?print=silent&auth=%s", a->uid,
                            a->id_token, "application/json", body);
         if (!n) { step = "montar pedido"; goto out; }
-        int status = https(net, t, ECHOFI_FB_DB_HOST, n, &step, &code);
+        int status = https(net, t, ECHOFI_FB_DB_HOST, n, &step, &code, &info);
         if (status == 200 || status == 204) { ret = 0; break; }
         if (status == 401 && !renewed) { /* token vencido */
-            if (auth(net, t, a, auth_changed, &step, &code) != 0) goto out;
+            if (auth(net, t, a, auth_changed, &step, &code, &info) != 0) goto out;
             renewed = 1;
             continue;
         }
@@ -272,6 +283,10 @@ int echofi_cloud_send(const echofi_net_t *net, echofi_auth_t *a, const echofi_ev
 out:
     free(t);
     if (ret == 0) err[0] = 0;
+    else if (code == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
+        snprintf(err, err_max, "%s -0x%04x alerta %u", step, (unsigned) -code, info);
+    else if (code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
+        snprintf(err, err_max, "%s -0x%04x cert 0x%x", step, (unsigned) -code, info);
     else if (code < 0) snprintf(err, err_max, "%s -0x%04x", step, (unsigned) -code);
     else snprintf(err, err_max, "%s %d", step, code);
     return ret;

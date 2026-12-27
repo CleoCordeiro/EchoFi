@@ -63,6 +63,8 @@ A janela de 300 s depois de usar a página só sai quando o app já usar o Fireb
 ## Não testado no aparelho
 
 Nada disto rodou na placa. No PC, o mesmo código e a mesma configuração do mbedTLS fecharam TLS com
-`identitytoolkit` e `securetoken` (cadeia conferida com a GTS Root R1). O certificado do host do
-banco **não** foi conferido: se falhar, `cloud.err` mostra `handshake TLS -0x....`. Falta medir o
+`identitytoolkit` e `securetoken` (cadeia conferida com a GTS Root R1). O banco (`firebaseio.com`) só
+tem certificado RSA: por isso o envio oferece ECDHE-ECDSA e ECDHE-RSA. `python tools/tls_banco.py`
+confere no PC o que o banco aceita. Falha no envio aparece em `cloud.err`, com o número do alerta do
+servidor (`alerta 40` = nada em comum) ou o motivo da recusa do certificado (`cert 0x..`). Falta medir o
 heap durante o envio, também com o Bluetooth ligado, e o gasto de pilha por evento.

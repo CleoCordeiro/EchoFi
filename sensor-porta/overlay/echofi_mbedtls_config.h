@@ -1,5 +1,5 @@
 /* mbedTLS 2.28.5 para o EchoFi: SÓ cliente, DTLS 1.2 (ar) e TLS 1.2 (Firebase),
- * uma suíte (ECDHE-ECDSA-AES128-GCM-SHA256), curva P-256. RSA: certificado de
+ * AES128-GCM-SHA256 (o ar só com ECDHE-ECDSA), curva P-256. RSA: certificado de
  * cliente do ar (RSA 2048) e assinaturas da cadeia do Google. A cadeia do ar não
  * é verificada; a do Firebase é (raiz em echofi_cloud_cfg.h), sem checar data. */
 #ifndef ECHOFI_MBEDTLS_CONFIG_H
@@ -92,7 +92,8 @@
 #undef  MBEDTLS_ECP_DP_CURVE25519_ENABLED
 #undef  MBEDTLS_ECP_DP_CURVE448_ENABLED
 
-/* Troca de chaves: só ECDHE-ECDSA; assinatura do cliente com RSA (v1.5) */
+/* Troca de chaves: ECDHE-ECDSA (ar e login) e ECDHE-RSA (banco do Firebase);
+ * assinaturas RSA v1.5 */
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
@@ -109,7 +110,7 @@
 #undef  MBEDTLS_KEY_EXCHANGE_RSA_PSK_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED
-#undef  MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
+#define MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECDH_RSA_ENABLED
 #undef  MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED
