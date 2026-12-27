@@ -1,34 +1,40 @@
-// Firebase simulado em memória: login por e-mail e as leituras do banco, com as regras essenciais
-// de firebase/database.rules.json. Não fala com a internet.
+// Simula o que Cloud.java entrega às telas (login por e-mail, escuta do sensor e conexão), com as regras
+// essenciais de firebase/database.rules.json. Não fala com a internet; a biblioteca em si não é testada aqui.
 "use strict";
 class Firebase {
-  constructor() { this.users = {}; this.db = {sensores: {}, usuarios: {}}; this.offline = false; }
-  request({method, url, body}) {
-    if (this.offline) throw "offline";
-    const u = new URL(url), reply = (status, o) => ({status, body: JSON.stringify(o)});
-    const session = (email, uid) => reply(200, {email, localId: uid, idToken: "id:" + uid, refreshToken: "rf:" + uid, expiresIn: "3600"});
-    if (u.hostname === "identitytoolkit.googleapis.com") {
-      const {email, password} = JSON.parse(body), no = message => reply(400, {error: {message}});
-      if (u.pathname.endsWith(":signUp")) {
-        if (this.users[email]) return no("EMAIL_EXISTS");
-        this.users[email] = {password, uid: "uid" + (Object.keys(this.users).length + 1)};
-      } else if (!this.users[email] || this.users[email].password !== password) return no("INVALID_LOGIN_CREDENTIALS");
-      return session(email, this.users[email].uid);
-    }
-    if (u.hostname === "securetoken.googleapis.com") {
-      const uid = new URLSearchParams(body).get("refresh_token").slice(3);
-      return reply(200, {user_id: uid, id_token: "id:" + uid, refresh_token: "rf:" + uid, expires_in: "3600"});
-    }
-    const uid = (u.searchParams.get("auth") || "").slice(3), [root, key, ...rest] = u.pathname.slice(1, -5).split("/");
-    if (root === "sensores" && method === "GET") {
-      const s = this.db.sensores[key];
-      return s && s.dono === uid ? reply(200, s) : reply(401, {error: "Permission denied"});
-    }
-    if (root === "usuarios" && key === uid && method === "PUT" && rest[0] === "sensores") {
-      ((this.db.usuarios[uid] = this.db.usuarios[uid] || {sensores: {}}).sensores)[rest[1]] = JSON.parse(body);
-      return reply(200, true);
-    }
-    return reply(401, {error: "Permission denied"});
+  constructor(event) {
+    this.event = event;
+    this.users = {}; this.db = {sensores: {}, usuarios: {}};
+    this.account = null; this.watching = null;
   }
+  enter({create, email, password}) {
+    if (create) {
+      if (this.users[email]) throw "auth:ERROR_EMAIL_ALREADY_IN_USE";
+      this.users[email] = {password, uid: "uid" + (Object.keys(this.users).length + 1)};
+    } else if (!this.users[email] || this.users[email].password !== password) throw "auth:ERROR_INVALID_CREDENTIAL";
+    return this.account = {email, uid: this.users[email].uid};
+  }
+  signOut() { this.account = null; this.watching = null; return null; }
+  register(sensor) {
+    const u = this.db.usuarios[this.account.uid] = this.db.usuarios[this.account.uid] || {sensores: {}};
+    u.sensores[sensor] = true;
+    return null;
+  }
+  watch(sensor) {
+    if (sensor !== this.watching) {
+      this.watching = sensor;
+      if (sensor) setTimeout(() => this.send(), 20);
+    }
+    return null;
+  }
+  send() {
+    const id = this.watching, s = id && this.db.sensores[id];
+    if (!id) return;
+    const ok = !!s && !!this.account && s.dono === this.account.uid;
+    if (!ok) this.watching = null; // leitura negada: a escuta acaba
+    this.event("cloud", {id, data: ok ? s : null, denied: !ok});
+  }
+  set(values) { Object.assign(this.db.sensores.SENSOR1, values); this.send(); } // o sensor gravou
+  link(on) { this.event("cloudLink", on); }
 }
 module.exports = {Firebase};
