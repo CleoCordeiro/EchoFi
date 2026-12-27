@@ -42,7 +42,7 @@ class SensorHttp {
     const cloud = {id: this.cloudId, owner: this.owner, err: ""};
     if (this.owner && !this.cloudId) {
       this.cloudId = "SENSOR1";
-      this.fb.db.sensores.SENSOR1 = {v: 1, dono: this.owner, porta: "fechada", porta_em: Date.now(), visto_em: Date.now(), bateria_pct: 61};
+      this.fb.db.sensors.SENSOR1 = {v: 1, owner: this.owner, door: "closed", door_at: Date.now(), seen_at: Date.now(), battery_pct: 61};
     }
     return {cloud};
   }
@@ -53,12 +53,6 @@ class SensorHttp {
     this.log.push(method + " " + url);
     const ok = o => ({status: 200, body: typeof o === "string" ? o : JSON.stringify(o)}), u = new URL("http://x" + url);
     if (url === "/echofi/api/state") return ok(this.state());
-    const nome = n => this.files["client.key"] ? n : "Ar-condicionado"; // sem a chave o sensor não lê o nome
-    if (url === "/echofi/api/air/scan") return ok({found: [
-      {di: "225bf7d8-fa3e-d7e1-51a1-00b959ff9d22", ip: "192.168.1.106", port: 49154, name: nome("Samsung-Room-Air-Conditioner")},
-      {di: "00000000-0000-0000-0000-000000009d94", ip: "192.168.1.176", port: 49154, name: "Ar-condicionado"}, // o próprio celular
-      {di: "b8436cc3-0000-0000-0000-000000004b4a", ip: "192.168.1.248", port: 49154, name: "Ar-condicionado"}, // lavadora
-      {di: "e296de9c-34bf-e69a-6e16-e728c87fef44", ip: "192.168.1.124", port: 49154, name: nome("Escritório")}]});
     if (method === "GET" && url.startsWith("/api/lfs/echofi/")) { const f = this.files[url.slice(16)]; return f === undefined ? {status: 404, body: "{}"} : ok(f); }
     if (method === "GET" && u.pathname === "/cfg_wifi_set") {
       this.wifi = u.searchParams.get("ssid"); this.pass = u.searchParams.get("pass");

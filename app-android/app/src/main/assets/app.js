@@ -15,9 +15,15 @@ const MAX_RBL = 679936; // no BK7238, depois disso começa o LittleFS com os aju
 
 // guardado no celular: último sensor e leitura, nome e cômodo do sensor, cômodos, nomes dos ar-condicionados, tema
 const store = JSON.parse(localStorage.getItem("echofi") || "{}");
+if (store.schema !== 2) { // o banco passou a usar nomes em inglês: a cópia antiga não vale, vem de novo dele
+  delete store.synced;
+  if (store.cloud) for (const k of ["data", "ajustes", "feito"]) delete store.cloud[k];
+  store.schema = 2;
+  localStorage.setItem("echofi", JSON.stringify(store));
+}
 store.names = store.names || {}; // dados pela pessoa: valem mais. Cópia do que está no sensor
 store.pending = store.pending || (store.last ? Object.assign({}, store.names) : {}); // dados aqui e ainda não gravados no sensor
-store.seen = store.seen || {};   // informados pelo próprio ar
+store.seen = store.seen || {};   // nomes que a busca antiga (do sensor) trouxe
 store.sensor = Object.assign({name: "Sensor de porta", room: 0}, store.sensor);
 store.rooms = store.rooms && store.rooms.length ? store.rooms : ["Casa"];
 store.airRoom = store.airRoom || {};
@@ -32,20 +38,20 @@ const fresh = () => !!S.live && Date.now() - liveAt < 7000; // leitura velha nã
 const linked = () => !!Cloud.account() && !!store.cloud && !!store.cloud.id && store.cloud.owner === Cloud.account().uid;
 const seenCloud = () => linked() && store.cloud.data || null; // último aviso do sensor guardado no celular
 const paired = () => !!store.last;
-// Ajustes pela nuvem: o app grava ajustes/<id> e o sensor confirma em `aplicado` quando a porta mudar.
+// Ajustes pela nuvem: o app grava settings/<id> e o sensor confirma em `applied` quando a porta mudar.
 const CLOUD_KEYS = ["di", "wait_s", "retry_s", "max_tries"];
 const wanted = () => linked() && store.cloud.ajustes || null;
 // O que o sensor usa de verdade (now) é diferente do que foi pedido (cfg) enquanto ele não confirmar.
-// `feito` é a versão dos ajustes que o sensor já recebeu, direto ou avisando em `aplicado`.
+// `feito` é a versão dos ajustes que o sensor já recebeu, direto ou avisando em `applied`.
 function settle() {
   const w = wanted(), d = w && store.cloud.data;
-  if (!d || d.aplicado !== w.versao || store.cloud.feito === w.versao) return;
+  if (!d || d.applied !== w.version || store.cloud.feito === w.version) return;
   for (const c of [store.last, S.cfg]) {
     if (!c) continue;
     if (w.di && w.di !== c.di) Object.assign(c, {ip: "", port: 49154});
     for (const k of CLOUD_KEYS) if (w[k]) c[k] = w[k];
   }
-  store.cloud.feito = w.versao;
+  store.cloud.feito = w.version;
 }
 // ajustes do sensor conectado ou a cópia da última leitura
 function now() {
@@ -54,7 +60,7 @@ function now() {
 }
 const pendingCfg = () => {
   const c = now(), w = wanted();
-  return !!w && store.cloud.feito !== w.versao && CLOUD_KEYS.some(k => w[k] && w[k] !== c[k]);
+  return !!w && store.cloud.feito !== w.version && CLOUD_KEYS.some(k => w[k] && w[k] !== c[k]);
 };
 // por cima do que vale, o que está pedido: é o que as telas de edição mostram e gravam
 function cfg() {
@@ -64,8 +70,8 @@ function cfg() {
   for (const k of CLOUD_KEYS) if (w[k]) c[k] = w[k];
   return c;
 }
-// Só o firmware que lê ajustes pela nuvem manda `despertares` ou `aplicado`; o anterior nunca aplica.
-const applies = () => { const d = seenCloud(); return !!d && (d.despertares !== undefined || d.aplicado !== undefined); };
+// Só o firmware que lê ajustes pela nuvem manda `wakeups` ou `applied`; o anterior nunca aplica.
+const applies = () => { const d = seenCloud(); return !!d && (d.wakeups !== undefined || d.applied !== undefined); };
 const pendingText = () => applies() ? "Será aplicado na próxima vez que a porta abrir ou fechar."
   : "Este firmware do sensor não aplica ajustes pela nuvem. Para valer agora, segure o botão do sensor por 5 segundos e salve de novo.";
 const airSwap = () => pendingCfg() && !!wanted().di && wanted().di !== now().di;
@@ -76,7 +82,7 @@ function appliedNote() {
   if (!wanted()) return "";
   if (!pendingCfg()) {
     const d = store.cloud.data;
-    return d && d.aplicado === wanted().versao && d.aplicado_em ? "Ajuste aplicado " + when(d.aplicado_em) + "." : "";
+    return d && d.applied === wanted().version && d.applied_at ? "Ajuste aplicado " + when(d.applied_at) + "." : "";
   }
   const c = now(), w = wanted();
   const what = airSwap() ? `O sensor ainda desliga o ar-condicionado ${now().di ? "“" + esc(nowName()) + "”" : "anterior"}. Troca pendente para “${esc(airName(w.di))}”. ` : "";
@@ -130,10 +136,10 @@ function clock(ms) {
   return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString("pt-BR") + " " + t;
 }
 const when = ms => clock(ms) + " · " + ago(ms);
-const cloudDoor = c => c.porta === "aberta" ? "open" : c.porta === "fechada" ? "closed" : "unknown";
+const cloudDoor = c => c.door === "open" || c.door === "closed" ? c.door : "unknown";
 const doorWord = d => d === "open" ? "Aberta" : d === "closed" ? "Fechada" : "Sem leitura";
 const battery = () => {
-  const c = seenCloud(), p = c ? c.bateria_pct : store.last && store.last.battery_pct;
+  const c = seenCloud(), p = c ? c.battery_pct : store.last && store.last.battery_pct;
   return p >= 0 ? p + "%" : "—";
 };
 const signal = r => r === undefined || r === null ? "—" : r > -65 ? "Bom" : r > -78 ? "Médio" : "Fraco";
@@ -302,7 +308,7 @@ ${head("Cômodo", btn("+ Novo", "newRoom"))}${tabs(store.rooms, d.room, "pickRoo
     const how = `${head("Como funciona")}${hint("O sensor envia cada abertura ao Firebase. O app busca o último estado quando você abre.")}${hint("Com o app fechado não há aviso. O ar-condicionado continua sendo desligado pelo sensor, na rede de casa.", "warn", "warn")}`;
     if (!me) return wrap(bar("Conta Ecofy"), "");
     const c = seenCloud(), link = linked()
-      ? item("door", esc(store.sensor.name), c ? `${doorWord(cloudDoor(c))} · aviso ${clock(c.visto_em)}` : "Ligado à conta. Aguardando o primeiro aviso")
+      ? item("door", esc(store.sensor.name), c ? `${doorWord(cloudDoor(c))} · aviso ${clock(c.seen_at)}` : "Ligado à conta. Aguardando o primeiro aviso")
       : paired() ? item("door", esc(store.sensor.name), "Ainda não ligado a esta conta") : item("door", "Nenhum sensor", "Adicione o sensor para ligar à conta", "pairScreen");
     return wrap(bar("Conta Ecofy"), `${group(item("check", esc(me.email), "Conta conectada") + link)}
 ${paired() && !linked() ? `${hint("Segure o botão do sensor por 5 segundos, espere uns 10 e toque em Ligar o sensor à conta.")}<div style="margin-top:12px">${btn(S.busy === "link" ? spinner() + "Ligando…" : "Ligar o sensor à conta", "link", "", "secondary", !!S.busy)}</div>` : ""}
@@ -322,14 +328,14 @@ ${S.progress >= 0 ? `<div class="track up"><div style="width:${S.progress}%"></d
 /* ---- tela do sensor pelo Firebase: a hora fica sempre à vista, para um aviso antigo não parecer atual ---- */
 function cloudSensor() {
   const c = seenCloud(), door = c ? cloudDoor(c) : "unknown";
-  const off = c && c.desligou
-    ? item("air", "Último desligamento", (c.desligou === "ok" ? "Ar desligado" : "Não consegui desligar o ar") + " · " + when(c.desligou_em), "", "", c.desligou === "ok" ? "sky" : "orange")
+  const off = c && c.air_off
+    ? item("air", "Último desligamento", (c.air_off === "ok" ? "Ar desligado" : "Não consegui desligar o ar") + " · " + when(c.air_off_at), "", "", c.air_off === "ok" ? "sky" : "orange")
     : item("air", "Último desligamento", "Nenhum registrado", "", "", "sky");
-  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? "Mudou " + when(c.porta_em || c.visto_em) : "O sensor ainda não avisou"}</p></div>
+  return wrap(bar(store.sensor.name, circle("settings", "Ajustes do sensor", "go", SETTINGS)), `<div class="hero" style="min-height:173px">${art(true, door === "open")}<div class="pill">Último aviso</div><h1 style="margin:15px 0 4px">${doorWord(door)}</h1><p>${c ? "Mudou " + when(c.porta_em || c.seen_at) : "O sensor ainda não avisou"}</p></div>
 <div class="card row" style="padding:15px 5px">${[["battery", battery(), "Bateria"], ["wifi", signal(store.last.rssi), "Wi-Fi"], ["open", "—", "Aberturas hoje"]].map(([k, v, t]) => `<div class="stat">${ic(k, 23)}<b>${v}</b>${t}</div>`).join("")}</div>
 ${group(off + (airOk() ? item("air", "Ar-condicionado", airText(), "go", AIR, "sky") : ""))}
 ${airOk() ? "" : hint("Falta escolher o ar-condicionado.", "warn", "warn")}
-${cfgHint()}${problem()}<p class="center sub" role="status" style="margin-top:12px">${S.offline ? OFFLINE : (c ? "Último aviso do sensor: " + clock(c.visto_em) + ". " : "") + "A tela se atualiza sozinha."}</p>
+${cfgHint()}${problem()}<p class="center sub" role="status" style="margin-top:12px">${S.offline ? OFFLINE : (c ? "Último aviso do sensor: " + clock(c.seen_at) + ". " : "") + "A tela se atualiza sozinha."}</p>
 ${head("Histórico", btn("Ver " + ic("next", 14), "go", HIST))}${group(item("clock", soon, "O sensor ainda não guarda as aberturas"))}`);
 }
 // O Firebase avisa cada mudança enquanto o app está na tela (ValueEventListener). Não fala com o sensor.
@@ -569,7 +575,7 @@ async function saveCfg(patch) {
     return "";
   }
   const next = Object.assign({}, cfg(), patch), was = wanted();
-  const values = {versao: Math.max(Math.floor(Date.now() / 1000), was ? was.versao + 1 : 0)};
+  const values = {version: Math.max(Math.floor(Date.now() / 1000), was ? was.version + 1 : 0)};
   for (const k of CLOUD_KEYS) if (next[k]) values[k] = next[k];
   let direct = false;
   // firmware que não lê a nuvem só muda direto: tenta sempre, caso o botão tenha sido segurado
@@ -577,7 +583,7 @@ async function saveCfg(patch) {
     try { await sendCfg(next); direct = true; } catch (e) { /* dormiu: fica pela nuvem */ }
   }
   store.cloud.ajustes = values; // a escuta confirma; assim a tela já mostra o que foi pedido
-  if (direct) store.cloud.feito = values.versao;
+  if (direct) store.cloud.feito = values.version;
   persist();
   try { await Cloud.settings(store.cloud.id, values); }
   catch (e) {
@@ -627,22 +633,15 @@ async function waitOnLan(seconds, still, lastIp) {
 /* ---- ar-condicionado ---- */
 async function findAirs() {
   const me = await Native.call("myIp").catch(() => ""); // o celular Samsung também responde à busca
-  const all = (await Sensor.scanAir(S.ip)).found.filter(a => a.ip !== me);
-  // a busca do sensor traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
+  const all = (await Native.call("airs")).found.filter(a => a.ip !== me);
+  // a busca é feita pelo celular e traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
   await Promise.all(all.map(async a => { a.kind = await Native.call("kind", {ip: a.ip}).catch(() => ""); }));
   S.airs = all.filter(a => a.kind === "oic.d.airconditioner");
   const silent = all.filter(a => !a.kind).length, saved = all.find(a => a.di === cfg().di);
   S.wrong = saved && saved.kind && !S.airs.includes(saved) ? saved.di : "";
-  learnNames(S.airs);
+  if (S.cfg) syncNames(); // os nomes estão no sensor; sem ele, valem os guardados no celular
   if (S.wrong) S.err = "O aparelho salvo no sensor não é um ar-condicionado. Escolha o certo na lista.";
   else if (silent) S.err = (silent > 1 ? silent + " aparelhos não confirmaram" : "Um aparelho não confirmou") + " ser ar-condicionado e ficou de fora. Procure de novo se faltar algum.";
-}
-// nome que o próprio ar informou; genérico ou repetido não ajuda a distinguir
-function learnNames(airs) {
-  for (const a of airs) {
-    if (a.name && !/^ar-condicionado$|air.?conditioner/i.test(a.name) && airs.filter(b => b.name === a.name).length === 1) store.seen[a.di] = a.name;
-  }
-  persist();
 }
 // O sensor é a fonte dos nomes: lê os dele, junta os que ainda faltam gravar e guarda uma cópia no celular.
 let naming = Promise.resolve();
@@ -799,7 +798,6 @@ const ACTIONS = {
   },
   scanAir() {
     run("air", async () => {
-      await connect();
       await findAirs();
       if (!S.airs.length && !S.err) S.err = "Nenhum ar-condicionado respondeu na rede.";
       if (S.i === FINISH && S.airs.length === 1 && !S.airs.some(a => a.di === S.draft.di)) S.draft.di = S.airs[0].di;
@@ -830,7 +828,6 @@ const ACTIONS = {
       reading(await Sensor.state(S.ip));
       if (!hasKeys()) S.err = "O sensor não guardou os arquivos. Tente de novo.";
       else toast("Chave de acesso enviada.");
-      if (!S.err && S.airs.some(a => !store.names[a.di] && !store.seen[a.di])) await findAirs().catch(() => {}); // com a chave, o sensor consegue ler os nomes
     });
   },
   test() {

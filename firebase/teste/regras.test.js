@@ -5,10 +5,10 @@ const {initializeTestEnvironment, assertFails, assertSucceeds} = require("@fireb
 const {ref, get, set, update, remove} = require("firebase/database");
 
 const DI = "e296de9c-34bf-e69a-6e16-e728c87fef44";
-const CASA = {
-  "casa/sensor": "SENSOR1", "casa/nome": "Porta do escritório", "casa/comodo": 1, "casa/comodos": ["Casa", "Escritório"],
-  ["casa/ares/" + DI + "/nome"]: "Ar do escritório", ["casa/ares/" + DI + "/visto"]: "Escritório", ["casa/ares/" + DI + "/comodo"]: 1,
-  "casa/alvo/di": DI, "casa/alvo/wait_s": 180, "casa/alvo/retry_s": 60, "casa/alvo/max_tries": 3
+const HOME = {
+  "home/sensor": "SENSOR1", "home/name": "Porta do escritório", "home/room": 1, "home/rooms": ["Casa", "Escritório"],
+  ["home/airs/" + DI + "/name"]: "Ar do escritório", ["home/airs/" + DI + "/seen"]: "Escritório", ["home/airs/" + DI + "/room"]: 1,
+  "home/target/di": DI, "home/target/wait_s": 180, "home/target/retry_s": 60, "home/target/max_tries": 3
 };
 let env;
 const db = uid => (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).database();
@@ -20,48 +20,54 @@ before(async () => {
 after(() => env.cleanup());
 beforeEach(async () => {
   await env.clearDatabase();
-  await assertSucceeds(set(ref(db("SENSOR1"), "sensores/SENSOR1"), {v: 1, dono: "cleo", porta: "fechada", visto_em: 1}));
-  await assertSucceeds(set(ref(db("cleo"), "usuarios/cleo/sensores/SENSOR1"), true));
-  await assertSucceeds(update(ref(db("cleo"), "usuarios/cleo"), CASA));
+  await assertSucceeds(set(ref(db("SENSOR1"), "sensors/SENSOR1"), {v: 1, owner: "cleo", door: "closed", seen_at: 1}));
+  await assertSucceeds(set(ref(db("cleo"), "users/cleo/sensors/SENSOR1"), true));
+  await assertSucceeds(update(ref(db("cleo"), "users/cleo"), HOME));
 });
 
 test("a dona da conta lê a casa e o sensor, sem o sensor acordado", async () => {
-  const u = (await assertSucceeds(get(ref(db("cleo"), "usuarios/cleo")))).val();
-  assert.equal(u.casa.nome, "Porta do escritório");
-  assert.deepEqual(u.casa.comodos, ["Casa", "Escritório"]);
-  assert.equal((await assertSucceeds(get(ref(db("cleo"), "sensores/SENSOR1")))).val().porta, "fechada");
+  const u = (await assertSucceeds(get(ref(db("cleo"), "users/cleo")))).val();
+  assert.equal(u.home.name, "Porta do escritório");
+  assert.deepEqual(u.home.rooms, ["Casa", "Escritório"]);
+  assert.equal((await assertSucceeds(get(ref(db("cleo"), "sensors/SENSOR1")))).val().door, "closed");
 });
 
 test("outra conta e quem não entrou não leem nem alteram nada", async () => {
   for (const uid of ["outra", null]) {
     const d = db(uid);
-    for (const path of ["usuarios/cleo", "usuarios/cleo/casa", "sensores/SENSOR1", "ajustes/SENSOR1", "usuarios", "sensores"])
+    for (const path of ["users/cleo", "users/cleo/home", "sensors/SENSOR1", "settings/SENSOR1", "users", "sensors"])
       await assertFails(get(ref(d, path)));
-    await assertFails(update(ref(d, "usuarios/cleo"), {"casa/nome": "invadido"}));
-    await assertFails(remove(ref(d, "usuarios/cleo/sensores/SENSOR1")));
-    await assertFails(remove(ref(d, "usuarios/cleo/casa")));
-    await assertFails(set(ref(d, "sensores/SENSOR1/dono"), "outra"));
-    await assertFails(set(ref(d, "ajustes/SENSOR1"), {versao: 1, wait_s: 30}));
+    await assertFails(update(ref(d, "users/cleo"), {"home/name": "invadido"}));
+    await assertFails(remove(ref(d, "users/cleo/sensors/SENSOR1")));
+    await assertFails(remove(ref(d, "users/cleo/home")));
+    await assertFails(set(ref(d, "sensors/SENSOR1/owner"), "outra"));
+    await assertFails(set(ref(d, "settings/SENSOR1"), {version: 1, wait_s: 30}));
   }
 });
 
 test("anotar o sensor de outra pessoa na própria conta não dá acesso a ele", async () => {
-  await assertSucceeds(set(ref(db("outra"), "usuarios/outra/sensores/SENSOR1"), true));
-  await assertSucceeds(update(ref(db("outra"), "usuarios/outra"), {"casa/sensor": "SENSOR1"}));
-  await assertFails(get(ref(db("outra"), "sensores/SENSOR1")));
+  await assertSucceeds(set(ref(db("outra"), "users/outra/sensors/SENSOR1"), true));
+  await assertSucceeds(update(ref(db("outra"), "users/outra"), {"home/sensor": "SENSOR1"}));
+  await assertFails(get(ref(db("outra"), "sensors/SENSOR1")));
 });
 
 test("a casa só aceita os campos previstos: nada de senha ou chave", async () => {
-  const d = ref(db("cleo"), "usuarios/cleo");
-  for (const [path, value] of [["casa/senha", "x"], ["casa/ssid", "rede"], ["casa/ares/" + DI + "/chave", "x"], ["casa/ares/outro/nome", "x"],
-      ["casa/alvo/pem", "x"], ["casa/nome", "x".repeat(39)], ["casa/comodos", ["x".repeat(25)]], ["casa/alvo/wait_s", 1], ["casa/comodo", "1"], ["senha", "x"]])
+  const d = ref(db("cleo"), "users/cleo");
+  for (const [path, value] of [["home/password", "x"], ["home/ssid", "rede"], ["home/airs/" + DI + "/key", "x"], ["home/airs/outro/nome", "x"],
+      ["home/target/pem", "x"], ["home/name", "x".repeat(39)], ["home/rooms", ["x".repeat(25)]], ["home/target/wait_s", 1], ["home/room", "1"], ["password", "x"]])
     await assertFails(update(d, {[path]: value}));
 });
 
 test("remover o sensor apaga a anotação e marca a casa sem sensor", async () => {
-  await assertSucceeds(update(ref(db("cleo"), "usuarios/cleo"), {"sensores/SENSOR1": null, "casa/sensor": ""}));
+  await assertSucceeds(update(ref(db("cleo"), "users/cleo"), {"sensors/SENSOR1": null, "home/sensor": ""}));
 });
 
-test("o campo aplicado_em continua aceito do sensor", async () => {
-  await assertSucceeds(update(ref(db("SENSOR1"), "sensores/SENSOR1"), {aplicado: 1, aplicado_em: 2}));
+test("o campo applied_at continua aceito do sensor", async () => {
+  await assertSucceeds(update(ref(db("SENSOR1"), "sensors/SENSOR1"), {applied: 1, applied_at: 2}));
+});
+
+test("os nomes antigos continuam valendo até o sensor e o app serem atualizados", async () => {
+  await assertSucceeds(set(ref(db("SENSOR2"), "sensores/SENSOR2"), {v: 1, dono: "cleo", porta: "aberta", visto_em: 1}));
+  await assertSucceeds(set(ref(db("cleo"), "ajustes/SENSOR2"), {versao: 1, wait_s: 60}));
+  await assertSucceeds(update(ref(db("cleo"), "usuarios/cleo"), {"casa/nome": "Porta", "sensores/SENSOR2": true}));
 });

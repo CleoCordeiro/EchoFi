@@ -4,7 +4,7 @@
 class Firebase {
   constructor(event) {
     this.event = event;
-    this.users = {}; this.db = {sensores: {}, usuarios: {}, ajustes: {}};
+    this.users = {}; this.db = {sensors: {}, users: {}, settings: {}};
     this.account = null; this.watching = null; this.resets = [];
   }
   reset(email) { this.resets.push(email); return null; }
@@ -29,30 +29,30 @@ class Firebase {
   }
   signOut() { this.account = null; this.watching = null; return null; }
   register(sensor) {
-    const u = this.db.usuarios[this.account.uid] = this.db.usuarios[this.account.uid] || {sensores: {}};
-    u.sensores[sensor] = true;
+    const u = this.db.users[this.account.uid] = this.db.users[this.account.uid] || {sensors: {}};
+    u.sensors[sensor] = true;
     return null;
   }
   settings(sensor, values) {
-    const s = this.db.sensores[sensor];
-    if (this.denySettings || !s || !this.account || s.dono !== this.account.uid) throw "denied";
-    this.db.ajustes[sensor] = values;
+    const s = this.db.sensors[sensor];
+    if (this.denySettings || !s || !this.account || s.owner !== this.account.uid) throw "denied";
+    this.db.settings[sensor] = values;
     setTimeout(() => this.sendSettings(), 20);
     return null;
   }
   home() {
-    const u = this.db.usuarios[this.account.uid] || {};
+    const u = this.db.users[this.account.uid] || {};
     if (this.offline) throw "offline";
-    const sensores = {};
-    for (const id in u.sensores || {}) {
-      const s = this.db.sensores[id];
-      sensores[id] = s && s.dono === this.account.uid ? s : null;
+    const sensors = {};
+    for (const id in u.sensors || {}) {
+      const s = this.db.sensors[id];
+      sensors[id] = s && s.owner === this.account.uid ? s : null;
     }
-    return JSON.parse(JSON.stringify({casa: u.casa || null, sensores}));
+    return JSON.parse(JSON.stringify({home: u.home || null, sensors}));
   }
   save(values) {
     if (this.offline) throw "offline";
-    const u = this.db.usuarios[this.account.uid] = this.db.usuarios[this.account.uid] || {sensores: {}};
+    const u = this.db.users[this.account.uid] = this.db.users[this.account.uid] || {sensors: {}};
     for (const path in values) {
       const keys = path.split("/"), last = keys.pop();
       let o = u;
@@ -63,7 +63,7 @@ class Firebase {
   }
   sendSettings() {
     const id = this.watching;
-    if (id && this.db.ajustes[id]) this.event("cloudSettings", {id, data: this.db.ajustes[id]});
+    if (id && this.db.settings[id]) this.event("cloudSettings", {id, data: this.db.settings[id]});
   }
   watch(sensor) {
     if (sensor !== this.watching) {
@@ -73,13 +73,13 @@ class Firebase {
     return null;
   }
   send() {
-    const id = this.watching, s = id && this.db.sensores[id];
+    const id = this.watching, s = id && this.db.sensors[id];
     if (!id) return;
-    const ok = !!s && !!this.account && s.dono === this.account.uid;
+    const ok = !!s && !!this.account && s.owner === this.account.uid;
     if (!ok) this.watching = null; // leitura negada: a escuta acaba
     this.event("cloud", {id, data: ok ? s : null, denied: !ok});
   }
-  set(values) { Object.assign(this.db.sensores.SENSOR1, values); this.send(); } // o sensor gravou
+  set(values) { Object.assign(this.db.sensors.SENSOR1, values); this.send(); } // o sensor gravou
   link(on) { this.event("cloudLink", on); }
 }
 module.exports = {Firebase};

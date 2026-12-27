@@ -34,7 +34,7 @@ int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max);
  * resultado for válido; senão s não muda. 0 = ok, -1 = erro. */
 int echofi_settings_from_json(echofi_settings_t *s, const char *json);
 
-/* Ajustes vindos do Firebase (ajustes/<id>): só di, wait_s, retry_s e max_tries; o resto é
+/* Ajustes vindos do Firebase (settings/<id>): só di, wait_s, retry_s e max_tries; o resto é
  * ignorado. Trocar de di esquece o endereço do anterior (o sensor procura o novo). 0 = ok,
  * -1 = inválido (s não muda). */
 int echofi_settings_from_remote(echofi_settings_t *s, const char *json);
