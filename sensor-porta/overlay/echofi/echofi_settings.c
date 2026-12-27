@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "echofi_coap.h"
+#include "echofi_json.h"
 
 void echofi_settings_defaults(echofi_settings_t *s)
 {
@@ -63,24 +64,9 @@ int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max)
     return (n < 0 || (size_t) n >= max) ? -1 : n;
 }
 
-/* Finds "key": and returns the pointer to the value (after the colon and spaces). */
-static const char *find_val(const char *j, const char *key)
-{
-    char pat[24];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    const char *p = strstr(j, pat);
-    if (!p) return NULL;
-    p += strlen(pat);
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    if (*p != ':') return NULL;
-    p++;
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    return p;
-}
-
 static int get_str(const char *j, const char *key, char *dst, size_t max, int *found)
 {
-    const char *p = find_val(j, key);
+    const char *p = echofi_json_value(j, key);
     *found = 0;
     if (!p) return 0;
     if (*p != '"') return -1;
@@ -99,7 +85,7 @@ static int get_str(const char *j, const char *key, char *dst, size_t max, int *f
 
 static int get_uint(const char *j, const char *key, unsigned *dst, int *found)
 {
-    const char *p = find_val(j, key);
+    const char *p = echofi_json_value(j, key);
     *found = 0;
     if (!p) return 0;
     if (*p < '0' || *p > '9') return -1;

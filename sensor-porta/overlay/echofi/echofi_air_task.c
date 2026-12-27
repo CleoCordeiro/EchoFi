@@ -73,6 +73,12 @@ static void err_save(void)
     } else if (ef_file_exists(ERR_FILE)) lfs_remove(&lfs, ERR_FILE);
 }
 
+static void air_close_socket(void)
+{
+    close(g_air_fd);
+    g_air_fd = -1;
+}
+
 /* Handshake with g_req.ip:port. 0 = ok, -1 = socket, -2 = DTLS (see g_air.step and g_air.code). */
 static int air_connect(const char *cert, const char *key)
 {
@@ -88,20 +94,17 @@ static int air_connect(const char *cert, const char *key)
                                   .io_recv_timeout = ef_net_recv_timeout, .millis = ef_millis,
                                   .cert_pem = cert, .key_pem = key, .log = air_log, .sleep_ms = sleep_ms_};
         if (echofi_air_open(&g_air, &cfg) == 0) return 0;
-        close(g_air_fd);
-        g_air_fd = -1;
+        air_close_socket();
         return -2;
     }
-    close(g_air_fd);
-    g_air_fd = -1;
+    air_close_socket();
     return -1;
 }
 
 static void air_disconnect(void)
 {
     echofi_air_close(&g_air);
-    close(g_air_fd);
-    g_air_fd = -1;
+    air_close_socket();
 }
 
 static void air_read_task(beken_thread_arg_t arg)
@@ -159,9 +162,7 @@ int ef_air_start_read(const char *ip, int port, const char *di)
     g_req.port = port;
     g_test_state = TEST_RUNNING;
     g_test_text[0] = 0;
-    beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiAir",
-                           (beken_thread_function_t) air_read_task, 8192, 0) != kNoErr) {
+    if (ef_task_start("EchoFiAir", (beken_thread_function_t) air_read_task) != 0) {
         g_busy = 0;
         g_test_state = TEST_IDLE;
         return -1;
@@ -279,9 +280,7 @@ void ef_air_start_off(int periodic)
     g_req.port = set.port;
     g_new_ip = 0;
     ef_cloud_abort(); /* the air conditioner has priority: the upload in progress gives up and is redone later */
-    beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiOff",
-                           (beken_thread_function_t) air_off_task, 8192, 0) != kNoErr) {
+    if (ef_task_start("EchoFiOff", (beken_thread_function_t) air_off_task) != 0) {
         g_air_result = ECHOFI_AIR_FAIL;
         g_busy = 0;
     }

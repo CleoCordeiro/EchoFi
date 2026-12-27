@@ -29,31 +29,43 @@ static int send_page(http_request_t *r)
     return 0;
 }
 
+int ef_wifi_json(char *out, size_t max)
+{
+    char ssid[200];
+    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    return snprintf(out, max, "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s", ssid, HAL_GetMyIPString(),
+                    HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false");
+}
+
+void ef_cert_json(char *out, size_t max)
+{
+    snprintf(out, max, "\"cert\":{\"pem\":%s,\"key\":%s}", ef_cert_present() ? "true" : "false",
+             ef_key_present() ? "true" : "false");
+}
+
 #define STATE_MAX 1536
 static int api_state(http_request_t *r)
 {
     char *j = malloc(STATE_MAX);
     if (!j) return json_reply(r, 500, "{}");
-    char cfgj[ECHOFI_SETTINGS_JSON_MAX], ssid[200];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], wifi[280], cert[48];
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
-    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    ef_wifi_json(wifi, sizeof wifi);
+    ef_cert_json(cert, sizeof cert);
     ef_heap_note();
     const echofi_door_t *door = ef_door();
     const ef_checks_t *checks = ef_checks();
     int n = snprintf(j, STATE_MAX,
              "{\"door\":\"%s\",\"door_s\":%u,\"battery_mv\":%d,\"battery_pct\":%d,\"last\":\"%s\",\"err\":\"%s\",\"heap\":%u,\"heap_min\":%u,"
-             "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s},\"cfg\":%s,"
-             "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
+             "%s},\"cfg\":%s,"
+             "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},"
              "\"cloud\":{\"id\":\"%s\",\"owner\":\"%s\",\"err\":\"%s\"},"
              "\"wakes\":%u,\"last_awake_s\":%u,\"reason\":%d,"
              "\"checks\":{\"n\":%u,\"total_ms\":%u,\"max_ms\":%u,\"last_ms\":%u,\"off\":%u,\"fail\":%u}}",
              door->open < 0 ? "unknown" : (door->open ? "open" : "closed"), (unsigned) door->door_s,
              ef_battery_mv(), echofi_battery_pct(ef_battery_mv()), ef_air_last(), ef_air_error(), (unsigned) xPortGetFreeHeapSize(), (unsigned) ef_heap_min(),
-             ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(),
-             Main_HasWiFiConnected() ? "true" : "false", cfgj,
-             ef_cert_present() ? "true" : "false",
-             ef_key_present() ? "true" : "false",
+             wifi, cfgj, cert,
              ef_air_test_state(), ef_air_test_text(),
              ef_cloud_uid(), ef_cloud_owner(), ef_cloud_error(),
              (unsigned) ef_diag()->wakes, (unsigned) ef_diag()->awake_s, (int) g_rebootReason,
@@ -116,9 +128,7 @@ int EchoFi_FileRequest(http_request_t *r, int write)
     int n = read_body(r, body, ECHOFI_UPLOAD_MAX + 1), code = 200;
     if (n <= 0) code = n == -413 ? 413 : 400;
     else {
-        init_lfs(1);
-        if (lfs_present()) lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
-        if (echofi_storage_write(name, body, n) != 0) code = 500;
+        if (ef_upload_write(name, body, n) != 0) code = 500;
     }
     memset(body, 0, ECHOFI_UPLOAD_MAX + 1); /* may be the key */
     free(body);

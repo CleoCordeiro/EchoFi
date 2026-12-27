@@ -13,7 +13,7 @@ read_air: read_air.c $(CORE)/echofi_air.c $(CORE)/echofi_coap.c
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) $(WINLIBS)
 test_coap: test_coap.c $(CORE)/echofi_coap.c
 	$(CC) $(CFLAGS) -o $@ $^
-test_cloud: test_cloud.c $(CORE)/echofi_cloud.c
+test_cloud: test_cloud.c $(CORE)/echofi_cloud.c $(CORE)/echofi_json.c
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) $(WINLIBS)
 test_logic: test_logic.c $(CORE)/echofi_logic.c
 	$(CC) $(CFLAGS) -o $@ $^
@@ -23,7 +23,7 @@ test_led: test_led.c $(CORE)/echofi_led.c
 	$(CC) $(CFLAGS) -o $@ $^
 test_door: test_door.c $(CORE)/echofi_door.c $(CORE)/echofi_logic.c
 	$(CC) $(CFLAGS) -o $@ $^
-test_settings: test_settings.c $(CORE)/echofi_settings.c $(CORE)/echofi_logic.c
+test_settings: test_settings.c $(CORE)/echofi_settings.c $(CORE)/echofi_json.c $(CORE)/echofi_logic.c
 	$(CC) $(CFLAGS) -o $@ $^
 test_post: test_post.c $(CORE)/echofi_air.c $(CORE)/echofi_coap.c
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) $(WINLIBS)
@@ -33,7 +33,7 @@ test_storage: test_storage.c $(CORE)/echofi_storage.c $(LFS_SRC)/lfs.c $(LFS_SRC
 	$(CC) $(CFLAGS) -DECHOFI_HOST -include stdlib.h -Dos_malloc=malloc -Dos_free=free -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR -I$(LFS_SRC) -o $@ $^
 test_ble_proto: test_ble_proto.c $(CORE)/echofi_ble_proto.c $(CORE)/echofi_text.c
 	$(CC) $(CFLAGS) -o $@ $^
-ble_sim: ble_sim.c $(CORE)/echofi_ble_proto.c $(CORE)/echofi_text.c $(CORE)/echofi_settings.c $(CORE)/echofi_logic.c
+ble_sim: ble_sim.c $(CORE)/echofi_ble_proto.c $(CORE)/echofi_text.c $(CORE)/echofi_settings.c $(CORE)/echofi_json.c $(CORE)/echofi_logic.c
 	$(CC) $(CFLAGS) -o $@ $^
 check: test_coap test_logic test_settings test_door test_hold test_led test_ble_proto test_cloud test_text $(STORAGE)
 	./test_text

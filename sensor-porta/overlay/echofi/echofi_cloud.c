@@ -62,36 +62,9 @@ int echofi_cloud_body(char *out, size_t max, const echofi_event_t *e)
 }
 
 /* Start of the value of "key", after the colon; NULL if absent. */
-static const char *json_value(const char *json, const char *key)
-{
-    size_t k = strlen(key);
-    for (const char *p = json; (p = strchr(p, '"')) != NULL; p++) {
-        if (strncmp(p + 1, key, k) || p[1 + k] != '"') continue;
-        const char *v = p + k + 2;
-        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') v++;
-        if (*v != ':') continue;
-        v++;
-        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') v++;
-        return v;
-    }
-    return NULL;
-}
-
-int echofi_json_str(const char *json, const char *key, char *out, size_t max)
-{
-    const char *v = json_value(json, key);
-    if (!v || *v != '"') return -1;
-    v++;
-    const char *end = strchr(v, '"');
-    if (!end || (size_t) (end - v) >= max || memchr(v, '\\', (size_t) (end - v))) return -1;
-    memcpy(out, v, (size_t) (end - v));
-    out[end - v] = 0;
-    return 0;
-}
-
 int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX])
 {
-    if (!json_value(json, "owner")) return 0;
+    if (!echofi_json_value(json, "owner")) return 0;
     char tmp[ECHOFI_UID_MAX];
     if (echofi_json_str(json, "owner", tmp, sizeof tmp) != 0) return -1;
     for (const char *p = tmp; *p; p++) /* Firebase uid: letters and digits */
@@ -102,7 +75,7 @@ int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX])
 
 uint32_t echofi_version_from_json(const char *json)
 {
-    const char *v = json_value(json, "version");
+    const char *v = echofi_json_value(json, "version");
     uint32_t n = 0;
     if (!v) return 0;
     for (; *v >= '0' && *v <= '9'; v++) {

@@ -29,24 +29,23 @@ static int ble_pins(void *ctx, int pull, char *out, size_t max)
 static int ble_get_state(void *ctx, char *out, size_t max)
 {
     (void) ctx;
-    char cfgj[ECHOFI_SETTINGS_JSON_MAX], ssid[72], test[81];
+    char cfgj[ECHOFI_SETTINGS_JSON_MAX], wifi[280], cert[48], test[81];
     echofi_pins_t pins = ef_pins_get();
     echofi_settings_t set = ef_settings_get();
     echofi_settings_to_json(&set, cfgj, sizeof cfgj);
     snprintf(test, sizeof test, "%s", ef_air_test_text());
     echofi_utf8_trim(test);
-    efb_json_escape(ssid, sizeof ssid, CFG_GetWiFiSSID());
+    ef_wifi_json(wifi, sizeof wifi);
+    ef_cert_json(cert, sizeof cert);
     int n = 0;
     for (int short_ = 0; short_ < 2; short_++) { /* didn't fit: goes without the test text */
     n = snprintf(out, max,
-                     "{\"ok\":true,\"wifi\":{\"ssid\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ok\":%s,\"staged\":%s},\"cfg\":%s,"
+                     "{\"ok\":true,%s,\"staged\":%s},\"cfg\":%s,"
                      "\"pins\":{\"door\":%d,\"btn\":%d,\"pull\":%d,\"level\":%d},"
-                     "\"cert\":{\"pem\":%s,\"key\":%s},\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
+                     "%s,\"test\":{\"state\":\"%s\",\"text\":\"%s\"},\"pass_default\":%s,\"heap\":%u,\"left\":%u,"
                      "\"battery_mv\":%d,\"battery_pct\":%d,\"cloud_id\":\"%s\",\"owner\":%s}",
-                     ssid, HAL_GetMyIPString(), HAL_GetWifiStrength(), Main_HasWiFiConnected() ? "true" : "false",
-                     g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
-                     ef_door_pin() < 0 ? -1 : ef_door_level(), ef_cert_present() ? "true" : "false",
-                     ef_key_present() ? "true" : "false",
+                     wifi, g_wifi_staged ? "true" : "false", cfgj, pins.door, pins.btn, pins.pull,
+                     ef_door_pin() < 0 ? -1 : ef_door_level(), cert,
                      ef_air_test_state(), short_ ? "" : test,
                      ef_file_exists(BLE_PASS_FILE) ? "false" : "true", (unsigned) xPortGetFreeHeapSize(), EchoFiBle_SecondsLeft(),
                      ef_battery_mv(), echofi_battery_pct(ef_battery_mv()),
@@ -107,10 +106,7 @@ static int ble_set_cfg(void *ctx, const char *json)
 static int ble_put_file(void *ctx, int slot, const uint8_t *data, size_t len)
 {
     (void) ctx;
-    init_lfs(1);
-    if (!lfs_present()) return -1;
-    lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
-    return echofi_storage_write(slot == EFB_SLOT_PEM ? ECHOFI_CERT_FILE : ECHOFI_KEY_FILE, data, (int) len);
+    return ef_upload_write(slot == EFB_SLOT_PEM ? ECHOFI_CERT_FILE : ECHOFI_KEY_FILE, data, (int) len);
 }
 
 static int ble_scan(void *ctx, char *out, size_t max)

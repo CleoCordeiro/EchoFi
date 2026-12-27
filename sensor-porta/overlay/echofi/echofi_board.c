@@ -29,15 +29,27 @@ int ef_button_pressed(void)
     return found;
 }
 
+/* Roles of the magnet pin, in the order of echofi_pins_t.pull. */
+enum { DOOR_NO_PULL, DOOR_PULL_UP, DOOR_PULL_DOWN, DOOR_ROLE_COUNT };
+static const int DOOR_ROLES[DOOR_ROLE_COUNT] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
+                                                IOR_DoorSensorWithDeepSleep_pd};
+
+/* Index in DOOR_ROLES, or -1. */
+static int door_role(int role)
+{
+    for (int k = 0; k < DOOR_ROLE_COUNT; k++)
+        if (role == DOOR_ROLES[k]) return k;
+    return -1;
+}
+
 void ef_door_pin_setup(void)
 {
-    static const int roles[] = {IOR_DoorSensorWithDeepSleep, IOR_DoorSensorWithDeepSleep_NoPup,
-                                IOR_DoorSensorWithDeepSleep_pd};
-    for (int k = 0; k < 3 && g_pin < 0; k++) {
-        g_pin = PIN_FindPinIndexForRole(roles[k], -1);
+    static const int order[] = {DOOR_PULL_UP, DOOR_NO_PULL, DOOR_PULL_DOWN}; /* preference */
+    for (int k = 0; k < DOOR_ROLE_COUNT && g_pin < 0; k++) {
+        g_pin = PIN_FindPinIndexForRole(DOOR_ROLES[order[k]], -1);
         if (g_pin < 0) continue;
-        if (k == 0) HAL_PIN_Setup_Input_Pullup(g_pin);
-        else if (k == 1) HAL_PIN_Setup_Input(g_pin);
+        if (order[k] == DOOR_PULL_UP) HAL_PIN_Setup_Input_Pullup(g_pin);
+        else if (order[k] == DOOR_NO_PULL) HAL_PIN_Setup_Input(g_pin);
         else HAL_PIN_Setup_Input_Pulldown(g_pin);
     }
 }
@@ -56,9 +68,8 @@ void ef_factory_pins(void)
     int door = 0, btn = 0, changed = 0;
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int r = PIN_GetPinRoleForPinIndex(i);
-        door |= r == IOR_DoorSensorWithDeepSleep || r == IOR_DoorSensorWithDeepSleep_NoPup ||
-                r == IOR_DoorSensorWithDeepSleep_pd;
-        btn |= r == IOR_Button || r == IOR_Button_n || r == IOR_Button_pd || r == IOR_Button_pd_n;
+        door |= door_role(r) >= 0;
+        btn |= ef_is_button(r);
     }
     if (!door && PIN_GetPinRoleForPinIndex(DOOR_PIN_FACTORY) == IOR_None) {
         PIN_SetPinRoleForPinIndex(DOOR_PIN_FACTORY, IOR_DoorSensorWithDeepSleep);
@@ -119,9 +130,6 @@ void ef_battery_second(int sleeping)
 }
 
 #if ECHOFI_BLE
-static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
-                                 IOR_DoorSensorWithDeepSleep_pd}; /* in the order of echofi_pins_t.pull */
-
 enum { PULL_BOOT, PULL_UP, PULL_DOWN }; /* current pull of the pins with no role */
 static int g_pull = PULL_BOOT;
 
@@ -131,8 +139,8 @@ echofi_pins_t ef_pins_get(void)
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
         int role = PIN_GetPinRoleForPinIndex(i);
         if (p.btn < 0 && ef_is_button(role)) p.btn = i;
-        for (int k = 0; k < 3; k++)
-            if (p.door < 0 && role == DOOR_ROLES[k]) { p.door = i; p.pull = k; }
+        int k = door_role(role);
+        if (p.door < 0 && k >= 0) { p.door = i; p.pull = k; }
     }
     return p;
 }
@@ -143,9 +151,8 @@ void ef_pins_apply(const echofi_pins_t *p)
     if (old.door == p->door && old.btn == p->btn && old.pull == p->pull) return;
     /* remove the old roles (from all pins) before setting the new ones: the two may swap places */
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
-        int role = PIN_GetPinRoleForPinIndex(i), door = 0;
-        for (int k = 0; k < 3; k++) door |= role == DOOR_ROLES[k];
-        if ((door && (i != p->door || role != DOOR_ROLES[p->pull])) || (ef_is_button(role) && i != p->btn))
+        int role = PIN_GetPinRoleForPinIndex(i);
+        if ((door_role(role) >= 0 && (i != p->door || role != DOOR_ROLES[p->pull])) || (ef_is_button(role) && i != p->btn))
             PIN_SetPinRoleForPinIndex(i, IOR_None);
     }
     if (p->door >= 0) PIN_SetPinRoleForPinIndex(p->door, DOOR_ROLES[p->pull]);

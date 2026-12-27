@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "echofi_json.h"
+
 #include "mbedtls/ssl.h"
 
 #define ECHOFI_UID_MAX 129
@@ -58,8 +60,6 @@ typedef struct {
 /* settings "version": 1 to 4294967295; 0 = absent or invalid. */
 uint32_t echofi_version_from_json(const char *json);
 
-/* Text value of "key" in a simple JSON (no escapes). 0 = ok. */
-int echofi_json_str(const char *json, const char *key, char *out, size_t max);
 
 /* "owner" in a configuration JSON: 1 = present and valid (may be ""), 0 = absent, -1 = invalid. */
 int echofi_owner_from_json(const char *json, char out[ECHOFI_UID_MAX]);

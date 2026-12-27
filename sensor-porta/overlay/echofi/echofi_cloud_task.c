@@ -181,9 +181,7 @@ static int cloud_spawn(void)
     g_cloud_abort = 0;
     g_cloud_done = CLOUD_RUNNING;
     g_cloud_busy = 1;
-    beken_thread_t th;
-    if (rtos_create_thread(&th, BEKEN_APPLICATION_PRIORITY, "EchoFiCloud",
-                           (beken_thread_function_t) cloud_task, 8192, 0) != kNoErr) {
+    if (ef_task_start("EchoFiCloud", (beken_thread_function_t) cloud_task) != 0) {
         g_cloud_busy = 0;
         return -1;
     }

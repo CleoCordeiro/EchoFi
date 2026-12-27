@@ -39,6 +39,24 @@ size_t echofi_coap_build_get(uint8_t *buf, size_t max, uint16_t mid,
     return n;
 }
 
+/* Skips the options that start at *i, up to the payload marker or the end. -1 = malformed. */
+static int skip_options(const uint8_t *d, size_t n, size_t *i)
+{
+    size_t p = *i;
+    while (p < n && d[p] != 0xFF) {
+        int dl = d[p] >> 4, l = d[p] & 0x0f;
+        p++;
+        if (dl == 13) p++; else if (dl == 14) p += 2; else if (dl == 15) return -1;
+        if (p > n) return -1;
+        if (l == 13) { if (p >= n) return -1; l = d[p] + 13; p++; }
+        else if (l == 14) { if (p + 1 >= n) return -1; l = ((d[p] << 8) | d[p + 1]) + 269; p += 2; }
+        else if (l == 15) return -1;
+        p += (size_t) l;
+    }
+    *i = p;
+    return 0;
+}
+
 echofi_rsp_kind_t echofi_coap_parse(const uint8_t *d, size_t n, uint16_t req_mid,
                                     const uint8_t token[ECHOFI_COAP_TOKEN_LEN],
                                     echofi_rsp_t *out)
@@ -55,17 +73,7 @@ echofi_rsp_kind_t echofi_coap_parse(const uint8_t *d, size_t n, uint16_t req_mid
         return ECHOFI_RSP_BAD; /* from another request */
 
     size_t i = 4 + (size_t) tkl;
-    while (i < n && d[i] != 0xFF) { /* skip the options up to the marker */
-        int dl = d[i] >> 4, l = d[i] & 0x0f;
-        i++;
-        if (dl == 13) i++; else if (dl == 14) i += 2; else if (dl == 15) return ECHOFI_RSP_BAD;
-        if (i > n) return ECHOFI_RSP_BAD;
-        if (l == 13) { if (i >= n) return ECHOFI_RSP_BAD; l = d[i] + 13; i++; }
-        else if (l == 14) { if (i + 1 >= n) return ECHOFI_RSP_BAD; l = ((d[i] << 8) | d[i + 1]) + 269; i += 2; }
-        else if (l == 15) return ECHOFI_RSP_BAD;
-        i += (size_t) l;
-    }
-    if (i > n) return ECHOFI_RSP_BAD;
+    if (skip_options(d, n, &i) != 0 || i > n) return ECHOFI_RSP_BAD;
 
     out->code = (cls >> 5) * 100 + (cls & 0x1f);
     out->needs_ack = (type == 0);
@@ -182,17 +190,7 @@ int echofi_ocf_parse_discovery(const uint8_t *d, size_t n, char di[37], uint16_t
 {
     if (n < 6 || (d[0] >> 6) != 1) return -1;
     size_t i = 4 + (size_t) (d[0] & 0x0f);
-    while (i < n && d[i] != 0xFF) { /* skip the options */
-        int dl = d[i] >> 4, l = d[i] & 0x0f;
-        i++;
-        if (dl == 13) i++; else if (dl == 14) i += 2; else if (dl == 15) return -1;
-        if (i > n) return -1;
-        if (l == 13) { if (i >= n) return -1; l = d[i] + 13; i++; }
-        else if (l == 14) { if (i + 1 >= n) return -1; l = ((d[i] << 8) | d[i + 1]) + 269; i += 2; }
-        else if (l == 15) return -1;
-        i += (size_t) l;
-    }
-    if (i >= n || d[i] != 0xFF) return -1;
+    if (skip_options(d, n, &i) != 0 || i >= n || d[i] != 0xFF) return -1;
     const uint8_t *p = d + i + 1;
     size_t pn = n - (i + 1);
     int have_di = 0, have_port = 0;

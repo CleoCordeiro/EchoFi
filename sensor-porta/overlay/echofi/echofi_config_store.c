@@ -86,6 +86,14 @@ static int cred_has(const char *name, const char *built_in)
     return built_in[0] || ef_file_exists(name);
 }
 
+/* Writes a file that came from the page or Bluetooth (the folder may not exist yet). 0 = written. */
+int ef_upload_write(const char *name, const void *data, int len)
+{
+    init_lfs(1);
+    if (lfs_present()) lfs_mkdir(&lfs, "echofi"); /* already existing is not an error */
+    return echofi_storage_write(name, data, len);
+}
+
 void ef_store_init(void)
 {
     g_set_lock = xSemaphoreCreateMutex();
