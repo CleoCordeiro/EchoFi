@@ -47,6 +47,7 @@ b{font-weight:620}
 .hero h1{margin:7px 0;position:relative}
 .hero p,.hero .pill{position:relative}
 .hero svg.art{position:absolute;right:0;bottom:0}
+.hero.welcome{min-height:340px}
 .pill{display:inline-flex;gap:5px;font-size:12px;line-height:1;font-weight:620;border-radius:24px;background:var(--light);color:var(--green);padding:7px 10px}
 .hero .pill{background:#ffffff20;color:#dcffe5}
 .pill:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
@@ -103,3 +104,5 @@ b{font-weight:620}
 .veil{position:fixed;inset:0;background:#081f1b70;display:grid;place-items:center;padding:22px;z-index:4}
 .sheet{width:100%;max-width:360px;max-height:100%;overflow:auto;background:var(--paper);border-radius:22px;padding:21px;display:grid;gap:12px}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}button{transition:none}}
+.google{background:var(--paper);border:1px solid var(--line)}
+.google .g{font:700 18px Space,Inter;color:#4285f4}

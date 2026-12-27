@@ -5,13 +5,26 @@ class Firebase {
   constructor(event) {
     this.event = event;
     this.users = {}; this.db = {sensores: {}, usuarios: {}, ajustes: {}};
-    this.account = null; this.watching = null;
+    this.account = null; this.watching = null; this.resets = [];
   }
+  reset(email) { this.resets.push(email); return null; }
   enter({create, email, password}) {
     if (create) {
       if (this.users[email]) throw "auth:ERROR_EMAIL_ALREADY_IN_USE";
       this.users[email] = {password, uid: "uid" + (Object.keys(this.users).length + 1)};
     } else if (!this.users[email] || this.users[email].password !== password) throw "auth:ERROR_INVALID_CREDENTIAL";
+    if (!create && this.pending === email) this.users[email].google = true;
+    this.pending = null;
+    return this.account = {email, uid: this.users[email].uid};
+  }
+  // como o Firebase: e-mail @gmail.com o Google assume (mesmo uid, a senha sai); outro e-mail com senha pede a senha
+  google() {
+    const email = this.googleEmail;
+    if (!email) throw "cancelled";
+    const u = this.users[email];
+    if (u && u.password && !email.endsWith("@gmail.com")) { this.pending = email; return {link: email}; }
+    if (u) { u.password = null; u.google = true; }
+    else this.users[email] = {google: true, uid: "uid" + (Object.keys(this.users).length + 1)};
     return this.account = {email, uid: this.users[email].uid};
   }
   signOut() { this.account = null; this.watching = null; return null; }
@@ -22,9 +35,30 @@ class Firebase {
   }
   settings(sensor, values) {
     const s = this.db.sensores[sensor];
-    if (!s || !this.account || s.dono !== this.account.uid) throw "denied";
+    if (this.denySettings || !s || !this.account || s.dono !== this.account.uid) throw "denied";
     this.db.ajustes[sensor] = values;
     setTimeout(() => this.sendSettings(), 20);
+    return null;
+  }
+  home() {
+    const u = this.db.usuarios[this.account.uid] || {};
+    if (this.offline) throw "offline";
+    const sensores = {};
+    for (const id in u.sensores || {}) {
+      const s = this.db.sensores[id];
+      sensores[id] = s && s.dono === this.account.uid ? s : null;
+    }
+    return JSON.parse(JSON.stringify({casa: u.casa || null, sensores}));
+  }
+  save(values) {
+    if (this.offline) throw "offline";
+    const u = this.db.usuarios[this.account.uid] = this.db.usuarios[this.account.uid] || {sensores: {}};
+    for (const path in values) {
+      const keys = path.split("/"), last = keys.pop();
+      let o = u;
+      for (const k of keys) o = o[k] = o[k] || {};
+      if (values[path] === null) delete o[last]; else o[last] = values[path];
+    }
     return null;
   }
   sendSettings() {

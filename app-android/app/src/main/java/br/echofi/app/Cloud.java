@@ -1,27 +1,50 @@
 package br.echofi.app;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseNetworkException;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.FirebaseTooManyRequestsException;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.FirebaseAuthException;
+import com.google.firebase.auth.FirebaseAuthUserCollisionException;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.auth.GoogleAuthProvider;
 import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -31,6 +54,11 @@ import java.util.function.BiConsumer;
  * e as regras do banco (firebase/database.rules.json).
  */
 final class Cloud {
+    /** ID do cliente OAuth do tipo "Web" do projeto (é público), criado pelo console ao ligar o método Google. */
+    private static final String WEB_CLIENT_ID = "208968689141-i2h20aas9lfquecrkjg5nnsetc64np3a.apps.googleusercontent.com";
+    private AuthCredential pendingGoogle; // Google esperando a senha da conta que já existia com o mesmo e-mail
+    private String pendingEmail;
+    private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FirebaseAuth auth;
     private final FirebaseDatabase db;
@@ -42,6 +70,7 @@ final class Cloud {
 
     Cloud(Context c, BiConsumer<String, Object> events) {
         this.events = events;
+        context = c.getApplicationContext();
         FirebaseApp app = FirebaseApp.getApps(c).isEmpty()
                 ? FirebaseApp.initializeApp(c.getApplicationContext(), new FirebaseOptions.Builder()
                         .setApiKey("AIzaSyCJbMLtzMpw_Pze5DpNT1JiW4LPmh7XfpE")
@@ -67,12 +96,99 @@ final class Cloud {
                         r.fail(code(t.getException()));
                         return;
                     }
-                    try {
-                        r.ok(account());
-                    } catch (JSONException e) {
-                        r.fail("json");
+                    FirebaseUser u = auth.getCurrentUser();
+                    if (!create && pendingGoogle != null && u != null && email.equalsIgnoreCase(pendingEmail)) {
+                        // mesma conta (mesmo uid), agora também com Google; se não juntar, a entrada vale do mesmo jeito
+                        u.linkWithCredential(pendingGoogle).addOnCompleteListener(l -> done(r));
+                        pendingGoogle = null;
+                        return;
+                    }
+                    pendingGoogle = null;
+                    done(r);
+                });
+    }
+
+    private void done(Bridge.Reply r) {
+        try {
+            r.ok(account());
+        } catch (JSONException e) {
+            r.fail("json");
+        }
+    }
+
+    /**
+     * Abre a escolha de conta do Google e entra no Firebase com ela. Responde a conta, ou {link: e-mail} quando já
+     * existe uma conta com senha que o Google não pode assumir: aí o app pede a senha uma vez e junta as duas.
+     */
+    void google(Activity activity, Bridge.Reply r) {
+        pendingGoogle = null;
+        GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(new GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID).build())
+                .build();
+        CredentialManager.create(activity).getCredentialAsync(activity, request, new CancellationSignal(), main::post,
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(GetCredentialResponse result) {
+                        Credential c = result.getCredential();
+                        if (!(c instanceof CustomCredential)
+                                || !GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(c.getType())) {
+                            r.fail("google");
+                            return;
+                        }
+                        try {
+                            String token = GoogleIdTokenCredential.createFrom(((CustomCredential) c).getData()).getIdToken();
+                            googleToken(GoogleAuthProvider.getCredential(token, null), r);
+                        } catch (RuntimeException e) {
+                            r.fail("google");
+                        }
+                    }
+
+                    @Override
+                    public void onError(GetCredentialException e) {
+                        String why = String.valueOf(e.getMessage());
+                        // "[16]" vem como cancelamento, mas é o Google recusando o app (assinatura não cadastrada)
+                        if (e instanceof GetCredentialCancellationException && !why.contains("[16]")) r.fail("cancelled");
+                        else if (e instanceof NoCredentialException) r.fail("google_none");
+                        else r.fail("google");
                     }
                 });
+    }
+
+    private void googleToken(AuthCredential credential, Bridge.Reply r) {
+        auth.signInWithCredential(credential).addOnCompleteListener(t -> {
+            if (t.isSuccessful()) {
+                done(r);
+                return;
+            }
+            Exception e = t.getException();
+            String email = e instanceof FirebaseAuthUserCollisionException
+                    ? ((FirebaseAuthUserCollisionException) e).getEmail() : null;
+            if (email == null) {
+                r.fail(code(e));
+                return;
+            }
+            pendingGoogle = credential;
+            pendingEmail = email;
+            try {
+                r.ok(new JSONObject().put("link", email));
+            } catch (JSONException x) {
+                r.fail("json");
+            }
+        });
+    }
+
+    /** Manda o link para criar outra senha. Conta inexistente também responde "ok", para não revelar quem tem conta. */
+    void reset(String email, Bridge.Reply r) {
+        auth.setLanguageCode("pt-BR");
+        auth.sendPasswordResetEmail(email).addOnCompleteListener(t -> {
+            if (t.isSuccessful()) {
+                r.ok(null);
+                return;
+            }
+            String code = code(t.getException());
+            if (code.equals("auth:ERROR_USER_NOT_FOUND")) r.ok(null);
+            else r.fail(code);
+        });
     }
 
     private static String code(Exception e) {
@@ -85,6 +201,19 @@ final class Cloud {
     void signOut() {
         watch(null);
         auth.signOut();
+        pendingGoogle = null;
+        // para a próxima entrada perguntar de novo qual conta do Google
+        CredentialManager.create(context).clearCredentialStateAsync(new ClearCredentialStateRequest(), null, main::post,
+                new CredentialManagerCallback<Void, ClearCredentialException>() {
+                    @Override
+                    public void onResult(Void v) {
+                    }
+
+                    @Override
+                    public void onError(ClearCredentialException e) {
+                        // a saída do Firebase já valeu
+                    }
+                });
     }
 
     /** Anota na conta qual é o sensor. Sem rede a biblioteca guarda e envia depois: não dá para esperar para sempre. */
@@ -121,6 +250,123 @@ final class Cloud {
         main.postDelayed(() -> r.fail("offline"), 10000); // só vale se a resposta não veio antes
     }
 
+    private int pending; // leituras e gravações da conta em curso: não desconectar no meio
+
+    private Runnable online() {
+        pending++;
+        db.goOnline();
+        boolean[] done = {false};
+        return () -> {
+            if (done[0]) return;
+            done[0] = true;
+            if (--pending == 0 && watched == null) db.goOffline();
+        };
+    }
+
+    /** {casa, sensores: {id: estado, ou null se esta conta já não pode ler}} de quem está na conta. */
+    void home(Bridge.Reply r) {
+        FirebaseUser u = auth.getCurrentUser();
+        if (u == null) {
+            r.fail("signed_out");
+            return;
+        }
+        Runnable done = online();
+        Runnable offline = () -> {
+            done.run();
+            r.fail("offline");
+        };
+        main.postDelayed(offline, 10000);
+        Runnable stop = () -> main.removeCallbacks(offline);
+        JSONObject out = new JSONObject(), sensors = new JSONObject();
+        int[] left = {1};
+        Runnable next = () -> {
+            if (--left[0] > 0) return;
+            stop.run();
+            done.run();
+            r.ok(out);
+        };
+        Runnable failed = () -> {
+            stop.run();
+            done.run();
+            r.fail("cloud");
+        };
+        read(db.getReference("usuarios").child(u.getUid()), (user, error) -> {
+            if (error != null) {
+                failed.run();
+                return;
+            }
+            try {
+                Object casa = user.child("casa").getValue();
+                out.put("casa", casa == null ? JSONObject.NULL : JSONObject.wrap(casa)).put("sensores", sensors);
+            } catch (JSONException e) {
+                // não acontece: só texto, número e sim/não
+            }
+            for (DataSnapshot child : user.child("sensores").getChildren()) {
+                String id = child.getKey();
+                left[0]++;
+                read(db.getReference("sensores").child(id), (state, refused) -> {
+                    // só a recusa das regras diz que o sensor já não é desta conta; outra falha não diz nada
+                    if (refused != null && refused.getCode() != DatabaseError.PERMISSION_DENIED) {
+                        failed.run();
+                        return;
+                    }
+                    Object v = state == null ? null : state.getValue();
+                    try {
+                        sensors.put(id, v == null ? JSONObject.NULL : JSONObject.wrap(v));
+                    } catch (JSONException e) {
+                        // não acontece
+                    }
+                    next.run();
+                });
+            }
+            next.run();
+        });
+    }
+
+    private static void read(DatabaseReference at, BiConsumer<DataSnapshot, DatabaseError> then) {
+        at.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(DataSnapshot s) {
+                then.accept(s, null);
+            }
+
+            @Override
+            public void onCancelled(DatabaseError e) {
+                then.accept(null, e);
+            }
+        });
+    }
+
+    /** Grava campos dentro de usuarios/<uid>; a chave é o caminho ("casa/nome") e null apaga. */
+    void save(JSONObject values, Bridge.Reply r) throws JSONException {
+        FirebaseUser u = auth.getCurrentUser();
+        if (u == null) {
+            r.fail("signed_out");
+            return;
+        }
+        Map<String, Object> map = new HashMap<>();
+        for (Iterator<String> i = values.keys(); i.hasNext(); ) {
+            String k = i.next();
+            Object v = values.get(k);
+            if (v instanceof JSONArray) {
+                List<Object> list = new ArrayList<>();
+                for (int n = 0; n < ((JSONArray) v).length(); n++) list.add(((JSONArray) v).get(n));
+                v = list;
+            }
+            map.put(k, v == JSONObject.NULL ? null : v);
+        }
+        Runnable done = online();
+        db.getReference("usuarios").child(u.getUid()).updateChildren(map, (e, ref) -> {
+            done.run();
+            if (e == null) r.ok(null);
+            else r.fail(e.getCode() == DatabaseError.PERMISSION_DENIED ? "denied" : "cloud");
+        });
+        main.postDelayed(() -> { // só vale se a resposta não veio antes
+            done.run();
+            r.fail("offline");
+        }, 10000);
+    }
+
     /** Escuta o estado do sensor; null desconecta (app em segundo plano ou sem conta). Repetir não faz nada. */
     void watch(String sensor) {
         if (sensor != null && watched != null && sensor.equals(watched.getKey())) return;
@@ -131,7 +377,7 @@ final class Cloud {
             watched = null;
         }
         if (sensor == null || auth.getCurrentUser() == null) {
-            db.goOffline();
+            if (pending == 0) db.goOffline();
             return;
         }
         db.goOnline();

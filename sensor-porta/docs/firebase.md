@@ -43,6 +43,18 @@ A cada abertura e fechamento e depois de cada tentativa de desligar o ar. Espera
 30 s por mudança. O desligamento do ar é local e tem prioridade: ao começar, o envio em curso é
 abandonado e refeito depois.
 
+## `usuarios/<uid>` (só a própria conta lê e grava)
+
+`sensores/<id>: true` anota quais sensores são da conta. `casa` é a cópia que o app grava para outro
+celular ver o sensor só entrando na conta: `sensor` (id atual, `""` depois de removido), `nome`, `comodo`,
+`comodos`, `ares/<di>` (`nome`, `visto`, `comodo`) e `alvo` (`di`, `wait_s`, `retry_s`, `max_tries`).
+Nunca vai senha nem rede do Wi-Fi, chave de acesso do ar ou tema; as regras recusam campo fora da lista.
+
+A junção é campo a campo (`app/src/main/assets/sync.js`): o que o celular mudou ou que falta na conta
+sobe; o resto vem da conta. Nomes iguais ao padrão do app não sobem.
+
+As regras são testadas no emulador: `cd firebase/teste && npm install && npm test`.
+
 ## `ajustes/<id>` (grava o dono; lê o sensor e o dono)
 
 Campos: `versao` (inteiro que o app aumenta a cada mudança: os segundos desde 1970), `di`, `wait_s`

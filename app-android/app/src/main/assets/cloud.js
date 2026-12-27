@@ -9,9 +9,19 @@ const Cloud = (() => {
     async load() { account = await Native.call("cloudAccount"); },
     async signIn(email, password) { account = await Native.call("cloudEnter", {create: false, email, password}); },
     async signUp(email, password) { account = await Native.call("cloudEnter", {create: true, email, password}); },
+    // devolve o e-mail quando falta a senha para juntar o Google à conta que já existe
+    async google() {
+      const r = await Native.call("cloudGoogle");
+      if (r.link) return r.link;
+      account = r;
+      return "";
+    },
+    reset: email => Native.call("cloudReset", {email}),
     async signOut() { account = null; await Native.call("cloudSignOut"); },
     register: sensor => Native.call("cloudRegister", {sensor}),
     settings: (sensor, values) => Native.call("cloudSettings", {sensor, values}),
+    home: () => Native.call("cloudHome"), // {casa, sensores: {id: estado ou null}}
+    save: values => Native.call("cloudSave", {values}), // caminhos dentro de usuarios/<uid>
     watch(sensor) { Native.call("cloudWatch", {sensor}).catch(() => {}); } // null = desconectar
   };
 })();
