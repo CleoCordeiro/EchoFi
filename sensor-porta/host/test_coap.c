@@ -70,7 +70,7 @@ int main(void)
 
     /* descoberta OCF: pedido e resposta (token de 8) */
     const uint8_t t8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    n = echofi_ocf_build_discovery(b, sizeof b, 0x0a0b, t8);
+    n = echofi_ocf_build_discovery(b, sizeof b, 0x0a0b, t8, ECHOFI_RT_DOXM);
     CHECK(n == 4 + 8 + 4 + 4 + 15 + 2 && b[0] == 0x58 && b[n - 1] == 0x3c);
     CHECK(memcmp(b + 12 + 1, "oic", 3) == 0);
     uint8_t dr[96]; size_t dl = 0;

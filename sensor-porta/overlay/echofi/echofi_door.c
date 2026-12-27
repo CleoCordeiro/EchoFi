@@ -14,7 +14,7 @@ void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_
     d->crashed = saved->in_air && wake == ECHOFI_WAKE_BOOT;
     d->phase = PH_START;
     d->raw = d->open = -1;
-    d->window = window ? ECHOFI_WINDOW_S : 0;
+    d->window = window ? ECHOFI_BOOT_S : 0;
     if (wake == ECHOFI_WAKE_TIMER) d->door_s = rule->wait_s + d->st.tries * rule->retry_s;
 }
 
@@ -76,9 +76,10 @@ echofi_door_out_t echofi_door_second(echofi_door_t *d, const echofi_door_in_t *i
         }
         if (!in->configured || --d->left == 0) apply(d, echofi_after_air(&d->rule, &d->st, 0, d->open));
     }
-    if (d->phase == PH_WAIT && in->configured && !in->keep_awake && !d->window) {
+    if (d->phase == PH_WAIT && !in->keep_awake && !d->window) {
         out.what = ECHOFI_DO_SLEEP;
-        out.sleep_s = d->left;
+        /* sem configurar não há o que fazer aos 3 min: dorme até o ímã ou o botão */
+        out.sleep_s = in->configured ? d->left : 0;
     }
     return out;
 }

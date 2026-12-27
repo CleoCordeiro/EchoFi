@@ -126,7 +126,8 @@ static int discover(found_t *out, int max, const char *want_di)
     uint8_t pkt[64], rsp[400], token[8];
     int found = 0;
     for (int i = 0; i < 8; i++) token[i] = (uint8_t) (bk_rand() >> 4);
-    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token);
+    size_t n = echofi_ocf_build_discovery(pkt, sizeof pkt, (uint16_t) bk_rand(), token,
+                                          ECHOFI_RT_DOXM);
 
     uint8_t ttl = 1;
     setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
@@ -154,7 +155,7 @@ static int discover(found_t *out, int max, const char *want_di)
                 socklen_t sl = sizeof src;
                 int r = recvfrom(sock, rsp, sizeof rsp, 0, (struct sockaddr *) &src, &sl);
                 found_t f;
-                if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, (size_t) r, f.di, &f.port) != 0) continue;
+                if (r < 12 || found >= max || echofi_ocf_parse_discovery(rsp, (size_t) r, f.di, &f.port) != 0 || !f.port) continue;
                 int dup = 0;
                 for (int k = 0; k < found; k++) if (!strcmp(out[k].di, f.di)) dup = 1;
                 if (dup) continue;
@@ -538,6 +539,9 @@ static int g_wifi_staged;
 
 /* Pinos que existem no BK7231N e no BK7238, menos P10/P11 (a serial de gravação). */
 #define PIN_MASK 0x15F3C3C3u /* 0,1,6-9,14-17,20-24,26,28 */
+#if PLATFORM_BK7238
+#define LED_PIN 15
+#endif
 static const int DOOR_ROLES[] = {IOR_DoorSensorWithDeepSleep_NoPup, IOR_DoorSensorWithDeepSleep,
                                  IOR_DoorSensorWithDeepSleep_pd}; /* na ordem de echofi_pins_t.pull */
 
@@ -586,6 +590,9 @@ static uint32_t pins_free(void)
     uint32_t m = 0;
     for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
         if (((PIN_MASK >> i) & 1) && PIN_GetPinRoleForPinIndex(i) == IOR_None) m |= 1u << i;
+#ifdef LED_PIN
+    m &= ~(1u << LED_PIN); /* o LED não é botão nem ímã */
+#endif
     return m;
 }
 
@@ -859,10 +866,24 @@ static commandResult_t CMD_Heap(const void *context, const char *cmd, const char
     return CMD_RES_OK;
 }
 
+/* LED azul do sensor de porta (acende em nível 0): fica sempre apagado. No sono o pino
+ * fica solto, o que também não acende. Não mexe se o pino for o do botão ou o do ímã. */
+static void led_off(void)
+{
+#ifdef LED_PIN
+    echofi_pins_t p = pins_get();
+    if (p.door == LED_PIN || p.btn == LED_PIN) return;
+    if (PIN_GetPinRoleForPinIndex(LED_PIN) != IOR_None) PIN_SetPinRoleForPinIndex(LED_PIN, IOR_None);
+    HAL_PIN_Setup_Output(LED_PIN);
+    HAL_PIN_SetOutputValue(LED_PIN, 1);
+#endif
+}
+
 void EchoFi_Init(void)
 {
     settings_load();
     door_init();
+    led_off();
     CMD_RegisterCommand("EchoFiHeap", CMD_Heap, NULL);
     CMD_RegisterCommand("EchoFiAirRead", CMD_AirRead, NULL);
 #if ECHOFI_BLE
@@ -880,6 +901,7 @@ void EchoFi_OnEverySecond(void)
         button_second(); /* antes da porta: botão apertado segura o sono */
     }
 #endif
+    led_off(); /* a configuração de pinos do aparelho pode religar */
     door_second();
 }
 

@@ -7,7 +7,8 @@
 
 #include "echofi_logic.h"
 
-#define ECHOFI_WINDOW_S 600  /* acordado depois de ligar ou de usar a página */
+#define ECHOFI_BOOT_S 120    /* acordado depois de ligar */
+#define ECHOFI_WINDOW_S 300  /* acordado depois de usar a página */
 #define ECHOFI_WIFI_MAX_S 30 /* espera do Wi-Fi antes de contar como falha */
 #define ECHOFI_AIR_MAX_S 120 /* tempo máximo do pedido ao ar */
 
@@ -32,7 +33,7 @@ typedef enum { ECHOFI_DO_NOTHING, ECHOFI_DO_SLEEP, ECHOFI_DO_AIR_OFF } echofi_do
 
 typedef struct {
     echofi_do_t what;
-    uint32_t sleep_s; /* DO_SLEEP: 0 = só o ímã acorda */
+    uint32_t sleep_s; /* DO_SLEEP: 0 = só o ímã ou o botão acorda */
 } echofi_door_out_t;
 
 typedef struct {
@@ -48,7 +49,7 @@ typedef struct {
     uint32_t door_s; /* há quanto tempo está assim (estimado depois de dormir) */
 } echofi_door_t;
 
-/* window: 1 = ligou ou reiniciou por pedido, fica acordado ECHOFI_WINDOW_S. */
+/* window: 1 = ligou ou reiniciou por pedido, fica acordado ECHOFI_BOOT_S. */
 void echofi_door_start(echofi_door_t *d, const echofi_cfg_t *rule, const echofi_saved_t *saved,
                        echofi_wake_t wake, int window);
 

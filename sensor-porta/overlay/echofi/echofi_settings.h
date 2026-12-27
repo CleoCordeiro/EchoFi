@@ -46,4 +46,11 @@ typedef struct {
  * existem e podem ser usados. 0 = ok, -1 = erro (p não muda). */
 int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask);
 
+/* Nome dado pelo dono ao ar `di`, lido de echofi/nomes.json ({"<di>":"<nome>"}). Devolve o tamanho em bytes;
+ * 0 se não houver. Nunca corta um caractere UTF-8 ao meio. */
+size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t max);
+
+/* Pilhas: mesma curva do firmware original (2400 mV = 0 %, 3000 mV = 100 %). -1 sem leitura. */
+int echofi_battery_pct(int mv);
+
 #endif

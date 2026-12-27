@@ -158,3 +158,72 @@ int echofi_pins_from_json(echofi_pins_t *p, const char *json, uint32_t mask)
     *p = t;
     return 0;
 }
+
+static int hex4(const char *s)
+{
+    int v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = s[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return -1;
+        v = v << 4 | d;
+    }
+    return v;
+}
+
+size_t echofi_name_from_json(const char *json, const char *di, char *out, size_t max)
+{
+    if (!max) return 0;
+    out[0] = 0;
+    if (!json || !di || strlen(di) != 36) return 0;
+    for (const char *p = json; (p = strstr(p, di)) != NULL; p += 36) {
+        if (p == json || p[-1] != '"' || p[36] != '"') continue;
+        const char *s = p + 37;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+        if (*s++ != ':') continue;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+        if (*s++ != '"') continue;
+        size_t n = 0;
+        int full = 0;
+        while (*s && *s != '"') {
+            char u[4];
+            size_t k = 1;
+            unsigned char ch = (unsigned char) *s;
+            if (ch == '\\') {
+                s++;
+                if (*s == 'u') {
+                    int v = hex4(s + 1);
+                    if (v < 0) break;
+                    s += 5;
+                    if (v < 0x20 || (v >= 0xD800 && v < 0xE000)) continue; /* controle e emoji em par: fora */
+                    if (v < 0x80) u[0] = (char) v;
+                    else if (v < 0x800) { u[0] = (char) (0xC0 | v >> 6); u[1] = (char) (0x80 | (v & 63)); k = 2; }
+                    else { u[0] = (char) (0xE0 | v >> 12); u[1] = (char) (0x80 | (v >> 6 & 63)); u[2] = (char) (0x80 | (v & 63)); k = 3; }
+                } else if (*s == '"' || *s == '\\' || *s == '/') u[0] = *s++;
+                else if (*s) { s++; continue; }
+                else break;
+            } else {
+                k = ch < 0x80 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : (ch & 0xF8) == 0xF0 ? 4 : 0;
+                size_t j = 0;
+                for (; j < k && (j == 0 || ((unsigned char) s[j] & 0xC0) == 0x80); j++) u[j] = s[j];
+                if (!k || j < k || ch < 0x20) { s++; continue; } /* byte solto */
+                s += k;
+            }
+            if (full || n + k >= max) { full = 1; continue; }
+            memcpy(out + n, u, k);
+            n += k;
+        }
+        if (*s != '"') n = 0; /* arquivo cortado */
+        out[n] = 0;
+        return n;
+    }
+    return 0;
+}
+
+int echofi_battery_pct(int mv)
+{
+    if (mv < 0) return -1;
+    if (mv <= 2400) return 0;
+    if (mv >= 3000) return 100;
+    return 100 - (3000 - mv) * 100 / 600;
+}
