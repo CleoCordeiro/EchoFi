@@ -272,6 +272,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await back(); await tap(/^Casa$/); await tap(/^Porta do escritório|^Porta <b>/); await tap("Ajustes do sensor");
   await tap(/Desligado quando/); await page.locator('[data-a="air"][data-v$="ef44"]').click(); await see("Ajuste salvo."); await tap("Pronto");
   assert.equal(fb.db.settings.SENSOR1.di.slice(-4), "ef44");
+  assert.equal(fb.db.settings.SENSOR1.ip, "192.168.1.124", "o endereço achado pelo celular vai junto");
   await back(); await back(); await tap(/^Casa$/); assert.equal((await corpo()).includes("pendente"), false);
   fb.set({wakeups: 1});
   await back(); await tap(/^Casa$/); await tap("Automações"); await tap("Porta aberta, desliga o ar");
@@ -279,7 +280,7 @@ const TYPE = {html: "text/html", js: "text/javascript", css: "text/css", woff2: 
   await see("Aguardando o sensor"); await foto("ajuste-pendente");
   const pedido = fb.db.settings.SENSOR1;
   assert.ok(pedido.version > 1700000000 && pedido.max_tries >= 2 && pedido.wait_s >= 30 && pedido.di.length === 36);
-  assert.ok(Object.keys(pedido).every(k => ["version", "di", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
+  assert.ok(Object.keys(pedido).every(k => ["version", "di", "ip", "port", "wait_s", "retry_s", "max_tries"].includes(k)), "só os campos das regras");
   assert.equal(sensor.log.length, asked, "salvar não fala com o sensor");
   fb.set({applied: pedido.version, applied_at: Date.now()}); await see("Ajuste aplicado"); await see("guardada no sensor"); await foto("ajuste-aplicado");
   await back(); await tap(/^Casa$/); await tap(/^Todos$/); await tap(/^Porta do escritório|^Porta <b>/); await see("Ajuste aplicado");

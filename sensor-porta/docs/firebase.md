@@ -67,12 +67,13 @@ As regras são testadas no emulador: `cd firebase/teste && npm install && npm te
 ## `settings/<id>` (grava o dono; lê o sensor e o dono)
 
 Campos: `version` (inteiro que o app aumenta a cada mudança: os segundos desde 1970), `di`, `wait_s`
-(30-3600), `retry_s` (10-600), `max_tries` (1-10), `update` e `update_id` (atualização: ver atualizacao-pela-internet.md). O app
+(30-3600), `ip` e `port` (endereço do ar, se o app souber), `retry_s` (10-600), `max_tries` (1-10), `update` e `update_id` (atualização: ver atualizacao-pela-internet.md). O app
 grava o conjunto inteiro, não só o que mudou.
 
 Depois de cada envio de estado, na mesma conexão, o sensor lê `settings/<id>`. Se `version` for diferente
 da que ele aplicou por último, valida com os limites do `CFG` e aplica só `di`, `wait_s`, `retry_s` e
-`max_tries` (outro `di` faz o sensor procurar o endereço de novo). Depois confirma com outro envio, em
+`max_tries`, mais `ip` e `port` (onde o celular achou o ar: o sensor tenta aí primeiro, confere o `di` e só
+procura na rede se não responder; outro `di` sem `ip` faz procurar). Depois confirma com outro envio, em
 `applied` e `applied_at`. Enquanto `applied` for diferente de `version`, o app mostra "será aplicado na
 próxima vez que a porta abrir ou fechar". Um tempo de espera que chega com a porta já aberta vale nessa
 mesma abertura.
