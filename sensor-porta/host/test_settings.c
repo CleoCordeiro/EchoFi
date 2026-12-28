@@ -108,11 +108,15 @@ int main(void)
     CHECK(echofi_battery_pct(2700) == 50);
 
     echofi_settings_t remote = s, kept;
-    CHECK(echofi_settings_from_remote(&remote, "{\"versao\":5,\"wait_s\":90,\"ip\":\"10.0.0.9\",\"door_inv\":1}") == 0);
+    CHECK(echofi_settings_from_remote(&remote, "{\"versao\":5,\"wait_s\":90,\"door_inv\":1}") == 0);
     CHECK(remote.rule.wait_s == 90 && !strcmp(remote.ip, s.ip) &&
-          remote.door_inv == s.door_inv); /* só os quatro campos */
+          remote.door_inv == s.door_inv); /* só os campos da nuvem */
     CHECK(echofi_settings_from_remote(&remote, "{\"di\":\"225bf7d8-fa3e-d7e1-51a1-00b959ff9d22\",\"versao\":6}") == 0);
     CHECK(!remote.ip[0] && remote.port == 49154 && remote.rule.wait_s == 90);
+    CHECK(echofi_settings_from_remote(&remote, "{\"ip\":\"192.168.1.106\",\"port\":49155}") == 0);
+    CHECK(!strcmp(remote.ip, "192.168.1.106") && remote.port == 49155);
+    CHECK(echofi_settings_from_remote(&remote, "{\"wait_s\":90}") == 0 && !strcmp(remote.ip, "192.168.1.106") &&
+          remote.port == 49155); /* sem endereço na resposta, fica o que tem */
     kept = remote;
     CHECK(echofi_settings_from_remote(&remote, "{\"wait_s\":5}") == -1 && !memcmp(&remote, &kept, sizeof remote));
 

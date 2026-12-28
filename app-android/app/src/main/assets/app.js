@@ -27,6 +27,7 @@ store.seen = store.seen || {};   // nomes que a busca antiga (do sensor) trouxe
 store.sensor = Object.assign({name: "Sensor de porta", room: 0}, store.sensor);
 store.rooms = store.rooms && store.rooms.length ? store.rooms : ["Casa"];
 store.airRoom = store.airRoom || {};
+store.addr = store.addr || {};   // endereço em que o celular achou cada ar-condicionado
 store.theme = store.theme || 0;
 const persist = () => { localStorage.setItem("echofi", JSON.stringify(store)); Home.later(); }; // sync.js leva à conta
 
@@ -51,6 +52,7 @@ function settle() {
     if (!c) continue;
     if (w.di && w.di !== c.di) Object.assign(c, {ip: "", port: 49154});
     for (const k of CLOUD_KEYS) if (w[k]) c[k] = w[k];
+    if (w.ip) Object.assign(c, {ip: w.ip, port: w.port || 49154});
   }
   store.cloud.feito = w.version;
 }
@@ -69,6 +71,7 @@ function cfg() {
   if (!pendingCfg()) return c;
   if (w.di && w.di !== c.di) Object.assign(c, {ip: "", port: 49154});
   for (const k of CLOUD_KEYS) if (w[k]) c[k] = w[k];
+  if (w.ip) Object.assign(c, {ip: w.ip, port: w.port || 49154});
   return c;
 }
 // Só o firmware que lê ajustes pela nuvem manda `wakeups` ou `applied`; o anterior nunca aplica.
@@ -630,6 +633,11 @@ async function saveCfg(patch) {
   const next = Object.assign({}, cfg(), patch), was = wanted(), before = store.cloud.ajustes || null;
   const values = {version: Math.max(Math.floor(Date.now() / 1000), was ? was.version + 1 : 0)};
   for (const k of CLOUD_KEYS) if (next[k]) values[k] = next[k];
+  // o endereço vai junto para o sensor mandar direto; só procura se o ar tiver mudado de lugar
+  const at = store.addr[next.di] || (next.ip && next.di === cfg().di ? {ip: next.ip, port: next.port} : null);
+  if (at) Object.assign(next, at);
+  values.ip = at ? at.ip : null; // null apaga o endereço de outro aparelho
+  values.port = at ? at.port : null;
   let direct = false;
   // firmware que não lê a nuvem só muda direto: tenta sempre, caso o botão tenha sido segurado
   if (fresh() || S.i === FINISH || !applies()) {
@@ -690,6 +698,8 @@ async function findAirs() {
   // a busca é feita pelo celular e traz qualquer aparelho Samsung; só entra na lista quem declara ser ar-condicionado
   await Promise.all(all.map(async a => { a.kind = await Native.call("kind", {ip: a.ip}).catch(() => ""); }));
   S.airs = all.filter(a => a.kind === "oic.d.airconditioner");
+  for (const a of S.airs) store.addr[a.di] = {ip: a.ip, port: a.port};
+  persist();
   const silent = all.filter(a => !a.kind).length, saved = all.find(a => a.di === cfg().di);
   S.wrong = saved && saved.kind && !S.airs.includes(saved) ? saved.di : "";
   if (S.cfg) syncNames(); // os nomes estão no sensor; sem ele, valem os guardados no celular

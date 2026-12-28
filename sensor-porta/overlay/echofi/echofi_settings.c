@@ -136,12 +136,18 @@ int echofi_settings_from_json(echofi_settings_t *s, const char *json)
 int echofi_settings_from_remote(echofi_settings_t *s, const char *json)
 {
     echofi_settings_t got = *s, t = *s;
+    got.ip[0] = 0; /* only an address that came in this answer counts */
+    got.port = 49154;
     if (echofi_settings_from_json(&got, json) != 0) return -1;
     t.rule = got.rule;
     if (strcmp(got.di, s->di)) {
         strcpy(t.di, got.di);
         t.ip[0] = 0;
         t.port = 49154;
+    }
+    if (got.ip[0]) { /* where the phone found it: try there first, the search stays as the fallback */
+        strcpy(t.ip, got.ip);
+        t.port = got.port;
     }
     *s = t;
     return 0;

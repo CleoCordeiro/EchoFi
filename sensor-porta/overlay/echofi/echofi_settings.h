@@ -36,7 +36,7 @@ int echofi_settings_to_json(const echofi_settings_t *s, char *out, size_t max);
  * otherwise s doesn't change. 0 = ok, -1 = error. */
 int echofi_settings_from_json(echofi_settings_t *s, const char *json);
 
-/* Settings coming from Firebase (settings/<id>): only di, wait_s, retry_s and max_tries; the rest
+/* Settings coming from Firebase (settings/<id>): only di, ip, port, wait_s, retry_s and max_tries; the rest
  * is ignored. Changing the di forgets the previous one's address (the sensor searches for the new
  * one). 0 = ok, -1 = invalid (s doesn't change). */
 int echofi_settings_from_remote(echofi_settings_t *s, const char *json);
